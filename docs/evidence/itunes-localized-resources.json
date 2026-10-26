@@ -1,0 +1,450 @@
+{
+  "authority": "shipped-artifact",
+  "operation": "Read-only text/plist parsing, supplementary to REA resource inventory",
+  "files": [
+    {
+      "path": "C:\\Program Files\\iTunes\\iTunes.Resources\\en.lproj\\Localizable.strings",
+      "sha256": "1babcc9e1e436dbe9ca04c81e5a36a2ad9012cc04873ee83c90b975b2eedb692"
+    },
+    {
+      "path": "C:\\Program Files\\iTunes\\iTunes.Resources\\en.lproj\\SortPrefixes.plist",
+      "sha256": "800cb75b9347c5142edc9094c9c829b10b6a280271f19e8ef3b4673a1cc48484"
+    },
+    {
+      "path": "C:\\Program Files\\iTunes\\iTunes.Resources\\en.lproj\\ColumnWidths.plist",
+      "sha256": "b018dc614e6036dfc6472dcabb20a05d49641c055d11da78e8193e3ce91862fe"
+    }
+  ],
+  "sort_prefixes": {
+    "SortPrefixes": [
+      "the ",
+      "a ",
+      "an "
+    ]
+  },
+  "selected_localizations": [
+    "\"y8ajf3edca\" = \"Are you sure you want to change the sort album artist of all tracks that match the selected tracks?\";",
+    "\"kg08nt34nu\" = \"Are you sure you want to change the sort composer of all tracks that match the selected tracks?\";",
+    "\"rd89s0dhut\" = \"Would you like iTunes to move and rename the files in your new iTunes Media folder to match the \u201cKeep iTunes Media folder organized\u201d preference?\";",
+    "\"e6w9nqcb6m\" = \"Would you like iTunes to move and rename the existing files in your iTunes Media folder to match the \u201cKeep iTunes Media folder organized\u201d preference?\";",
+    "\"f5qt362qfy\" = \"Groupings\";",
+    "/* ===== Column Browser Menu Strings ===== */",
+    "\"vtphqja9k8\" = \"All (%S Groupings)\";",
+    "\"f7nqfv2zpm\" = \"All (%S Groupings)\";",
+    "\"x843jn389z\" = \"Live updating\";",
+    "\"3j4r893hjv\" = \"Sort Groupings by:\";",
+    "/* ===== MP3 Encoder Names ===== */",
+    "\"s536aqebty\" = \"MP3 Encoder\";",
+    "/* ===== MP3 Encoder Configuration ===== */",
+    "/* ===== MP3 Encoder VBR Levels ===== */",
+    "/* ===== MP3 Encoder Errors ===== */",
+    "/* ===== MP3 Encoder Use Recommended ===== */",
+    "/* ===== MP3 Encoder Packages ===== */",
+    "\"yr62yjed9f\" = \"AIFF Encoder\";",
+    "\"q63k46wqaq\" = \"WAV Encoder\";",
+    "\"u3m77vfpne\" = \"You may need to unlock your iOS device in order to copy files for this app.\";",
+    "\"ht6nns6zfk\" = \"AAC Encoder\";",
+    "\"gcy5e6g2kt\" = \"Apple Lossless Encoder\";",
+    "\"w48k34685a\" = \"&Consolidate\";",
+    "\"ugg8dxh45g\" = \"Sort Album Artist\";",
+    "\"uc3q9ke2by\" = \"Sort Composer\";",
+    "\"eybz64a9xk\" = \"Sort Album Artist\";",
+    "\"9qa5ss4du5\" = \"Sort Composer\";",
+    "\"zvvt2j929t\" = \"Sort Album Artist\";",
+    "\"4cuhmpavq3\" = \"Sort Composer\";",
+    "\"fsg2ekgmwv\" = \"&Groupings\";",
+    "\"u3geqzb500\" = \"Column Browser\";",
+    "\"s7t8fdpfcs\" = \"&Use Album Artists\";",
+    "\"m4hwxqswf2\" = \"&Consolidate Files\u2026\";",
+    "\"rjep2a2xx7\" = \"Shuffle Groupings\";"
+  ],
+  "column_metadata": {
+    "9000": {
+      "- loc hint -": "Main Window Column Widths",
+      "columns": {
+        "1": {
+          "- loc hint -": "Play Status",
+          "column-field": 1,
+          "default-column-width": 45,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "10": {
+          "- loc hint -": "Kind",
+          "column-field": 9,
+          "default-column-width": 100,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "11": {
+          "- loc hint -": "Date Modified",
+          "column-field": 10,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "12": {
+          "- loc hint -": "Track Number",
+          "column-field": 11,
+          "default-column-width": 65,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "13": {
+          "- loc hint -": "Size",
+          "column-field": 12,
+          "default-column-width": 60,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "14": {
+          "- loc hint -": "Time",
+          "column-field": 13,
+          "default-column-width": 59,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "15": {
+          "- loc hint -": "Stream Status",
+          "column-field": 21,
+          "default-column-width": 100,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "16": {
+          "- loc hint -": "Comments",
+          "column-field": 14,
+          "default-column-width": 250,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "17": {
+          "- loc hint -": "Equalizer",
+          "column-field": 17,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 60
+        },
+        "18": {
+          "- loc hint -": "Date Added",
+          "column-field": 16,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "19": {
+          "- loc hint -": "Composer",
+          "column-field": 18,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "2": {
+          "- loc hint -": "Name",
+          "column-field": 2,
+          "default-column-width": 200,
+          "default-text-justification": "default",
+          "minimum-column-width": 100
+        },
+        "20": {
+          "- loc hint -": "Plays",
+          "column-field": 22,
+          "default-column-width": 45,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "21": {
+          "- loc hint -": "Last Played",
+          "column-field": 23,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "22": {
+          "- loc hint -": "Skips",
+          "column-field": 68,
+          "default-column-width": 45,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "23": {
+          "- loc hint -": "Last Skipped",
+          "column-field": 69,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "24": {
+          "- loc hint -": "Disc Number",
+          "column-field": 24,
+          "default-column-width": 60,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "25": {
+          "- loc hint -": "Rating",
+          "column-field": 25,
+          "default-column-width": 79,
+          "default-text-justification": "default",
+          "minimum-column-width": 79
+        },
+        "26": {
+          "- loc hint -": "Price",
+          "column-field": 26,
+          "default-column-width": 115,
+          "default-text-justification": "default",
+          "minimum-column-width": 115
+        },
+        "27": {
+          "- loc hint -": "Purchase Date",
+          "column-field": 32,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "28": {
+          "- loc hint -": "Relevance",
+          "column-field": 33,
+          "default-column-width": 80,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "29": {
+          "- loc hint -": "Release Date",
+          "column-field": 34,
+          "default-column-width": 96,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "3": {
+          "- loc hint -": "Album",
+          "column-field": 3,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "30": {
+          "- loc hint -": "Beats Per Minute",
+          "column-field": 35,
+          "default-column-width": 50,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "31": {
+          "- loc hint -": "Popularity",
+          "column-field": 38,
+          "default-column-width": 80,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "32": {
+          "- loc hint -": "Grouping",
+          "column-field": 39,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "33": {
+          "- loc hint -": "Description",
+          "column-field": 54,
+          "default-column-width": 250,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "34": {
+          "- loc hint -": "Category",
+          "column-field": 55,
+          "default-column-width": 80,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "35": {
+          "- loc hint -": "Show",
+          "column-field": 62,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "36": {
+          "- loc hint -": "Season",
+          "column-field": 63,
+          "default-column-width": 80,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "37": {
+          "- loc hint -": "Sort Name",
+          "column-field": 78,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "38": {
+          "- loc hint -": "Sort Album",
+          "column-field": 79,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "39": {
+          "- loc hint -": "Sort Artist",
+          "column-field": 80,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "4": {
+          "- loc hint -": "Artist",
+          "column-field": 4,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "40": {
+          "- loc hint -": "Sort Album Artist",
+          "column-field": 81,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "41": {
+          "- loc hint -": "Sort Composer",
+          "column-field": 82,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "42": {
+          "- loc hint -": "Sort Show",
+          "column-field": 83,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "43": {
+          "- loc hint -": "Album Rating",
+          "column-field": 90,
+          "default-column-width": 100,
+          "default-text-justification": "default",
+          "minimum-column-width": 79
+        },
+        "44": {
+          "- loc hint -": "Episode ID",
+          "column-field": 64,
+          "default-column-width": 90,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "45": {
+          "- loc hint -": "Episode Number",
+          "column-field": 65,
+          "default-column-width": 70,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "46": {
+          "- loc hint -": "Artwork",
+          "column-field": 126,
+          "default-column-width": 230,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "47": {
+          "- loc hint -": "Love",
+          "column-field": 154,
+          "default-column-width": 40,
+          "default-text-justification": "center",
+          "minimum-column-width": 40
+        },
+        "5": {
+          "- loc hint -": "Album Artist",
+          "column-field": 71,
+          "default-column-width": 125,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "6": {
+          "- loc hint -": "Bit Rate",
+          "column-field": 5,
+          "default-column-width": 80,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "7": {
+          "- loc hint -": "Sample Rate",
+          "column-field": 6,
+          "default-column-width": 93,
+          "default-text-justification": "right",
+          "minimum-column-width": 40
+        },
+        "8": {
+          "- loc hint -": "Year",
+          "column-field": 7,
+          "default-column-width": 50,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        },
+        "9": {
+          "- loc hint -": "Genre",
+          "column-field": 8,
+          "default-column-width": 80,
+          "default-text-justification": "default",
+          "minimum-column-width": 40
+        }
+      },
+      "default-column-width": 100,
+      "default-text-justification": "default",
+      "minimum-column-width": 40
+    },
+    "9001": {
+      "- loc hint -": "Downloads Column Widths",
+      "columns": {
+        "1": {
+          "- loc hint -": "Play Status",
+          "column-field": 1,
+          "default-column-width": 40,
+          "default-text-justification": "center",
+          "minimum-column-width": 40
+        },
+        "2": {
+          "- loc hint -": "Name",
+          "column-field": 2,
+          "default-column-width": 300,
+          "default-text-justification": "default",
+          "minimum-column-width": 100
+        },
+        "3": {
+          "- loc hint -": "Album",
+          "column-field": 3,
+          "default-column-width": 300,
+          "default-text-justification": "default",
+          "minimum-column-width": 100
+        },
+        "4": {
+          "- loc hint -": "Artist",
+          "column-field": 4,
+          "default-column-width": 300,
+          "default-text-justification": "default",
+          "minimum-column-width": 100
+        },
+        "5": {
+          "- loc hint -": "Bit Rate",
+          "column-field": 5,
+          "default-column-width": 300,
+          "default-text-justification": "default",
+          "minimum-column-width": 100
+        },
+        "6": {
+          "- loc hint -": "Date Modified",
+          "column-field": 10,
+          "default-column-width": 300,
+          "default-text-justification": "default",
+          "minimum-column-width": 100
+        }
+      },
+      "default-column-width": 300,
+      "default-text-justification": "default",
+      "minimum-column-width": 100
+    }
+  }
+}

@@ -1,0 +1,286 @@
+using WBTunes.Core;
+using Microsoft.Data.Sqlite;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Xml;
+
+var folder = Path.Combine(Path.GetTempPath(), "WBTunes-checks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(folder);
+var failures = new List<string>();
+int checks = 0;
+void Check(bool value, string name) { checks++; Console.WriteLine($"{(value ? "PASS" : "FAIL")} {name}"); if (!value) failures.Add(name); }
+string Xml(string title = "The Song", int plays = 7) => $$"""
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Library Persistent ID</key><string>LIB-A</string><key>Tracks</key><dict>
+<key>10</key><dict><key>Persistent ID</key><string>A</string><key>Name</key><string>{{title}}</string><key>Artist</key><string>Artist</string><key>Album Artist</key><string>Album Artist</string><key>Album</key><string>Album</string><key>Genre</key><string>Soundtrack</string><key>Composer</key><string>Composer</string><key>Grouping</key><string>Group</string><key>Sort Name</key><string>Song</string><key>Rating</key><integer>80</integer><key>Play Count</key><integer>{{plays}}</integer><key>Total Time</key><integer>123456</integer><key>Date Added</key><date>2020-01-01T00:00:00Z</date><key>Play Date UTC</key><date>2021-01-01T00:00:00Z</date><key>Location</key><string>file://localhost/M:/Music/A%20B/100%25%20%23%20%C3%A9.m4a</string><key>Unknown Apple Field</key><data>AQID</data></dict>
+<key>11</key><dict><key>Persistent ID</key><string>B</string><key>Name</key><string>100% real</string><key>Artist</key><string>Other</string><key>Album</key><string>Other Album</string><key>Location</key><string>file://localhost/M:/Music/other.wav</string></dict>
+<key>12</key><dict><key>Persistent ID</key><string>C</string><key>Name</key><string>Podcast</string><key>Podcast</key><true/></dict>
+<key>13</key><dict><key>Persistent ID</key><string>D</string><key>Name</key><string>Video</string><key>Has Video</key><true/></dict>
+</dict><key>Playlists</key><array>
+<dict><key>Name</key><string>Folder</string><key>Playlist Persistent ID</key><string>F</string><key>Folder</key><true/></dict>
+<dict><key>Name</key><string>Ordered</string><key>Playlist Persistent ID</key><string>P</string><key>Parent Persistent ID</key><string>F</string><key>Playlist Items</key><array><dict><key>Track ID</key><integer>11</integer></dict><dict><key>Track ID</key><integer>10</integer></dict><dict><key>Track ID</key><integer>11</integer></dict><dict><key>Track ID</key><integer>12</integer></dict></array></dict>
+<dict><key>Name</key><string>Apple Smart</string><key>Playlist Persistent ID</key><string>S</string><key>Smart Info</key><data>AQID</data><key>Smart Criteria</key><data>BAUG</data><key>Playlist Items</key><array><dict><key>Track ID</key><integer>10</integer></dict></array></dict>
+</array></dict></plist>
+""".Replace("<key>Sort Name</key>", "<key>Sort Album Artist</key><string>Artist, Album</string><key>Sort Composer</key><string>Composer, The</string><key>Sort Name</key>");
+try
+{
+    var path = Path.Combine(folder, "test.xml");
+    File.WriteAllText(path, Xml());
+    var db = Path.Combine(folder, "library.db");
+    var store = new LibraryStore(db);
+    var imported = store.ImportXml(path);
+    Check(imported.Tracks == 2 && imported.Skipped == 2 && imported.Playlists == 3, "Audio-only XML migration excludes podcasts and video");
+    var track = store.QueryTracks(new()
+    {
+        Search = "The Song"
+    }).Single();
+    Check(track.Location == @"M:\Music\A B\100% # é.m4a", "iTunes localhost URL decoding preserves Unicode and literal percent/hash");
+    Check(track.Rating == 80 && track.PlayCount == 7 && track.DurationMs == 123456 && track.Grouping == "Group" && track.SortTitle == "Song" && track.LastPlayed?.Year == 2021, "Library metadata, rating, counters, sort and dates preserved");
+    Check(track.SortAlbumArtist == "Artist, Album" && track.SortComposer == "Composer, The", "Explicit Apple album-artist and composer sort values imported");
+    Check(store.CountTracks(new()
+    {
+        AlbumArtist = "album artist"
+    }) == 1 && store.GetFacets("AlbumArtist", new()
+    {
+        Artist = "Artist"
+    }).SequenceEqual(new[] { "Album Artist" }), "Album-artist filtering and facets use display metadata");
+    Check(store.QueryTracks(new()
+    {
+        Search = "%"
+    }).Count == 1, "Literal percent is not a search wildcard");
+    Check(store.CountTracks(new()
+    {
+        Artist = "artist",
+        Album = "Album",
+        Genre = "Soundtrack",
+        Grouping = "Group",
+        Composer = "Composer"
+    }) == 1, "Combined browser filtering is case insensitive");
+    Check(store.GetFacets("Album", new()
+    {
+        Artist = "Other"
+    }).SequenceEqual(new[] { "Other Album" }), "Cascading browser facets respect filters");
+    var playlists = store.GetPlaylists();
+    var p = playlists.Single(x => x.PersistentId == "P");
+    var items = store.QueryTracks(new()
+    {
+        PlaylistId = p.Id,
+        SortBy = "PlaylistOrder"
+    });
+    Check(items.Select(x => x.PersistentId).SequenceEqual(new[] { "B", "A", "B" }) && p.ParentPersistentId == "F", "Playlist hierarchy, original order and duplicate occurrences retained");
+    Check(playlists.Single(x => x.PersistentId == "S").IsSmart && store.CountTracks(new()
+    {
+        PlaylistId = playlists.Single(x => x.PersistentId == "S").Id
+    }) == 1, "Imported Apple smart playlist retains snapshot");
+    using (var c = new SqliteConnection($"Data Source={db}"))
+    {
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT raw_metadata FROM tracks WHERE persistent_id='A'";
+        Check(((string)cmd.ExecuteScalar()!).Contains("Unknown Apple Field"), "Unknown Apple metadata retained");
+        cmd.CommandText = "SELECT raw_metadata FROM playlists WHERE persistent_id='S'";
+        Check(((string)cmd.ExecuteScalar()!).Contains("BAUG"), "Apple smart criteria bytes retained unchanged");
+    }
+    store.RecordPlay(track.Id);
+    track.Title = "Local edit";
+    track.SortAlbumArtist = "Local album artist";
+    track.SortComposer = "Local composer";
+    store.SaveTrack(track);
+    File.WriteAllText(path, Xml("Changed remotely", 2));
+    store.ImportXml(path);
+    var reimport = store.QueryTracks(new()
+    {
+        Search = "Local edit"
+    }).Single();
+    Check(store.CountTracks() == 2 && reimport.Id == track.Id && reimport.PlayCount == 8 && reimport.LastPlayed > DateTime.UtcNow.AddMinutes(-1), "Reimport preserves stable identity, local edits and local play increments");
+    Check(reimport.SortAlbumArtist == "Local album artist" && reimport.SortComposer == "Local composer", "Local album-artist and composer sorting survives reimport");
+    store.AddToPlaylist(p.Id, new[] { track.Id });
+    store.ImportXml(path);
+    Check(store.CountTracks(new()
+    {
+        PlaylistId = p.Id
+    }) == 4, "Local playlist changes survive reimport");
+    var smart = store.CreateSmartPlaylist("Highly rated and played", new()
+    {
+        MinimumRating = 80,
+        MaximumPlayCount = 10
+    });
+    Check(store.CountTracks(new()
+    {
+        PlaylistId = smart
+    }) == 1 && store.QueryTracks(new()
+    {
+        PlaylistId = smart
+    }).Single().Id == track.Id, "Native smart playlist evaluates persisted rules dynamically");
+    Check(store.CountTracks(new()
+    {
+        PlaylistId = smart,
+        Artist = "missing"
+    }) == 0, "Smart playlist rules combine with current browser filters");
+    var artistSmart = store.CreateSmartPlaylist("Artist rule", new()
+    {
+        Artist = "Artist",
+        Search = "Local edit"
+    });
+    Check(store.CountTracks(new()
+    {
+        PlaylistId = artistSmart,
+        Artist = "Other"
+    }) == 0 && store.CountTracks(new()
+    {
+        PlaylistId = artistSmart,
+        Search = "100%"
+    }) == 0, "Conflicting browser/search cannot broaden mandatory smart playlist rules");
+    var reorder = store.CreatePlaylist("Reorder");
+    store.AddToPlaylist(reorder, new[] { track.Id, items[0].Id, track.Id });
+    store.MovePlaylistItem(reorder, 2, -1);
+    Check(store.QueryTracks(new()
+    {
+        PlaylistId = reorder,
+        SortBy = "PlaylistOrder"
+    }).Select(x => x.Id).SequenceEqual(new[] { track.Id, track.Id, items[0].Id }), "Reorder targets one duplicate occurrence");
+    store.RemovePlaylistPositions(reorder, new[] { 1L });
+    Check(store.CountTracks(new()
+    {
+        PlaylistId = reorder
+    }) == 2 && store.QueryTracks(new()
+    {
+        PlaylistId = reorder,
+        SortBy = "PlaylistOrder"
+    }).First().PlaylistPosition == 0, "Removing one occurrence preserves its duplicate");
+    var folderId = store.CreateFolder("New folder");
+    Check(store.GetPlaylists().Single(x => x.Id == folderId).IsFolder, "Native playlist folders persist");
+    var added = store.AddTrack(new()
+    {
+        Title = "Local",
+        Location = Path.Combine(folder, "local.flac")
+    });
+    var addedAgain = store.UpsertLocalTrack(new()
+    {
+        Title = "Again",
+        Location = Path.Combine(folder, "local.flac")
+    });
+    Check(added == addedAgain, "Repeated local file imports deduplicate by location");
+    File.WriteAllText(path, Xml().Replace("</plist>", ""));
+    bool invalid = false;
+    try
+    {
+        store.ImportXml(path);
+    }
+    catch (XmlException) { invalid = true; }
+    Check(invalid && store.CountTracks() == 3 && store.QueryTracks(new()
+    {
+        Search = "Local edit"
+    }).Single().PlayCount == 8, "Malformed XML rolls back entire migration");
+    File.WriteAllText(path, Xml());
+    using (var cts = new CancellationTokenSource())
+    {
+        cts.Cancel();
+        bool canceled = false;
+        try
+        {
+            store.ImportXml(path, null, cts.Token);
+        }
+        catch (OperationCanceledException) { canceled = true; }
+        Check(canceled && store.CountTracks() == 3, "Canceled migration leaves prior database intact");
+    }
+    var backup = Path.Combine(folder, "backup.db");
+    store.Backup(backup);
+    Check(new LibraryStore(backup).CountTracks() == 3, "SQLite backup captures committed records consistently");
+    store.DeletePlaylist(p.Id);
+    Check(!store.GetPlaylists().Any(x => x.Id == p.Id) && store.CountTracks() == 3, "Deleting a playlist leaves audio tracks intact");
+    var legacy = Path.Combine(folder, "legacy.db");
+    store.Backup(legacy);
+    using (var c = new SqliteConnection($"Data Source={legacy}"))
+    {
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "ALTER TABLE tracks DROP COLUMN sort_album_artist; ALTER TABLE tracks DROP COLUMN sort_composer;";
+        cmd.ExecuteNonQuery();
+    }
+    var migrated = new LibraryStore(legacy);
+    var migratedTrack = migrated.GetTrack(track.Id)!;
+    Check(migratedTrack.SortAlbumArtist == "Artist, Album" && migratedTrack.SortComposer == "Composer, The", "Legacy schema backfills preserved Apple sort values without XML reimport");
+    Check(migratedTrack.Title == "Local edit" && migratedTrack.PlayCount == 8 && migrated.CountTracks() == 3 && migrated.GetPlaylists().Count == store.GetPlaylists().Count, "Schema upgrade preserves local edits, history and playlist membership");
+    Check(new LibraryStore(legacy).GetTrack(track.Id)!.SortComposer == "Composer, The", "Schema migration is idempotent");
+    var sorting = new LibraryStore(Path.Combine(folder, "sorting.db"));
+    long AddSorted(string title, string display, string sort, int year) => sorting.AddTrack(new()
+    {
+        Title = title,
+        AlbumArtist = display,
+        SortAlbumArtist = sort,
+        Composer = display,
+        SortComposer = sort,
+        Year = year,
+        Location = Path.Combine(folder, title + ".wav")
+    });
+    var sortA = AddSorted("Zulu", "Z display", "A sorted", 2000);
+    var sortB = AddSorted("Alpha", "A display", "Z sorted", 2000);
+    var sortC = AddSorted("Charlie", "Z display", "A sorted", 2020);
+    var sortD = AddSorted("Bravo", "Z display", "A sorted", 2020);
+    var compound = new TrackQuery { Sorts = new() { new("AlbumArtist"), new("Year", true), new("Title", true) } };
+    Check(sorting.QueryTracks(compound).Select(x => x.Id).SequenceEqual(new[] { sortC, sortD, sortA, sortB }), "Compound ordering honors explicit album-artist override and per-column directions");
+    Check(sorting.QueryQueue(compound).Select(x => x.TrackId).SequenceEqual(sorting.QueryTracks(compound).Select(x => x.Id)), "Compound playback queue follows displayed ordering");
+    Check(sorting.QueryTracks(new()
+    {
+        SortBy = "Composer"
+    }).First().SortComposer == "A sorted" && sorting.QueryTracks(new()).Select(x => x.Id).SequenceEqual(new[] { sortB, sortD, sortC, sortA }), "Composer override applies while empty compound sort retains defaults");
+    var albumArtistSmart = sorting.CreateSmartPlaylist("Album artist", new()
+    {
+        AlbumArtist = "Z display"
+    });
+    Check(sorting.CountTracks(new()
+    {
+        PlaylistId = albumArtistSmart,
+        AlbumArtist = "A display"
+    }) == 0, "Album-artist browser filter cannot broaden mandatory smart rule");
+    bool badSort = false;
+    try
+    {
+        sorting.QueryQueue(new()
+        {
+            Sorts = new() { new("title; DROP TABLE tracks;") }
+        });
+    }
+    catch (ArgumentException) { badSort = true; }
+    Check(badSort && sorting.CountTracks() == 4, "Compound sort rejects fields outside the allowlist");
+    if (args.Length >= 2 && args[0] == "--real")
+    {
+        var realDb = Path.Combine(folder, "real.db");
+        var real = new LibraryStore(realDb);
+        var timer = Stopwatch.StartNew();
+        var result = real.ImportXml(args[1], new Progress<ImportProgress>(x => { if (x.Tracks % 25000 == 0 && x.Playlists == 0) Console.WriteLine(x.Message); }));
+        timer.Stop();
+        Check(result.Tracks == real.CountTracks(), "Full existing XML imports with matching database count");
+        var queryTimer = Stopwatch.StartNew();
+        real.QueryTracks(new()
+        {
+            Limit = 500
+        });
+        queryTimer.Stop();
+        var report = new
+        {
+            Result = result,
+            ImportSeconds = timer.Elapsed.TotalSeconds,
+            FirstPageMs = queryTimer.Elapsed.TotalMilliseconds,
+            DatabaseBytes = new FileInfo(realDb).Length,
+            Playlists = real.GetPlaylists().Count,
+            AppleSmartPlaylists = real.GetPlaylists().Count(x => x.IsSmart),
+            Folders = real.GetPlaylists().Count(x => x.IsFolder)
+        };
+        Console.WriteLine("REAL_LIBRARY_REPORT " + JsonSerializer.Serialize(report));
+    }
+}
+catch (Exception e) { Console.Error.WriteLine(e); failures.Add(e.Message); }
+finally
+{
+    SqliteConnection.ClearAllPools();
+    try
+    {
+        Directory.Delete(folder, true);
+    }
+    catch (Exception e) { Console.Error.WriteLine("Temporary test cleanup: " + e.Message); }
+}
+Console.WriteLine($"{checks - failures.Count}/{checks} checks passed.");
+return failures.Count == 0 ? 0 : 1;

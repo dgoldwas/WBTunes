@@ -1,0 +1,64 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{46FD3103-3A60-4CE2-82BC-F2D54653DACE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WBTunes.Desktop", "src\WBTunes.Desktop\WBTunes.Desktop.csproj", "{FC6D43B4-C668-472E-B649-1484E28EE038}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WBTunes.Core", "src\WBTunes.Core\WBTunes.Core.csproj", "{4027D706-1B52-43D1-9669-6A00D0C2C33C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WBTunes.Audio", "src\WBTunes.Audio\WBTunes.Audio.csproj", "{6E397682-3A79-4074-8D50-AC0398EA6EB5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WBTunes.Cli", "src\WBTunes.Cli\WBTunes.Cli.csproj", "{F228CA0B-C8C8-44FB-8630-70AE33E35598}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{A6CE1616-3D51-45E5-8798-2F5CB4803F46}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WBTunes.Checks", "tests\WBTunes.Checks\WBTunes.Checks.csproj", "{9D078E7C-72A9-4D66-AAA8-222CA4657891}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WBTunes.IntegrationChecks", "tests\WBTunes.IntegrationChecks\WBTunes.IntegrationChecks.csproj", "{6509DC10-94E4-4540-865D-DD61D01B9C67}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{FC6D43B4-C668-472E-B649-1484E28EE038}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FC6D43B4-C668-472E-B649-1484E28EE038}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FC6D43B4-C668-472E-B649-1484E28EE038}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FC6D43B4-C668-472E-B649-1484E28EE038}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4027D706-1B52-43D1-9669-6A00D0C2C33C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4027D706-1B52-43D1-9669-6A00D0C2C33C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4027D706-1B52-43D1-9669-6A00D0C2C33C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4027D706-1B52-43D1-9669-6A00D0C2C33C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6E397682-3A79-4074-8D50-AC0398EA6EB5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6E397682-3A79-4074-8D50-AC0398EA6EB5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6E397682-3A79-4074-8D50-AC0398EA6EB5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6E397682-3A79-4074-8D50-AC0398EA6EB5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F228CA0B-C8C8-44FB-8630-70AE33E35598}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F228CA0B-C8C8-44FB-8630-70AE33E35598}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F228CA0B-C8C8-44FB-8630-70AE33E35598}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F228CA0B-C8C8-44FB-8630-70AE33E35598}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9D078E7C-72A9-4D66-AAA8-222CA4657891}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9D078E7C-72A9-4D66-AAA8-222CA4657891}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9D078E7C-72A9-4D66-AAA8-222CA4657891}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9D078E7C-72A9-4D66-AAA8-222CA4657891}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6509DC10-94E4-4540-865D-DD61D01B9C67}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6509DC10-94E4-4540-865D-DD61D01B9C67}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6509DC10-94E4-4540-865D-DD61D01B9C67}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6509DC10-94E4-4540-865D-DD61D01B9C67}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{FC6D43B4-C668-472E-B649-1484E28EE038} = {46FD3103-3A60-4CE2-82BC-F2D54653DACE}
+		{4027D706-1B52-43D1-9669-6A00D0C2C33C} = {46FD3103-3A60-4CE2-82BC-F2D54653DACE}
+		{6E397682-3A79-4074-8D50-AC0398EA6EB5} = {46FD3103-3A60-4CE2-82BC-F2D54653DACE}
+		{F228CA0B-C8C8-44FB-8630-70AE33E35598} = {46FD3103-3A60-4CE2-82BC-F2D54653DACE}
+		{9D078E7C-72A9-4D66-AAA8-222CA4657891} = {A6CE1616-3D51-45E5-8798-2F5CB4803F46}
+		{6509DC10-94E4-4540-865D-DD61D01B9C67} = {A6CE1616-3D51-45E5-8798-2F5CB4803F46}
+	EndGlobalSection
+EndGlobal

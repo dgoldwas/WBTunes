@@ -1,0 +1,6740 @@
+[
+  {
+    "Name": "IITPlaylistCollection",
+    "Documentation": "IITPlaylistCollection Interface",
+    "Guid": "ff194254-909d-4437-9c50-3aac2ae6305c",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "Count",
+        "Documentation": "Returns the number of playlists in the collection.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "Count"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Item",
+        "Documentation": "Returns an IITPlaylist object corresponding to the given index (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 0,
+        "ParameterNames": [
+          "Item",
+          "Index"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ItemByName",
+        "Documentation": "Returns an IITPlaylist object with the specified name.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743810,
+        "ParameterNames": [
+          "ItemByName",
+          "Name"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "_NewEnum",
+        "Documentation": "Returns an IEnumVARIANT object which can enumerate the collection.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": -4,
+        "ParameterNames": [
+          "_NewEnum"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ItemByPersistentID",
+        "Documentation": "Returns an IITPlaylist object with the specified persistent ID.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "ItemByPersistentID",
+          "highID",
+          "lowID"
+        ],
+        "ParameterCount": 2
+      }
+    ]
+  },
+  {
+    "Name": "IITPlaylist",
+    "Documentation": "IITPlaylist Interface",
+    "Guid": "3d5e072f-2a77-4b17-9e73-e03b77cccca9",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayFirstTrack",
+        "Documentation": "Start playing the first track in this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "PlayFirstTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Print",
+        "Documentation": "Print this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "Print",
+          "showPrintDialog",
+          "printKind",
+          "theme"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "Search",
+        "Documentation": "Search tracks in this playlist for the specified string.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Search",
+          "searchText",
+          "searchFields"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The playlist kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Source",
+        "Documentation": "The source that contains this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Source"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The total length of all songs in the playlist (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809350,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The total size of all songs in the playlist (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The total length of all songs in the playlist (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visible",
+        "Documentation": "True if the playlist is visible in the Source list.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809357,
+        "ParameterNames": [
+          "Visible"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Tracks",
+        "Documentation": "Returns a collection of tracks in this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Tracks"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "ITPlaylistPrintKind",
+    "Documentation": null,
+    "Guid": "bb8e7701-1e77-4972-b6c4-c70ac216f468",
+    "Kind": "TKIND_ALIAS",
+    "Members": []
+  },
+  {
+    "Name": "ITPlaylistSearchField",
+    "Documentation": null,
+    "Guid": "58765e77-e34a-4d67-ac12-5b5ba33ea08f",
+    "Kind": "TKIND_ALIAS",
+    "Members": []
+  },
+  {
+    "Name": "IITTrackCollection",
+    "Documentation": "IITTrackCollection Interface",
+    "Guid": "755d76f1-6b85-4ce4-8f5f-f88d9743dcd8",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "Count",
+        "Documentation": "Returns the number of tracks in the collection.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "Count"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Item",
+        "Documentation": "Returns an IITTrack object corresponding to the given fixed index, where the index is independent of the play order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 0,
+        "ParameterNames": [
+          "Item",
+          "Index"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ItemByPlayOrder",
+        "Documentation": "Returns an IITTrack object corresponding to the given index, where the index is defined by the play order of the playlist containing the track collection (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743810,
+        "ParameterNames": [
+          "ItemByPlayOrder",
+          "Index"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ItemByName",
+        "Documentation": "Returns an IITTrack object with the specified name.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "ItemByName",
+          "Name"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "_NewEnum",
+        "Documentation": "Returns an IEnumVARIANT object which can enumerate the collection.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": -4,
+        "ParameterNames": [
+          "_NewEnum"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ItemByPersistentID",
+        "Documentation": "Returns an IITTrack object with the specified persistent ID.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "ItemByPersistentID",
+          "highID",
+          "lowID"
+        ],
+        "ParameterCount": 2
+      }
+    ]
+  },
+  {
+    "Name": "IITTrack",
+    "Documentation": "IITTrack Interface",
+    "Guid": "4cb0915d-1e54-4727-baf3-ce6cc9a225a1",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Play",
+        "Documentation": "Start playing this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "Play"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AddArtworkFromFile",
+        "Documentation": "Add artwork from an image file to this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "AddArtworkFromFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The track kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Playlist",
+        "Documentation": "The playlist that contains this track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Playlist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Album",
+        "Documentation": "The album containing the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Album"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Album",
+        "Documentation": "The album containing the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Album",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist/source of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Artist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist/source of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Artist",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "BitRate",
+        "Documentation": "The bit rate of the track (in kbps).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "BitRate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BPM",
+        "Documentation": "The tempo of the track (in beats per minute).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "BPM"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BPM",
+        "Documentation": "The tempo of the track (in beats per minute).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "BPM",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Comment",
+        "Documentation": "Freeform notes about the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Comment"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Comment",
+        "Documentation": "Freeform notes about the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Comment",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this track is from a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Compilation"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this track is from a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Compilation",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809360,
+        "ParameterNames": [
+          "Composer"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809360,
+        "ParameterNames": [
+          "Composer",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "DateAdded",
+        "Documentation": "The date the track was added to the playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809362,
+        "ParameterNames": [
+          "DateAdded"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809363,
+        "ParameterNames": [
+          "DiscCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809363,
+        "ParameterNames": [
+          "DiscCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the disc containing the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809365,
+        "ParameterNames": [
+          "DiscNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the disc containing the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809365,
+        "ParameterNames": [
+          "DiscNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The length of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809367,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Enabled",
+        "Documentation": "True if the track is checked for playback.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809368,
+        "ParameterNames": [
+          "Enabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Enabled",
+        "Documentation": "True if the track is checked for playback.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809368,
+        "ParameterNames": [
+          "Enabled",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "EQ",
+        "Documentation": "The name of the EQ preset of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809370,
+        "ParameterNames": [
+          "EQ"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EQ",
+        "Documentation": "The name of the EQ preset of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809370,
+        "ParameterNames": [
+          "EQ",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Finish",
+        "Documentation": "The stop time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809372,
+        "ParameterNames": [
+          "Finish",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Finish",
+        "Documentation": "The stop time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809372,
+        "ParameterNames": [
+          "Finish"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The music/audio genre (category) of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809374,
+        "ParameterNames": [
+          "Genre"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The music/audio genre (category) of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809374,
+        "ParameterNames": [
+          "Genre",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Grouping",
+        "Documentation": "The grouping (piece) of the track.  Generally used to denote movements within classical work.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809376,
+        "ParameterNames": [
+          "Grouping"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Grouping",
+        "Documentation": "The grouping (piece) of the track.  Generally used to denote movements within classical work.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809376,
+        "ParameterNames": [
+          "Grouping",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "KindAsString",
+        "Documentation": "A text description of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809378,
+        "ParameterNames": [
+          "KindAsString"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ModificationDate",
+        "Documentation": "The modification date of the content of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809379,
+        "ParameterNames": [
+          "ModificationDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedCount",
+        "Documentation": "The number of times the track has been played.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809380,
+        "ParameterNames": [
+          "PlayedCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedCount",
+        "Documentation": "The number of times the track has been played.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809380,
+        "ParameterNames": [
+          "PlayedCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayedDate",
+        "Documentation": "The date and time the track was last played.  A value of zero means no played date.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809382,
+        "ParameterNames": [
+          "PlayedDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedDate",
+        "Documentation": "The date and time the track was last played.  A value of zero means no played date.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809382,
+        "ParameterNames": [
+          "PlayedDate",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayOrderIndex",
+        "Documentation": "The play order index of the track in the owner playlist (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809384,
+        "ParameterNames": [
+          "PlayOrderIndex"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rating",
+        "Documentation": "The rating of the track (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809385,
+        "ParameterNames": [
+          "Rating"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rating",
+        "Documentation": "The rating of the track (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809385,
+        "ParameterNames": [
+          "Rating",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SampleRate",
+        "Documentation": "The sample rate of the track (in Hz).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809387,
+        "ParameterNames": [
+          "SampleRate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The size of the track (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809388,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Start",
+        "Documentation": "The start time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809389,
+        "ParameterNames": [
+          "Start"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Start",
+        "Documentation": "The start time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809389,
+        "ParameterNames": [
+          "Start",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The length of the track (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809391,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackCount",
+        "Documentation": "The total number of tracks on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809392,
+        "ParameterNames": [
+          "TrackCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackCount",
+        "Documentation": "The total number of tracks on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809392,
+        "ParameterNames": [
+          "TrackCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "TrackNumber",
+        "Documentation": "The index of the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809394,
+        "ParameterNames": [
+          "TrackNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackNumber",
+        "Documentation": "The index of the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809394,
+        "ParameterNames": [
+          "TrackNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "VolumeAdjustment",
+        "Documentation": "The relative volume adjustment of the track (-100% to 100%).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809396,
+        "ParameterNames": [
+          "VolumeAdjustment"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "VolumeAdjustment",
+        "Documentation": "The relative volume adjustment of the track (-100% to 100%).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809396,
+        "ParameterNames": [
+          "VolumeAdjustment",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the track was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809398,
+        "ParameterNames": [
+          "Year"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the track was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809398,
+        "ParameterNames": [
+          "Year",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Artwork",
+        "Documentation": "Returns a collection of artwork.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809400,
+        "ParameterNames": [
+          "Artwork"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "ITTrackKind",
+    "Documentation": null,
+    "Guid": "aca133c5-4697-4d5f-98b1-d9881b85fe98",
+    "Kind": "TKIND_ALIAS",
+    "Members": []
+  },
+  {
+    "Name": "ITPlaylistKind",
+    "Documentation": null,
+    "Guid": "dde76d6e-5f8c-4bda-afa6-69e82218cff3",
+    "Kind": "TKIND_ALIAS",
+    "Members": []
+  },
+  {
+    "Name": "ITPlaylistRepeatMode",
+    "Documentation": null,
+    "Guid": "4e1d67a4-6c7a-4c7d-821c-03af7eb10c35",
+    "Kind": "TKIND_ALIAS",
+    "Members": []
+  },
+  {
+    "Name": "IITEncoder",
+    "Documentation": "IITEncoder Interface",
+    "Guid": "1cf95a1c-55fe-4f45-a2d3-85ac6c504a73",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the the encoder.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Format",
+        "Documentation": "The data format created by the encoder.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Format"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "IITEncoderCollection",
+    "Documentation": "IITEncoderCollection Interface",
+    "Guid": "8862bca9-168d-4549-a9d5-adb35e553ba6",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "Count",
+        "Documentation": "Returns the number of encoders in the collection.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "Count"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Item",
+        "Documentation": "Returns an IITEncoder object corresponding to the given index (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 0,
+        "ParameterNames": [
+          "Item",
+          "Index"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ItemByName",
+        "Documentation": "Returns an IITEncoder object with the specified name.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743810,
+        "ParameterNames": [
+          "ItemByName",
+          "Name"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "_NewEnum",
+        "Documentation": "Returns an IEnumVARIANT object which can enumerate the collection.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": -4,
+        "ParameterNames": [
+          "_NewEnum"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "IITLibraryPlaylist",
+    "Documentation": "IITLibraryPlaylist Interface",
+    "Guid": "53ae1704-491c-4289-94a0-958815675a3d",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayFirstTrack",
+        "Documentation": "Start playing the first track in this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "PlayFirstTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Print",
+        "Documentation": "Print this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "Print",
+          "showPrintDialog",
+          "printKind",
+          "theme"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "Search",
+        "Documentation": "Search tracks in this playlist for the specified string.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Search",
+          "searchText",
+          "searchFields"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The playlist kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Source",
+        "Documentation": "The source that contains this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Source"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The total length of all songs in the playlist (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809350,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The total size of all songs in the playlist (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The total length of all songs in the playlist (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visible",
+        "Documentation": "True if the playlist is visible in the Source list.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809357,
+        "ParameterNames": [
+          "Visible"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Tracks",
+        "Documentation": "Returns a collection of tracks in this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Tracks"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AddFile",
+        "Documentation": "Add the specified file path to the library.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "AddFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AddFiles",
+        "Documentation": "Add the specified array of file paths to the library. filePaths can be of type VT_ARRAY|VT_VARIANT, where each entry is a VT_BSTR, or VT_ARRAY|VT_BSTR.  You can also pass a JScript Array object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874881,
+        "ParameterNames": [
+          "AddFiles",
+          "filePaths"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AddURL",
+        "Documentation": "Add the specified streaming audio URL to the library.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874882,
+        "ParameterNames": [
+          "AddURL",
+          "URL"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AddTrack",
+        "Documentation": "Add the specified track to the library.  iTrackToAdd is a VARIANT of type VT_DISPATCH that points to an IITTrack.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874883,
+        "ParameterNames": [
+          "AddTrack",
+          "iTrackToAdd"
+        ],
+        "ParameterCount": 1
+      }
+    ]
+  },
+  {
+    "Name": "IITURLTrack",
+    "Documentation": "IITURLTrack Interface",
+    "Guid": "1116e3b5-29fd-4393-a7bd-454e5e327900",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Play",
+        "Documentation": "Start playing this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "Play"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AddArtworkFromFile",
+        "Documentation": "Add artwork from an image file to this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "AddArtworkFromFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The track kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Playlist",
+        "Documentation": "The playlist that contains this track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Playlist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Album",
+        "Documentation": "The album containing the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Album"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Album",
+        "Documentation": "The album containing the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Album",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist/source of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Artist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist/source of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Artist",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "BitRate",
+        "Documentation": "The bit rate of the track (in kbps).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "BitRate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BPM",
+        "Documentation": "The tempo of the track (in beats per minute).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "BPM"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BPM",
+        "Documentation": "The tempo of the track (in beats per minute).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "BPM",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Comment",
+        "Documentation": "Freeform notes about the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Comment"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Comment",
+        "Documentation": "Freeform notes about the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Comment",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this track is from a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Compilation"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this track is from a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Compilation",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809360,
+        "ParameterNames": [
+          "Composer"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809360,
+        "ParameterNames": [
+          "Composer",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "DateAdded",
+        "Documentation": "The date the track was added to the playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809362,
+        "ParameterNames": [
+          "DateAdded"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809363,
+        "ParameterNames": [
+          "DiscCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809363,
+        "ParameterNames": [
+          "DiscCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the disc containing the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809365,
+        "ParameterNames": [
+          "DiscNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the disc containing the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809365,
+        "ParameterNames": [
+          "DiscNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The length of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809367,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Enabled",
+        "Documentation": "True if the track is checked for playback.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809368,
+        "ParameterNames": [
+          "Enabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Enabled",
+        "Documentation": "True if the track is checked for playback.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809368,
+        "ParameterNames": [
+          "Enabled",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "EQ",
+        "Documentation": "The name of the EQ preset of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809370,
+        "ParameterNames": [
+          "EQ"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EQ",
+        "Documentation": "The name of the EQ preset of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809370,
+        "ParameterNames": [
+          "EQ",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Finish",
+        "Documentation": "The stop time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809372,
+        "ParameterNames": [
+          "Finish",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Finish",
+        "Documentation": "The stop time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809372,
+        "ParameterNames": [
+          "Finish"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The music/audio genre (category) of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809374,
+        "ParameterNames": [
+          "Genre"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The music/audio genre (category) of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809374,
+        "ParameterNames": [
+          "Genre",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Grouping",
+        "Documentation": "The grouping (piece) of the track.  Generally used to denote movements within classical work.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809376,
+        "ParameterNames": [
+          "Grouping"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Grouping",
+        "Documentation": "The grouping (piece) of the track.  Generally used to denote movements within classical work.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809376,
+        "ParameterNames": [
+          "Grouping",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "KindAsString",
+        "Documentation": "A text description of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809378,
+        "ParameterNames": [
+          "KindAsString"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ModificationDate",
+        "Documentation": "The modification date of the content of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809379,
+        "ParameterNames": [
+          "ModificationDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedCount",
+        "Documentation": "The number of times the track has been played.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809380,
+        "ParameterNames": [
+          "PlayedCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedCount",
+        "Documentation": "The number of times the track has been played.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809380,
+        "ParameterNames": [
+          "PlayedCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayedDate",
+        "Documentation": "The date and time the track was last played.  A value of zero means no played date.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809382,
+        "ParameterNames": [
+          "PlayedDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedDate",
+        "Documentation": "The date and time the track was last played.  A value of zero means no played date.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809382,
+        "ParameterNames": [
+          "PlayedDate",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayOrderIndex",
+        "Documentation": "The play order index of the track in the owner playlist (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809384,
+        "ParameterNames": [
+          "PlayOrderIndex"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rating",
+        "Documentation": "The rating of the track (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809385,
+        "ParameterNames": [
+          "Rating"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rating",
+        "Documentation": "The rating of the track (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809385,
+        "ParameterNames": [
+          "Rating",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SampleRate",
+        "Documentation": "The sample rate of the track (in Hz).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809387,
+        "ParameterNames": [
+          "SampleRate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The size of the track (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809388,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Start",
+        "Documentation": "The start time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809389,
+        "ParameterNames": [
+          "Start"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Start",
+        "Documentation": "The start time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809389,
+        "ParameterNames": [
+          "Start",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The length of the track (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809391,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackCount",
+        "Documentation": "The total number of tracks on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809392,
+        "ParameterNames": [
+          "TrackCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackCount",
+        "Documentation": "The total number of tracks on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809392,
+        "ParameterNames": [
+          "TrackCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "TrackNumber",
+        "Documentation": "The index of the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809394,
+        "ParameterNames": [
+          "TrackNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackNumber",
+        "Documentation": "The index of the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809394,
+        "ParameterNames": [
+          "TrackNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "VolumeAdjustment",
+        "Documentation": "The relative volume adjustment of the track (-100% to 100%).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809396,
+        "ParameterNames": [
+          "VolumeAdjustment"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "VolumeAdjustment",
+        "Documentation": "The relative volume adjustment of the track (-100% to 100%).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809396,
+        "ParameterNames": [
+          "VolumeAdjustment",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the track was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809398,
+        "ParameterNames": [
+          "Year"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the track was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809398,
+        "ParameterNames": [
+          "Year",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Artwork",
+        "Documentation": "Returns a collection of artwork.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809400,
+        "ParameterNames": [
+          "Artwork"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "URL",
+        "Documentation": "The URL of the stream represented by this track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "URL"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "URL",
+        "Documentation": "The URL of the stream represented by this track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "URL",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Podcast",
+        "Documentation": "True if this is a podcast track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874882,
+        "ParameterNames": [
+          "Podcast"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "UpdatePodcastFeed",
+        "Documentation": "Update the podcast feed for this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874883,
+        "ParameterNames": [
+          "UpdatePodcastFeed"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DownloadPodcastEpisode",
+        "Documentation": "Start downloading the podcast episode that corresponds to this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874884,
+        "ParameterNames": [
+          "DownloadPodcastEpisode"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Category",
+        "Documentation": "Category for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874885,
+        "ParameterNames": [
+          "Category"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Category",
+        "Documentation": "Category for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874885,
+        "ParameterNames": [
+          "Category",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Description",
+        "Documentation": "Description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874887,
+        "ParameterNames": [
+          "Description"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Description",
+        "Documentation": "Description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874887,
+        "ParameterNames": [
+          "Description",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "LongDescription",
+        "Documentation": "Long description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874889,
+        "ParameterNames": [
+          "LongDescription"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "LongDescription",
+        "Documentation": "Long description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874889,
+        "ParameterNames": [
+          "LongDescription",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Reveal",
+        "Documentation": "Reveal the track in the main browser window.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874891,
+        "ParameterNames": [
+          "Reveal"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AlbumRating",
+        "Documentation": "The user or computed rating of the album that this track belongs to (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874892,
+        "ParameterNames": [
+          "AlbumRating"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AlbumRating",
+        "Documentation": "The user or computed rating of the album that this track belongs to (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874892,
+        "ParameterNames": [
+          "AlbumRating",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AlbumRatingKind",
+        "Documentation": "The album rating kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874894,
+        "ParameterNames": [
+          "AlbumRatingKind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ratingKind",
+        "Documentation": "The track rating kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874895,
+        "ParameterNames": [
+          "ratingKind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Playlists",
+        "Documentation": "Returns a collection of playlists that contain the song that this track represents.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874896,
+        "ParameterNames": [
+          "Playlists"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "IITUserPlaylist",
+    "Documentation": "IITUserPlaylist Interface",
+    "Guid": "0a504ded-a0b5-465a-8a94-50e20d7df692",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayFirstTrack",
+        "Documentation": "Start playing the first track in this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "PlayFirstTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Print",
+        "Documentation": "Print this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "Print",
+          "showPrintDialog",
+          "printKind",
+          "theme"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "Search",
+        "Documentation": "Search tracks in this playlist for the specified string.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Search",
+          "searchText",
+          "searchFields"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The playlist kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Source",
+        "Documentation": "The source that contains this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Source"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The total length of all songs in the playlist (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809350,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The total size of all songs in the playlist (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The total length of all songs in the playlist (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visible",
+        "Documentation": "True if the playlist is visible in the Source list.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809357,
+        "ParameterNames": [
+          "Visible"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Tracks",
+        "Documentation": "Returns a collection of tracks in this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Tracks"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AddFile",
+        "Documentation": "Add the specified file path to the user playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "AddFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AddFiles",
+        "Documentation": "Add the specified array of file paths to the user playlist. filePaths can be of type VT_ARRAY|VT_VARIANT, where each entry is a VT_BSTR, or VT_ARRAY|VT_BSTR.  You can also pass a JScript Array object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874881,
+        "ParameterNames": [
+          "AddFiles",
+          "filePaths"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AddURL",
+        "Documentation": "Add the specified streaming audio URL to the user playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874882,
+        "ParameterNames": [
+          "AddURL",
+          "URL"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AddTrack",
+        "Documentation": "Add the specified track to the user playlist.  iTrackToAdd is a VARIANT of type VT_DISPATCH that points to an IITTrack.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874883,
+        "ParameterNames": [
+          "AddTrack",
+          "iTrackToAdd"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Shared",
+        "Documentation": "True if the user playlist is being shared.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874884,
+        "ParameterNames": [
+          "Shared"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shared",
+        "Documentation": "True if the user playlist is being shared.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874884,
+        "ParameterNames": [
+          "Shared",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Smart",
+        "Documentation": "True if this is a smart playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874886,
+        "ParameterNames": [
+          "Smart"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SpecialKind",
+        "Documentation": "The playlist special kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874887,
+        "ParameterNames": [
+          "SpecialKind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Parent",
+        "Documentation": "The parent of this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874888,
+        "ParameterNames": [
+          "Parent"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CreatePlaylist",
+        "Documentation": "Creates a new playlist in a folder playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874889,
+        "ParameterNames": [
+          "CreatePlaylist",
+          "playlistName"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CreateFolder",
+        "Documentation": "Creates a new folder in a folder playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874890,
+        "ParameterNames": [
+          "CreateFolder",
+          "folderName"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Parent",
+        "Documentation": "The parent of this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874888,
+        "ParameterNames": [
+          "Parent",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Reveal",
+        "Documentation": "Reveal the user playlist in the main browser window.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874892,
+        "ParameterNames": [
+          "Reveal"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "ITUserPlaylistSpecialKind",
+    "Documentation": null,
+    "Guid": "62bc24e6-5c77-4fb7-aa6c-b7fa40c6095d",
+    "Kind": "TKIND_ALIAS",
+    "Members": []
+  },
+  {
+    "Name": "IiTunes",
+    "Documentation": "IiTunes Interface",
+    "Guid": "9dd6680b-3edc-40db-a771-e6fe4832e34a",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "BackTrack",
+        "Documentation": "Reposition to the beginning of the current track or go to the previous track if already at start of current track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "BackTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "FastForward",
+        "Documentation": "Skip forward in a playing track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "FastForward"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "NextTrack",
+        "Documentation": "Advance to the next track in the current playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743810,
+        "ParameterNames": [
+          "NextTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Pause",
+        "Documentation": "Pause playback.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Pause"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Play",
+        "Documentation": "Play the currently targeted track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "Play"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayFile",
+        "Documentation": "Play the specified file path, adding it to the library if not already present.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "PlayFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayPause",
+        "Documentation": "Toggle the playing/paused state of the current track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "PlayPause"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PreviousTrack",
+        "Documentation": "Return to the previous track in the current playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "PreviousTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Resume",
+        "Documentation": "Disable fast forward/rewind and resume playback, if playing.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743816,
+        "ParameterNames": [
+          "Resume"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rewind",
+        "Documentation": "Skip backwards in a playing track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743817,
+        "ParameterNames": [
+          "Rewind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Stop",
+        "Documentation": "Stop playback.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743818,
+        "ParameterNames": [
+          "Stop"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ConvertFile",
+        "Documentation": "Start converting the specified file path.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743819,
+        "ParameterNames": [
+          "ConvertFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertFiles",
+        "Documentation": "Start converting the specified array of file paths. filePaths can be of type VT_ARRAY|VT_VARIANT, where each entry is a VT_BSTR, or VT_ARRAY|VT_BSTR.  You can also pass a JScript Array object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743820,
+        "ParameterNames": [
+          "ConvertFiles",
+          "filePaths"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertTrack",
+        "Documentation": "Start converting the specified track.  iTrackToConvert is a VARIANT of type VT_DISPATCH that points to an IITTrack.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743821,
+        "ParameterNames": [
+          "ConvertTrack",
+          "iTrackToConvert"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertTracks",
+        "Documentation": "Start converting the specified tracks.  iTracksToConvert is a VARIANT of type VT_DISPATCH that points to an IITTrackCollection.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743822,
+        "ParameterNames": [
+          "ConvertTracks",
+          "iTracksToConvert"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CheckVersion",
+        "Documentation": "Returns true if this version of the iTunes type library is compatible with the specified version.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743823,
+        "ParameterNames": [
+          "CheckVersion",
+          "majorVersion",
+          "minorVersion"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "GetITObjectByID",
+        "Documentation": "Returns an IITObject corresponding to the specified IDs.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743824,
+        "ParameterNames": [
+          "GetITObjectByID",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "CreatePlaylist",
+        "Documentation": "Creates a new playlist in the main library.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743825,
+        "ParameterNames": [
+          "CreatePlaylist",
+          "playlistName"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "OpenURL",
+        "Documentation": "Open the specified iTunes Store or streaming audio URL.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743826,
+        "ParameterNames": [
+          "OpenURL",
+          "URL"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GotoMusicStoreHomePage",
+        "Documentation": "Go to the iTunes Store home page.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743827,
+        "ParameterNames": [
+          "GotoMusicStoreHomePage"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "UpdateIPod",
+        "Documentation": "Update the contents of the iPod.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743828,
+        "ParameterNames": [
+          "UpdateIPod"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Authorize",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743829,
+        "ParameterNames": [
+          "Authorize",
+          "numElems",
+          "data",
+          "names"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "Quit",
+        "Documentation": "Exits the iTunes application.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743830,
+        "ParameterNames": [
+          "Quit"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Sources",
+        "Documentation": "Returns a collection of music sources (music library, CD, device, etc.).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743831,
+        "ParameterNames": [
+          "Sources"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Encoders",
+        "Documentation": "Returns a collection of encoders.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743832,
+        "ParameterNames": [
+          "Encoders"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EQPresets",
+        "Documentation": "Returns a collection of EQ presets.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743833,
+        "ParameterNames": [
+          "EQPresets"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visuals",
+        "Documentation": "Returns a collection of visual plug-ins.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743834,
+        "ParameterNames": [
+          "Visuals"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Windows",
+        "Documentation": "Returns a collection of windows.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743835,
+        "ParameterNames": [
+          "Windows"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SoundVolume",
+        "Documentation": "Returns the sound output volume (0 = minimum, 100 = maximum).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743836,
+        "ParameterNames": [
+          "SoundVolume"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SoundVolume",
+        "Documentation": "Returns the sound output volume (0 = minimum, 100 = maximum).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743836,
+        "ParameterNames": [
+          "SoundVolume",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Mute",
+        "Documentation": "True if sound output is muted.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743838,
+        "ParameterNames": [
+          "Mute"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Mute",
+        "Documentation": "True if sound output is muted.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743838,
+        "ParameterNames": [
+          "Mute",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayerState",
+        "Documentation": "Returns the current player state.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743840,
+        "ParameterNames": [
+          "PlayerState"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayerPosition",
+        "Documentation": "Returns the player's position within the currently playing track in seconds.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743841,
+        "ParameterNames": [
+          "PlayerPosition"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayerPosition",
+        "Documentation": "Returns the player's position within the currently playing track in seconds.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743841,
+        "ParameterNames": [
+          "PlayerPosition",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CurrentEncoder",
+        "Documentation": "Returns the currently selected encoder (AAC, MP3, AIFF, WAV, etc.).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743843,
+        "ParameterNames": [
+          "CurrentEncoder"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CurrentEncoder",
+        "Documentation": "Returns the currently selected encoder (AAC, MP3, AIFF, WAV, etc.).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743843,
+        "ParameterNames": [
+          "CurrentEncoder",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "VisualsEnabled",
+        "Documentation": "True if visuals are currently being displayed.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743845,
+        "ParameterNames": [
+          "VisualsEnabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "VisualsEnabled",
+        "Documentation": "True if visuals are currently being displayed.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743845,
+        "ParameterNames": [
+          "VisualsEnabled",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "FullScreenVisuals",
+        "Documentation": "True if the visuals are displayed using the entire screen.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743847,
+        "ParameterNames": [
+          "FullScreenVisuals"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "FullScreenVisuals",
+        "Documentation": "True if the visuals are displayed using the entire screen.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743847,
+        "ParameterNames": [
+          "FullScreenVisuals",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "VisualSize",
+        "Documentation": "Returns the size of the displayed visual.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743849,
+        "ParameterNames": [
+          "VisualSize"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "VisualSize",
+        "Documentation": "Returns the size of the displayed visual.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743849,
+        "ParameterNames": [
+          "VisualSize",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CurrentVisual",
+        "Documentation": "Returns the currently selected visual plug-in.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743851,
+        "ParameterNames": [
+          "CurrentVisual"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CurrentVisual",
+        "Documentation": "Returns the currently selected visual plug-in.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743851,
+        "ParameterNames": [
+          "CurrentVisual",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "EQEnabled",
+        "Documentation": "True if the equalizer is enabled.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743853,
+        "ParameterNames": [
+          "EQEnabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EQEnabled",
+        "Documentation": "True if the equalizer is enabled.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743853,
+        "ParameterNames": [
+          "EQEnabled",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CurrentEQPreset",
+        "Documentation": "Returns the currently selected EQ preset.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743855,
+        "ParameterNames": [
+          "CurrentEQPreset"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CurrentEQPreset",
+        "Documentation": "Returns the currently selected EQ preset.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743855,
+        "ParameterNames": [
+          "CurrentEQPreset",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CurrentStreamTitle",
+        "Documentation": "The name of the current song in the playing stream (provided by streaming server).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743857,
+        "ParameterNames": [
+          "CurrentStreamTitle"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CurrentStreamURL",
+        "Documentation": "The URL of the playing stream or streaming web site (provided by streaming server).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743858,
+        "ParameterNames": [
+          "CurrentStreamURL"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BrowserWindow",
+        "Documentation": "Returns the main iTunes browser window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743859,
+        "ParameterNames": [
+          "BrowserWindow"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EQWindow",
+        "Documentation": "Returns the EQ window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743860,
+        "ParameterNames": [
+          "EQWindow"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "LibrarySource",
+        "Documentation": "Returns the source that represents the main library.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743861,
+        "ParameterNames": [
+          "LibrarySource"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "LibraryPlaylist",
+        "Documentation": "Returns the main library playlist in the main library source.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743862,
+        "ParameterNames": [
+          "LibraryPlaylist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CurrentTrack",
+        "Documentation": "Returns the currently targeted track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743863,
+        "ParameterNames": [
+          "CurrentTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CurrentPlaylist",
+        "Documentation": "Returns the playlist containing the currently targeted track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743864,
+        "ParameterNames": [
+          "CurrentPlaylist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SelectedTracks",
+        "Documentation": "Returns a collection containing the currently selected track or tracks.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743865,
+        "ParameterNames": [
+          "SelectedTracks"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Version",
+        "Documentation": "Returns the version of the iTunes application.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743866,
+        "ParameterNames": [
+          "Version"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SetOptions",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743867,
+        "ParameterNames": [
+          "SetOptions",
+          "options"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertFile2",
+        "Documentation": "Start converting the specified file path.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743868,
+        "ParameterNames": [
+          "ConvertFile2",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertFiles2",
+        "Documentation": "Start converting the specified array of file paths. filePaths can be of type VT_ARRAY|VT_VARIANT, where each entry is a VT_BSTR, or VT_ARRAY|VT_BSTR.  You can also pass a JScript Array object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743869,
+        "ParameterNames": [
+          "ConvertFiles2",
+          "filePaths"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertTrack2",
+        "Documentation": "Start converting the specified track.  iTrackToConvert is a VARIANT of type VT_DISPATCH that points to an IITTrack.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743870,
+        "ParameterNames": [
+          "ConvertTrack2",
+          "iTrackToConvert"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertTracks2",
+        "Documentation": "Start converting the specified tracks.  iTracksToConvert is a VARIANT of type VT_DISPATCH that points to an IITTrackCollection.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743871,
+        "ParameterNames": [
+          "ConvertTracks2",
+          "iTracksToConvert"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AppCommandMessageProcessingEnabled",
+        "Documentation": "True if iTunes will process APPCOMMAND Windows messages.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743872,
+        "ParameterNames": [
+          "AppCommandMessageProcessingEnabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AppCommandMessageProcessingEnabled",
+        "Documentation": "True if iTunes will process APPCOMMAND Windows messages.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743872,
+        "ParameterNames": [
+          "AppCommandMessageProcessingEnabled",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ForceToForegroundOnDialog",
+        "Documentation": "True if iTunes will force itself to be the foreground application when it displays a dialog.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743874,
+        "ParameterNames": [
+          "ForceToForegroundOnDialog"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ForceToForegroundOnDialog",
+        "Documentation": "True if iTunes will force itself to be the foreground application when it displays a dialog.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743874,
+        "ParameterNames": [
+          "ForceToForegroundOnDialog",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CreateEQPreset",
+        "Documentation": "Create a new EQ preset.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743876,
+        "ParameterNames": [
+          "CreateEQPreset",
+          "eqPresetName"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CreatePlaylistInSource",
+        "Documentation": "Creates a new playlist in an existing source.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743877,
+        "ParameterNames": [
+          "CreatePlaylistInSource",
+          "playlistName",
+          "iSource"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "GetPlayerButtonsState",
+        "Documentation": "Retrieves the current state of the player buttons.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743878,
+        "ParameterNames": [
+          "GetPlayerButtonsState",
+          "previousEnabled",
+          "playPauseStopState",
+          "nextEnabled"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "PlayerButtonClicked",
+        "Documentation": "Simulate click on a player control button.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743879,
+        "ParameterNames": [
+          "PlayerButtonClicked",
+          "playerButton",
+          "playerButtonModifierKeys"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "CanSetShuffle",
+        "Documentation": "True if the Shuffle property is writable for the specified playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743880,
+        "ParameterNames": [
+          "CanSetShuffle",
+          "iPlaylist"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CanSetSongRepeat",
+        "Documentation": "True if the SongRepeat property is writable for the specified playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743881,
+        "ParameterNames": [
+          "CanSetSongRepeat",
+          "iPlaylist"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ConvertOperationStatus",
+        "Documentation": "Returns an IITConvertOperationStatus object if there is currently a conversion in progress.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743882,
+        "ParameterNames": [
+          "ConvertOperationStatus"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SubscribeToPodcast",
+        "Documentation": "Subscribe to the specified podcast feed URL.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743883,
+        "ParameterNames": [
+          "SubscribeToPodcast",
+          "URL"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "UpdatePodcastFeeds",
+        "Documentation": "Update all podcast feeds.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743884,
+        "ParameterNames": [
+          "UpdatePodcastFeeds"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "CreateFolder",
+        "Documentation": "Creates a new folder in the main library.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743885,
+        "ParameterNames": [
+          "CreateFolder",
+          "folderName"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "CreateFolderInSource",
+        "Documentation": "Creates a new folder in an existing source.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743886,
+        "ParameterNames": [
+          "CreateFolderInSource",
+          "folderName",
+          "iSource"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "SoundVolumeControlEnabled",
+        "Documentation": "True if the sound volume control is enabled.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743887,
+        "ParameterNames": [
+          "SoundVolumeControlEnabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "LibraryXMLPath",
+        "Documentation": "The full path to the current iTunes library XML file.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743888,
+        "ParameterNames": [
+          "LibraryXMLPath"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ITObjectPersistentIDHigh",
+        "Documentation": "Returns the high 32 bits of the persistent ID of the specified IITObject.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743889,
+        "ParameterNames": [
+          "ITObjectPersistentIDHigh",
+          "iObject"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ITObjectPersistentIDLow",
+        "Documentation": "Returns the low 32 bits of the persistent ID of the specified IITObject.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743890,
+        "ParameterNames": [
+          "ITObjectPersistentIDLow",
+          "iObject"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetITObjectPersistentIDs",
+        "Documentation": "Returns the high and low 32 bits of the persistent ID of the specified IITObject.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743891,
+        "ParameterNames": [
+          "GetITObjectPersistentIDs",
+          "iObject",
+          "highID",
+          "lowID"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "PlayerPositionMS",
+        "Documentation": "Returns the player's position within the currently playing track in milliseconds.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743892,
+        "ParameterNames": [
+          "PlayerPositionMS"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayerPositionMS",
+        "Documentation": "Returns the player's position within the currently playing track in milliseconds.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743892,
+        "ParameterNames": [
+          "PlayerPositionMS",
+          null
+        ],
+        "ParameterCount": 1
+      }
+    ]
+  },
+  {
+    "Name": "IITAudioCDPlaylist",
+    "Documentation": "IITAudioCDPlaylist Interface",
+    "Guid": "cf496df3-0fed-4d7d-9bd8-529b6e8a082e",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayFirstTrack",
+        "Documentation": "Start playing the first track in this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "PlayFirstTrack"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Print",
+        "Documentation": "Print this playlist.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "Print",
+          "showPrintDialog",
+          "printKind",
+          "theme"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "Search",
+        "Documentation": "Search tracks in this playlist for the specified string.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Search",
+          "searchText",
+          "searchFields"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The playlist kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Source",
+        "Documentation": "The source that contains this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Source"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The total length of all songs in the playlist (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809350,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Shuffle",
+        "Documentation": "True if songs in the playlist are played in random order.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Shuffle",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The total size of all songs in the playlist (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SongRepeat",
+        "Documentation": "The playback repeat mode.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "SongRepeat",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The total length of all songs in the playlist (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visible",
+        "Documentation": "True if the playlist is visible in the Source list.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809357,
+        "ParameterNames": [
+          "Visible"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Tracks",
+        "Documentation": "Returns a collection of tracks in this playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Tracks"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist of the CD.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "Artist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this CD is a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874881,
+        "ParameterNames": [
+          "Compilation"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the CD.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874882,
+        "ParameterNames": [
+          "Composer"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in this CD's album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874883,
+        "ParameterNames": [
+          "DiscCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the CD disc in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874884,
+        "ParameterNames": [
+          "DiscNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The genre of the CD.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874885,
+        "ParameterNames": [
+          "Genre"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the album was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874886,
+        "ParameterNames": [
+          "Year"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Reveal",
+        "Documentation": "Reveal the CD playlist in the main browser window.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874887,
+        "ParameterNames": [
+          "Reveal"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "IITFileOrCDTrack",
+    "Documentation": "IITFileOrCDTrack Interface",
+    "Guid": "00d7fe99-7868-4cc7-ad9e-acfd70d09566",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "GetITObjectIDs",
+        "Documentation": "Returns the four IDs that uniquely identify this object.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "GetITObjectIDs",
+          "sourceID",
+          "playlistID",
+          "trackID",
+          "databaseID"
+        ],
+        "ParameterCount": 4
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The name of the object.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Name",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Index",
+        "Documentation": "The index of the object in internal application order (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743811,
+        "ParameterNames": [
+          "Index"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "sourceID",
+        "Documentation": "The source ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "sourceID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "playlistID",
+        "Documentation": "The playlist ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "playlistID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "trackID",
+        "Documentation": "The track ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743814,
+        "ParameterNames": [
+          "trackID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackDatabaseID",
+        "Documentation": "The track database ID of the object.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "TrackDatabaseID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Delete",
+        "Documentation": "Delete this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "Delete"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Play",
+        "Documentation": "Start playing this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "Play"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AddArtworkFromFile",
+        "Documentation": "Add artwork from an image file to this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610809346,
+        "ParameterNames": [
+          "AddArtworkFromFile",
+          "filePath"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The track kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809347,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Playlist",
+        "Documentation": "The playlist that contains this track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809348,
+        "ParameterNames": [
+          "Playlist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Album",
+        "Documentation": "The album containing the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Album"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Album",
+        "Documentation": "The album containing the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809349,
+        "ParameterNames": [
+          "Album",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist/source of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Artist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Artist",
+        "Documentation": "The artist/source of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809351,
+        "ParameterNames": [
+          "Artist",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "BitRate",
+        "Documentation": "The bit rate of the track (in kbps).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809353,
+        "ParameterNames": [
+          "BitRate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BPM",
+        "Documentation": "The tempo of the track (in beats per minute).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "BPM"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BPM",
+        "Documentation": "The tempo of the track (in beats per minute).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809354,
+        "ParameterNames": [
+          "BPM",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Comment",
+        "Documentation": "Freeform notes about the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Comment"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Comment",
+        "Documentation": "Freeform notes about the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809356,
+        "ParameterNames": [
+          "Comment",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this track is from a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Compilation"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Compilation",
+        "Documentation": "True if this track is from a compilation album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809358,
+        "ParameterNames": [
+          "Compilation",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809360,
+        "ParameterNames": [
+          "Composer"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Composer",
+        "Documentation": "The composer of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809360,
+        "ParameterNames": [
+          "Composer",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "DateAdded",
+        "Documentation": "The date the track was added to the playlist.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809362,
+        "ParameterNames": [
+          "DateAdded"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809363,
+        "ParameterNames": [
+          "DiscCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscCount",
+        "Documentation": "The total number of discs in the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809363,
+        "ParameterNames": [
+          "DiscCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the disc containing the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809365,
+        "ParameterNames": [
+          "DiscNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "DiscNumber",
+        "Documentation": "The index of the disc containing the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809365,
+        "ParameterNames": [
+          "DiscNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Duration",
+        "Documentation": "The length of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809367,
+        "ParameterNames": [
+          "Duration"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Enabled",
+        "Documentation": "True if the track is checked for playback.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809368,
+        "ParameterNames": [
+          "Enabled"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Enabled",
+        "Documentation": "True if the track is checked for playback.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809368,
+        "ParameterNames": [
+          "Enabled",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "EQ",
+        "Documentation": "The name of the EQ preset of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809370,
+        "ParameterNames": [
+          "EQ"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EQ",
+        "Documentation": "The name of the EQ preset of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809370,
+        "ParameterNames": [
+          "EQ",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Finish",
+        "Documentation": "The stop time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809372,
+        "ParameterNames": [
+          "Finish",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Finish",
+        "Documentation": "The stop time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809372,
+        "ParameterNames": [
+          "Finish"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The music/audio genre (category) of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809374,
+        "ParameterNames": [
+          "Genre"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Genre",
+        "Documentation": "The music/audio genre (category) of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809374,
+        "ParameterNames": [
+          "Genre",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Grouping",
+        "Documentation": "The grouping (piece) of the track.  Generally used to denote movements within classical work.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809376,
+        "ParameterNames": [
+          "Grouping"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Grouping",
+        "Documentation": "The grouping (piece) of the track.  Generally used to denote movements within classical work.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809376,
+        "ParameterNames": [
+          "Grouping",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "KindAsString",
+        "Documentation": "A text description of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809378,
+        "ParameterNames": [
+          "KindAsString"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ModificationDate",
+        "Documentation": "The modification date of the content of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809379,
+        "ParameterNames": [
+          "ModificationDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedCount",
+        "Documentation": "The number of times the track has been played.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809380,
+        "ParameterNames": [
+          "PlayedCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedCount",
+        "Documentation": "The number of times the track has been played.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809380,
+        "ParameterNames": [
+          "PlayedCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayedDate",
+        "Documentation": "The date and time the track was last played.  A value of zero means no played date.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809382,
+        "ParameterNames": [
+          "PlayedDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PlayedDate",
+        "Documentation": "The date and time the track was last played.  A value of zero means no played date.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809382,
+        "ParameterNames": [
+          "PlayedDate",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PlayOrderIndex",
+        "Documentation": "The play order index of the track in the owner playlist (1-based).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809384,
+        "ParameterNames": [
+          "PlayOrderIndex"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rating",
+        "Documentation": "The rating of the track (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809385,
+        "ParameterNames": [
+          "Rating"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Rating",
+        "Documentation": "The rating of the track (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809385,
+        "ParameterNames": [
+          "Rating",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SampleRate",
+        "Documentation": "The sample rate of the track (in Hz).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809387,
+        "ParameterNames": [
+          "SampleRate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Size",
+        "Documentation": "The size of the track (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809388,
+        "ParameterNames": [
+          "Size"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Start",
+        "Documentation": "The start time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809389,
+        "ParameterNames": [
+          "Start"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Start",
+        "Documentation": "The start time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809389,
+        "ParameterNames": [
+          "Start",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Time",
+        "Documentation": "The length of the track (in MM:SS format).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809391,
+        "ParameterNames": [
+          "Time"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackCount",
+        "Documentation": "The total number of tracks on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809392,
+        "ParameterNames": [
+          "TrackCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackCount",
+        "Documentation": "The total number of tracks on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809392,
+        "ParameterNames": [
+          "TrackCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "TrackNumber",
+        "Documentation": "The index of the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809394,
+        "ParameterNames": [
+          "TrackNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "TrackNumber",
+        "Documentation": "The index of the track on the source album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809394,
+        "ParameterNames": [
+          "TrackNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "VolumeAdjustment",
+        "Documentation": "The relative volume adjustment of the track (-100% to 100%).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809396,
+        "ParameterNames": [
+          "VolumeAdjustment"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "VolumeAdjustment",
+        "Documentation": "The relative volume adjustment of the track (-100% to 100%).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809396,
+        "ParameterNames": [
+          "VolumeAdjustment",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the track was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809398,
+        "ParameterNames": [
+          "Year"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Year",
+        "Documentation": "The year the track was recorded/released.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610809398,
+        "ParameterNames": [
+          "Year",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Artwork",
+        "Documentation": "Returns a collection of artwork.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809400,
+        "ParameterNames": [
+          "Artwork"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Location",
+        "Documentation": "The full path to the file represented by this track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "Location"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "UpdateInfoFromFile",
+        "Documentation": "Update this track's information with the information stored in its file.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874881,
+        "ParameterNames": [
+          "UpdateInfoFromFile"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Podcast",
+        "Documentation": "True if this is a podcast track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874882,
+        "ParameterNames": [
+          "Podcast"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "UpdatePodcastFeed",
+        "Documentation": "Update the podcast feed for this track.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874883,
+        "ParameterNames": [
+          "UpdatePodcastFeed"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "RememberBookmark",
+        "Documentation": "True if playback position is remembered.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874884,
+        "ParameterNames": [
+          "RememberBookmark"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "RememberBookmark",
+        "Documentation": "True if playback position is remembered.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874884,
+        "ParameterNames": [
+          "RememberBookmark",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ExcludeFromShuffle",
+        "Documentation": "True if track is skipped when shuffling.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874886,
+        "ParameterNames": [
+          "ExcludeFromShuffle"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ExcludeFromShuffle",
+        "Documentation": "True if track is skipped when shuffling.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874886,
+        "ParameterNames": [
+          "ExcludeFromShuffle",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Lyrics",
+        "Documentation": "Lyrics for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874888,
+        "ParameterNames": [
+          "Lyrics"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Lyrics",
+        "Documentation": "Lyrics for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874888,
+        "ParameterNames": [
+          "Lyrics",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Category",
+        "Documentation": "Category for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874890,
+        "ParameterNames": [
+          "Category"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Category",
+        "Documentation": "Category for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874890,
+        "ParameterNames": [
+          "Category",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Description",
+        "Documentation": "Description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874892,
+        "ParameterNames": [
+          "Description"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Description",
+        "Documentation": "Description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874892,
+        "ParameterNames": [
+          "Description",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "LongDescription",
+        "Documentation": "Long description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874894,
+        "ParameterNames": [
+          "LongDescription"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "LongDescription",
+        "Documentation": "Long description for the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874894,
+        "ParameterNames": [
+          "LongDescription",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "BookmarkTime",
+        "Documentation": "The bookmark time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874896,
+        "ParameterNames": [
+          "BookmarkTime"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "BookmarkTime",
+        "Documentation": "The bookmark time of the track (in seconds).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874896,
+        "ParameterNames": [
+          "BookmarkTime",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "VideoKind",
+        "Documentation": "The video track kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874898,
+        "ParameterNames": [
+          "VideoKind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "VideoKind",
+        "Documentation": "The video track kind.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874898,
+        "ParameterNames": [
+          "VideoKind",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SkippedCount",
+        "Documentation": "The number of times the track has been skipped.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874900,
+        "ParameterNames": [
+          "SkippedCount"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SkippedCount",
+        "Documentation": "The number of times the track has been skipped.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874900,
+        "ParameterNames": [
+          "SkippedCount",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SkippedDate",
+        "Documentation": "The date and time the track was last skipped.  A value of zero means no skipped date.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874902,
+        "ParameterNames": [
+          "SkippedDate"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SkippedDate",
+        "Documentation": "The date and time the track was last skipped.  A value of zero means no skipped date.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874902,
+        "ParameterNames": [
+          "SkippedDate",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "PartOfGaplessAlbum",
+        "Documentation": "True if track is part of a gapless album.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874904,
+        "ParameterNames": [
+          "PartOfGaplessAlbum"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "PartOfGaplessAlbum",
+        "Documentation": "True if track is part of a gapless album.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874904,
+        "ParameterNames": [
+          "PartOfGaplessAlbum",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AlbumArtist",
+        "Documentation": "The album artist of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874906,
+        "ParameterNames": [
+          "AlbumArtist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AlbumArtist",
+        "Documentation": "The album artist of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874906,
+        "ParameterNames": [
+          "AlbumArtist",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Show",
+        "Documentation": "The show name of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874908,
+        "ParameterNames": [
+          "Show"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Show",
+        "Documentation": "The show name of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874908,
+        "ParameterNames": [
+          "Show",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SeasonNumber",
+        "Documentation": "The season number of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874910,
+        "ParameterNames": [
+          "SeasonNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SeasonNumber",
+        "Documentation": "The season number of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874910,
+        "ParameterNames": [
+          "SeasonNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "EpisodeID",
+        "Documentation": "The episode ID of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874912,
+        "ParameterNames": [
+          "EpisodeID"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EpisodeID",
+        "Documentation": "The episode ID of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874912,
+        "ParameterNames": [
+          "EpisodeID",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "EpisodeNumber",
+        "Documentation": "The episode number of the track.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874914,
+        "ParameterNames": [
+          "EpisodeNumber"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "EpisodeNumber",
+        "Documentation": "The episode number of the track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874914,
+        "ParameterNames": [
+          "EpisodeNumber",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Size64High",
+        "Documentation": "The high 32-bits of the size of the track (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874916,
+        "ParameterNames": [
+          "Size64High"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Size64Low",
+        "Documentation": "The low 32-bits of the size of the track (in bytes).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874917,
+        "ParameterNames": [
+          "Size64Low"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Unplayed",
+        "Documentation": "True if track has not been played.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874918,
+        "ParameterNames": [
+          "Unplayed"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Unplayed",
+        "Documentation": "True if track has not been played.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874918,
+        "ParameterNames": [
+          "Unplayed",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SortAlbum",
+        "Documentation": "The album used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874920,
+        "ParameterNames": [
+          "SortAlbum"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SortAlbum",
+        "Documentation": "The album used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874920,
+        "ParameterNames": [
+          "SortAlbum",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SortAlbumArtist",
+        "Documentation": "The album artist used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874922,
+        "ParameterNames": [
+          "SortAlbumArtist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SortAlbumArtist",
+        "Documentation": "The album artist used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874922,
+        "ParameterNames": [
+          "SortAlbumArtist",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SortArtist",
+        "Documentation": "The artist used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874924,
+        "ParameterNames": [
+          "SortArtist"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SortArtist",
+        "Documentation": "The artist used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874924,
+        "ParameterNames": [
+          "SortArtist",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SortComposer",
+        "Documentation": "The composer used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874926,
+        "ParameterNames": [
+          "SortComposer"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SortComposer",
+        "Documentation": "The composer used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874926,
+        "ParameterNames": [
+          "SortComposer",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SortName",
+        "Documentation": "The track name used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874928,
+        "ParameterNames": [
+          "SortName"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SortName",
+        "Documentation": "The track name used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874928,
+        "ParameterNames": [
+          "SortName",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SortShow",
+        "Documentation": "The show name used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874930,
+        "ParameterNames": [
+          "SortShow"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "SortShow",
+        "Documentation": "The show name used for sorting.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874930,
+        "ParameterNames": [
+          "SortShow",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Reveal",
+        "Documentation": "Reveal the track in the main browser window.",
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610874932,
+        "ParameterNames": [
+          "Reveal"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AlbumRating",
+        "Documentation": "The user or computed rating of the album that this track belongs to (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874933,
+        "ParameterNames": [
+          "AlbumRating"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "AlbumRating",
+        "Documentation": "The user or computed rating of the album that this track belongs to (0 to 100).",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874933,
+        "ParameterNames": [
+          "AlbumRating",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "AlbumRatingKind",
+        "Documentation": "The album rating kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874935,
+        "ParameterNames": [
+          "AlbumRatingKind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "ratingKind",
+        "Documentation": "The track rating kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874936,
+        "ParameterNames": [
+          "ratingKind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Playlists",
+        "Documentation": "Returns a collection of playlists that contain the song that this track represents.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874937,
+        "ParameterNames": [
+          "Playlists"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Location",
+        "Documentation": "The full path to the file represented by this track.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610874880,
+        "ParameterNames": [
+          "Location",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "ReleaseDate",
+        "Documentation": "The release date of the track.  A value of zero means no release date.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610874939,
+        "ParameterNames": [
+          "ReleaseDate"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  },
+  {
+    "Name": "IITPlaylistWindow",
+    "Documentation": "IITPlaylistWindow Interface",
+    "Guid": "349cbb45-2e5a-4822-8e4a-a75555a186f7",
+    "Kind": "TKIND_DISPATCH",
+    "Members": [
+      {
+        "Name": "QueryInterface",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612736,
+        "ParameterNames": [
+          "QueryInterface",
+          "riid",
+          "ppvObj"
+        ],
+        "ParameterCount": 2
+      },
+      {
+        "Name": "AddRef",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612737,
+        "ParameterNames": [
+          "AddRef"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Release",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610612738,
+        "ParameterNames": [
+          "Release"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "GetTypeInfoCount",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678272,
+        "ParameterNames": [
+          "GetTypeInfoCount",
+          "pctinfo"
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "GetTypeInfo",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678273,
+        "ParameterNames": [
+          "GetTypeInfo",
+          "itinfo",
+          "lcid",
+          "pptinfo"
+        ],
+        "ParameterCount": 3
+      },
+      {
+        "Name": "GetIDsOfNames",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678274,
+        "ParameterNames": [
+          "GetIDsOfNames",
+          "riid",
+          "rgszNames",
+          "cNames",
+          "lcid",
+          "rgdispid"
+        ],
+        "ParameterCount": 5
+      },
+      {
+        "Name": "Invoke",
+        "Documentation": null,
+        "InvokeKind": "INVOKE_FUNC",
+        "MemberId": 1610678275,
+        "ParameterNames": [
+          "Invoke",
+          "dispidMember",
+          "riid",
+          "lcid",
+          "wFlags",
+          "pdispparams",
+          "pvarResult",
+          "pexcepinfo",
+          "puArgErr"
+        ],
+        "ParameterCount": 8
+      },
+      {
+        "Name": "Name",
+        "Documentation": "The title of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743808,
+        "ParameterNames": [
+          "Name"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Kind",
+        "Documentation": "The window kind.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743809,
+        "ParameterNames": [
+          "Kind"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visible",
+        "Documentation": "True if the window is visible. Note that the main browser window cannot be hidden.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743810,
+        "ParameterNames": [
+          "Visible"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Visible",
+        "Documentation": "True if the window is visible. Note that the main browser window cannot be hidden.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743810,
+        "ParameterNames": [
+          "Visible",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Resizable",
+        "Documentation": "True if the window is resizable.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743812,
+        "ParameterNames": [
+          "Resizable"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Minimized",
+        "Documentation": "True if the window is minimized.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "Minimized"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Minimized",
+        "Documentation": "True if the window is minimized.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743813,
+        "ParameterNames": [
+          "Minimized",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Maximizable",
+        "Documentation": "True if the window is maximizable.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743815,
+        "ParameterNames": [
+          "Maximizable"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Maximized",
+        "Documentation": "True if the window is maximized.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743816,
+        "ParameterNames": [
+          "Maximized"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Maximized",
+        "Documentation": "True if the window is maximized.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743816,
+        "ParameterNames": [
+          "Maximized",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Zoomable",
+        "Documentation": "True if the window is zoomable.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743818,
+        "ParameterNames": [
+          "Zoomable"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Zoomed",
+        "Documentation": "True if the window is zoomed.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743819,
+        "ParameterNames": [
+          "Zoomed"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Zoomed",
+        "Documentation": "True if the window is zoomed.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743819,
+        "ParameterNames": [
+          "Zoomed",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Top",
+        "Documentation": "The screen coordinate of the top edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743821,
+        "ParameterNames": [
+          "Top"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Top",
+        "Documentation": "The screen coordinate of the top edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743821,
+        "ParameterNames": [
+          "Top",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Left",
+        "Documentation": "The screen coordinate of the left edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743823,
+        "ParameterNames": [
+          "Left"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Left",
+        "Documentation": "The screen coordinate of the left edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743823,
+        "ParameterNames": [
+          "Left",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Bottom",
+        "Documentation": "The screen coordinate of the bottom edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743825,
+        "ParameterNames": [
+          "Bottom"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Bottom",
+        "Documentation": "The screen coordinate of the bottom edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743825,
+        "ParameterNames": [
+          "Bottom",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Right",
+        "Documentation": "The screen coordinate of the right edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743827,
+        "ParameterNames": [
+          "Right"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Right",
+        "Documentation": "The screen coordinate of the right edge of the window.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743827,
+        "ParameterNames": [
+          "Right",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Width",
+        "Documentation": "The width of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743829,
+        "ParameterNames": [
+          "Width"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Width",
+        "Documentation": "The width of the window.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743829,
+        "ParameterNames": [
+          "Width",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "Height",
+        "Documentation": "The height of the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610743831,
+        "ParameterNames": [
+          "Height"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Height",
+        "Documentation": "The height of the window.",
+        "InvokeKind": "INVOKE_PROPERTYPUT",
+        "MemberId": 1610743831,
+        "ParameterNames": [
+          "Height",
+          null
+        ],
+        "ParameterCount": 1
+      },
+      {
+        "Name": "SelectedTracks",
+        "Documentation": "Returns a collection containing the currently selected track or tracks.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809344,
+        "ParameterNames": [
+          "SelectedTracks"
+        ],
+        "ParameterCount": 0
+      },
+      {
+        "Name": "Playlist",
+        "Documentation": "The playlist displayed in the window.",
+        "InvokeKind": "INVOKE_PROPERTYGET",
+        "MemberId": 1610809345,
+        "ParameterNames": [
+          "Playlist"
+        ],
+        "ParameterCount": 0
+      }
+    ]
+  }
+]
