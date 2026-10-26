@@ -1,6 +1,6 @@
 namespace WBTunes.Audio;
 
-public sealed record AudioTagMetadata(string Title, string Artist, string AlbumArtist, string Album, string Genre, string Composer, string Grouping, int TrackNumber, int DiscNumber, int Year, string Comments, bool Compilation, string SortTitle, string SortArtist, string SortAlbum, string SortAlbumArtist, string SortComposer);
+public sealed record AudioTagMetadata(string Title, string Artist, string AlbumArtist, string Album, string Genre, string Composer, string Grouping, int TrackNumber, int DiscNumber, int Year, string Comments, bool Compilation, string SortTitle, string SortArtist, string SortAlbum, string SortAlbumArtist, string SortComposer, int TrackCount = 0, int DiscCount = 0);
 
 /// <summary>Writes common, portable music tags directly into supported audio files.</summary>
 public static class AudioTagWriter
@@ -10,6 +10,19 @@ public static class AudioTagWriter
         using var file = TagLib.File.Create(path);
         var picture = file.Tag.Pictures.FirstOrDefault(p => p.Type == TagLib.PictureType.FrontCover) ?? file.Tag.Pictures.FirstOrDefault();
         return picture?.Data?.Data;
+    }
+
+    public static string ReadLyrics(string path)
+    {
+        using var file = TagLib.File.Create(path);
+        return file.Tag.Lyrics ?? "";
+    }
+
+    public static void WriteLyrics(string path, string lyrics)
+    {
+        using var file = TagLib.File.Create(path);
+        file.Tag.Lyrics = lyrics;
+        file.Save();
     }
 
     public static void WriteArtwork(string path, byte[]? image)
@@ -26,7 +39,7 @@ public static class AudioTagWriter
 
     public static void WriteMetadata(string path, AudioTagMetadata track, IReadOnlySet<string> changedFields)
     {
-        if (!changedFields.Overlaps(new[] { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "TrackNumber", "DiscNumber", "Year", "Comments", "Compilation", "SortTitle", "SortArtist", "SortAlbum", "SortAlbumArtist", "SortComposer" })) return;
+        if (!changedFields.Overlaps(new[] { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "TrackNumber", "TrackCount", "DiscNumber", "DiscCount", "Year", "Comments", "Compilation", "SortTitle", "SortArtist", "SortAlbum", "SortAlbumArtist", "SortComposer" })) return;
         using var file = TagLib.File.Create(path);
         var tag = file.Tag;
         if (changedFields.Contains("Title")) tag.Title = track.Title;
@@ -37,7 +50,9 @@ public static class AudioTagWriter
         if (changedFields.Contains("Composer")) tag.Composers = NonEmpty(track.Composer);
         if (changedFields.Contains("Grouping")) tag.Grouping = track.Grouping;
         if (changedFields.Contains("TrackNumber")) tag.Track = (uint)Math.Max(0, track.TrackNumber);
+        if (changedFields.Contains("TrackCount")) tag.TrackCount = (uint)Math.Max(0, track.TrackCount);
         if (changedFields.Contains("DiscNumber")) tag.Disc = (uint)Math.Max(0, track.DiscNumber);
+        if (changedFields.Contains("DiscCount")) tag.DiscCount = (uint)Math.Max(0, track.DiscCount);
         if (changedFields.Contains("Year")) tag.Year = (uint)Math.Max(0, track.Year);
         if (changedFields.Contains("Comments")) tag.Comment = track.Comments;
         if (changedFields.Contains("Compilation"))

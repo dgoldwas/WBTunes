@@ -201,7 +201,7 @@ public sealed class Playlist
     public override string ToString() => Name;
 }
 
-public sealed record ImportProgress(long Tracks, long Playlists, string Message);
+public sealed record ImportProgress(long Tracks, long Playlists, string Message, long BytesRead = 0, long TotalBytes = 0);
 public sealed record ImportResult(long Tracks, long Playlists, long Skipped);
 public sealed record QueueEntry(long TrackId, long? PlaylistPosition);
 public sealed record SortTerm(string Field, bool Desc = false);

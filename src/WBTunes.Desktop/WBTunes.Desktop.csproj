@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF>
-    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><Version>0.3.16</Version>
-    <AssemblyName>WBTunes</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><Version>0.3.22</Version>
+    <AssemblyName>WBTunes</AssemblyName><ApplicationIcon>Assets/WBTunes.ico</ApplicationIcon><ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <ItemGroup><Resource Include="Assets/WBTunes.ico" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../WBTunes.Core/WBTunes.Core.csproj"/><ProjectReference Include="../WBTunes.Audio/WBTunes.Audio.csproj"/></ItemGroup>
 </Project>

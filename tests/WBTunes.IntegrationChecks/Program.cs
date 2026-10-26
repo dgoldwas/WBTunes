@@ -61,7 +61,9 @@ try
     var managedRoot = Path.Combine(root, "consolidated");
     var fullPlan = consolidation.Plan(managedRoot);
     Check(fullPlan.Items.Count == 505 && fullPlan.Missing.Count == 1, "Consolidation plans beyond the visible page and reports missing files");
-    var outcome = await consolidation.ApplyAsync(fullPlan);
+    var itemUpdates = new List<ConsolidationProgress>();
+    var outcome = await consolidation.ApplyAsync(fullPlan, itemProgress: new InlineProgress<ConsolidationProgress>(itemUpdates.Add));
+    Check(itemUpdates.Count == 505 && itemUpdates.Last().Completed == 505 && itemUpdates.Last().Total == 505, "Consolidation reports completed items against the full plan");
     Check(outcome.Copied == 505 && outcome.Failed == 0 && inputs.Take(505).All(t => File.Exists(t.Location)), "Consolidation copies the entire available library and keeps originals");
     Check(consolidationStore.QueryTracks(new TrackQuery { Limit = 1000 }).Count(t => t.Title != "Missing" && t.Location.StartsWith(managedRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(t.Location)) == 505, "Consolidation updates all catalog locations");
     var repeatPlan = consolidation.Plan(managedRoot);
@@ -117,6 +119,65 @@ try
     try { LibraryDataMigration.MigrateIfNeeded(legacyRoot, conflictRoot); throw new Exception("Conflicting settings were overwritten"); }
     catch (IOException) { Check(!File.Exists(Path.Combine(conflictRoot, "library.db")) && File.ReadAllText(Path.Combine(conflictRoot, "settings.json")) == "different settings", "Migration stops without overwriting conflicting files or creating an empty library"); }
 
+    AudioTagWriter.WriteLyrics(imported.Location, "First line\nSecond line");
+    Check(AudioTagWriter.ReadLyrics(imported.Location) == "First line\nSecond line", "Lyrics round-trip through the audio file tag");
+    var totalTrack = store.GetTrack(imported.Id)!;
+    totalTrack.TrackCount = 12; totalTrack.DiscCount = 3;
+    var editTags = new AudioTagMetadata(totalTrack.Title, totalTrack.Artist, totalTrack.AlbumArtist, totalTrack.Album, totalTrack.Genre, totalTrack.Composer, totalTrack.Grouping, totalTrack.TrackNumber, totalTrack.DiscNumber, totalTrack.Year, totalTrack.Comments, totalTrack.Compilation, totalTrack.SortTitle, totalTrack.SortArtist, totalTrack.SortAlbum, totalTrack.SortAlbumArtist, totalTrack.SortComposer, totalTrack.TrackCount, totalTrack.DiscCount);
+    AudioTagWriter.WriteMetadata(totalTrack.Location, editTags, new HashSet<string> { "TrackCount", "DiscCount" });
+    store.SaveTrack(totalTrack);
+    using (var tagged = TagLib.File.Create(totalTrack.Location)) Check(tagged.Tag.TrackCount == 12 && tagged.Tag.DiscCount == 3, "Track and disc totals persist in audio tags");
+    var savedTotals = store.GetTrack(totalTrack.Id)!;
+    Check(savedTotals.TrackCount == 12 && savedTotals.DiscCount == 3, "Track and disc totals persist in library catalog");
+
+    var importFixture = Path.Combine(root, "progress-import.xml");
+    var xmlBuilder = new System.Text.StringBuilder("<plist version=\"1.0\"><dict><key>Library Persistent ID</key><string>PROGRESS</string><key>Tracks</key><dict>");
+    for (var i = 1; i <= 1100; i++) xmlBuilder.Append($"<key>{i}</key><dict><key>Persistent ID</key><string>{i}</string><key>Name</key><string>Song {i}</string></dict>");
+    xmlBuilder.Append("</dict><key>Playlists</key><array/></dict></plist>"); File.WriteAllText(importFixture, xmlBuilder.ToString());
+    var progressStore = new LibraryStore(Path.Combine(root, "progress-import.db"));
+    var importUpdates = new List<ImportProgress>();
+    progressStore.ImportXml(importFixture, new InlineProgress<ImportProgress>(importUpdates.Add));
+    Check(importUpdates.Any(p => p.BytesRead > 0 && p.TotalBytes > 0 && p.BytesRead <= p.TotalBytes), "XML import reports read progress against the source file size");
+
+    var xmlStore = new LibraryStore(Path.Combine(root, "xml-catalog.db"));
+    var xmlA = new Track { Title = "A & café", Artist = "Artist", Album = "Album", Location = source, TrackNumber = 2, TrackCount = 9, DiscNumber = 1, DiscCount = 2 };
+    var xmlB = new Track { Title = "B", Artist = "Artist", Album = "Album", Location = Path.Combine(root, "other # café.mp3") };
+    File.WriteAllText(xmlB.Location, "other test audio");
+    xmlA.Id = xmlStore.AddTrack(xmlA); xmlB.Id = xmlStore.AddTrack(xmlB);
+    var folderId = xmlStore.CreateFolder("Folder");
+    var folderPid = xmlStore.GetPlaylists().Single(p => p.Id == folderId).PersistentId;
+    var regularId = xmlStore.CreatePlaylist("Ordered", folderPid);
+    xmlStore.AddToPlaylist(regularId, new[] { xmlB.Id, xmlA.Id, xmlB.Id });
+    xmlStore.CreateSmartPlaylist("Dynamic", new TrackQuery { RuleArtist = "Artist" });
+    var xmlPath = Path.Combine(root, "WBTunes Library.xml");
+    using (var monitor = new LibraryChangeMonitor(xmlStore.DatabasePath))
+    {
+        var initial = monitor.Version;
+        xmlStore.RecordPlay(xmlA.Id);
+        Check(monitor.Version != initial, "Change monitor sees committed writes from another connection");
+    }
+    xmlStore.ExportXml(xmlPath);
+    var document = System.Xml.Linq.XDocument.Load(xmlPath);
+    var rootKeys = document.Root!.Element("dict")!.Elements().Where(e => e.Name.LocalName == "key").Select(e => e.Value).ToArray();
+    Check(rootKeys.Contains("Tracks") && rootKeys.Contains("Playlists") && rootKeys.Contains("Library Persistent ID"), "XML export is an iTunes-style property list");
+    var copy = new LibraryStore(Path.Combine(root, "xml-roundtrip.db"));
+    var xmlImported = copy.ImportXml(xmlPath);
+    var importedOrdered = copy.GetPlaylists().Single(p => p.Name == "Ordered");
+    var importedItems = copy.QueryTracks(new TrackQuery { PlaylistId = importedOrdered.Id, SortBy = "PlaylistOrder", Limit = 100 });
+    Check(xmlImported.Tracks == 2 && importedItems.Select(t => t.Title).SequenceEqual(new[] { "B", "A & café", "B" }), "Export imports with track metadata and repeated playlist order intact");
+    Check(copy.GetPlaylists().Any(p => p.IsFolder && p.Name == "Folder") && copy.GetPlaylists().Any(p => p.Name == "Dynamic" && p.Count == 2), "Export includes folders and evaluated smart-playlist membership");
+    Check(copy.QueryTracks(new TrackQuery { Search = "A & café" }).Single().TrackCount == 9 && copy.QueryTracks(new TrackQuery { Search = "A & café" }).Single().PlayCount == 1, "Export retains totals and play counts");
+    var foreignXml = Path.Combine(root, "foreign.xml"); File.WriteAllText(foreignXml, "<plist><dict><key>other</key><string>keep</string></dict></plist>");
+    try { xmlStore.ExportXml(foreignXml); throw new Exception("Foreign XML was overwritten"); }
+    catch (IOException) { Check(File.ReadAllText(foreignXml).Contains("keep"), "Publisher refuses to overwrite an unrelated XML file"); }
+    xmlStore.ExportXml(xmlPath);
+    var beforeXml = File.ReadAllBytes(xmlPath);
+    using var stoppedExport = new CancellationTokenSource(); stoppedExport.Cancel();
+    try { xmlStore.ExportXml(xmlPath, stoppedExport.Token); throw new Exception("Cancelled export unexpectedly succeeded"); }
+    catch (OperationCanceledException) { Check(beforeXml.SequenceEqual(File.ReadAllBytes(xmlPath)), "Cancelled export leaves the previous XML intact"); }
+    try { xmlStore.ImportXml(xmlPath); throw new Exception("Self-import unexpectedly succeeded"); }
+    catch (InvalidDataException) { Check(xmlStore.CountTracks() == 2, "Self-import is rejected without duplicating tracks"); }
+
     if (args.Contains("--playback"))
     {
         using var player = new AudioPlayer { Volume = 0 };
@@ -153,6 +214,19 @@ try
         player.Stop();
         await Task.Delay(600);
         Check(player.CurrentPlaybackId == 0 && completions.IsEmpty, "Manual stop invalidates identity and emits no completion");
+        var rapidFirst = player.PlayIdentifiedAsync(longSource, knownDuration: TimeSpan.FromSeconds(4));
+        var rapidSecond = player.PlayIdentifiedAsync(longSource, knownDuration: TimeSpan.FromSeconds(4));
+        var rapidIds = await Task.WhenAll(rapidFirst, rapidSecond);
+        Check(rapidIds[0] == 0 && rapidIds[1] != 0 && player.CurrentPlaybackId == rapidIds[1], "A newer playback request supersedes an in-flight startup");
+        player.Pause();
+        player.Seek(TimeSpan.FromSeconds(0.5));
+        player.Seek(TimeSpan.FromSeconds(1.5));
+        player.Seek(TimeSpan.FromSeconds(2.5));
+        player.Resume();
+        var seekLimit = Stopwatch.StartNew();
+        while (!player.IsPlaying && seekLimit.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(20);
+        Check(player.IsPlaying && player.Position.TotalSeconds >= 2.4 && player.CurrentPlaybackId == rapidIds[1], "Rapid seeks use the latest position and honor resume during decoder startup");
+        player.Stop(); await Task.Delay(500);
         var invalid = Path.Combine(root, "invalid.mp3");
         await File.WriteAllTextAsync(invalid, "This is not audio");
         try

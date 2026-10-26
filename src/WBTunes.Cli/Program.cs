@@ -1,6 +1,6 @@
 using System.Text.Json;
 using WBTunes.Core;
-if (args.Length < 2) { Console.WriteLine("WBTunes library tool: stats DATABASE | import DATABASE XML"); return 2; }
+if (args.Length < 2) { Console.WriteLine("WBTunes library tool: stats DATABASE | import DATABASE XML | export DATABASE XML"); return 2; }
 try
 {
     var store = new LibraryStore(args[1]);
@@ -15,6 +15,11 @@ try
             result,
             Seconds = start.Elapsed.TotalSeconds
         }));
+    }
+    else if (args[0] == "export" && args.Length == 3)
+    {
+        store.ExportXml(args[2]);
+        Console.WriteLine($"Exported {args[2]}");
     }
     else if (args[0] != "stats")
         return 2;

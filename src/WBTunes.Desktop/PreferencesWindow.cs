@@ -72,6 +72,7 @@ internal sealed class PreferencesWindow : Window
     UIElement AdvancedTab()
     {
         var page = Page(); page.Children.Add(Label("Library data")); page.Children.Add(new TextBlock { Text = $"Catalog, preferences, and backups are stored in:\n{dataDirectory}", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
+        page.Children.Add(Label("RadioStudio-compatible library XML")); page.Children.Add(new TextBlock { Text = $"WBTunes updates this file while it runs:\n{System.IO.Path.Combine(dataDirectory, "WBTunes Library.xml")}\nIn RadioStudio, select this file in Settings → iTunes XML library, then refresh the library.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
         var backup = new Button { Content = "Back up library database now", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
         backup.Click += (_, _) => { try { var store = new WBTunes.Core.LibraryStore(System.IO.Path.Combine(dataDirectory, "library.db")); var path = System.IO.Path.Combine(dataDirectory, $"library-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db"); store.Backup(path); MessageBox.Show(this, $"Backup created:\n{path}", "Preferences"); } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Backup failed"); } };
         var open = new Button { Content = "Open data folder", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 6, 10, 6) };

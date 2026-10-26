@@ -26,6 +26,7 @@ public sealed class AudioPlayer : IDisposable
 {
     private readonly object gate = new();
     private Session? active;
+    private CancellationTokenSource? pendingStart;
     private long generation;
     private long playbackSequence;
     private long currentPlaybackId;
@@ -34,6 +35,9 @@ public sealed class AudioPlayer : IDisposable
     private int outputDeviceNumber = -1;
     private string? source;
     private TimeSpan duration;
+    private bool wantsPlayback;
+    private TimeSpan pendingPosition;
+    private TimeSpan seekListened;
 
     public event EventHandler? StateChanged;
     public event EventHandler? TrackEnded;
@@ -56,6 +60,7 @@ public sealed class AudioPlayer : IDisposable
                 return active?.Output.PlaybackState == PlaybackState.Playing;
         }
     }
+    public bool WantsPlayback { get { lock (gate) return currentPlaybackId != 0 && wantsPlayback; } }
     public long CurrentPlaybackId
     {
         get
@@ -79,7 +84,7 @@ public sealed class AudioPlayer : IDisposable
             lock (gate)
             {
                 if (active is not { } session)
-                    return TimeSpan.Zero;
+                    return currentPlaybackId != 0 ? pendingPosition : TimeSpan.Zero;
                 try
                 {
                     return session.Offset + TimeSpan.FromSeconds((double)session.Output.GetPosition() / session.Provider.WaveFormat.AverageBytesPerSecond);
@@ -109,45 +114,55 @@ public sealed class AudioPlayer : IDisposable
     public async Task PlayAsync(string path, CancellationToken cancellationToken = default) => await PlayIdentifiedAsync(path, cancellationToken);
 
     /// <summary>Returns a stable identity for this playback, or zero if a newer request superseded it.</summary>
-    public async Task<long> PlayIdentifiedAsync(string path, CancellationToken cancellationToken = default)
+    public async Task<long> PlayIdentifiedAsync(string path, CancellationToken cancellationToken = default, TimeSpan? knownDuration = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         Stop();
         long request;
         long playbackId;
+        using var startCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         lock (gate)
         {
+            pendingStart = startCancellation;
             request = ++generation;
             playbackId = currentPlaybackId = ++playbackSequence;
+            wantsPlayback = true; pendingPosition = TimeSpan.Zero; seekListened = TimeSpan.Zero; source = null; duration = TimeSpan.Zero;
         }
         try
         {
-            var metadata = await AudioMetadata.ReadAsync(path, cancellationToken);
+            var durationMs = knownDuration is { } known && known > TimeSpan.Zero
+                ? known.TotalMilliseconds
+                : (await AudioMetadata.ReadAsync(path, startCancellation.Token).ConfigureAwait(false)).DurationMs;
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
                 if (request != generation)
                     return 0;
                 source = Path.GetFullPath(path);
-                duration = TimeSpan.FromMilliseconds(metadata.DurationMs);
+                duration = TimeSpan.FromMilliseconds(durationMs);
             }
-            await StartAsync(path, TimeSpan.Zero, request, playbackId, TimeSpan.Zero, cancellationToken);
+            await Task.Run(() => StartAsync(path, TimeSpan.Zero, request, playbackId, TimeSpan.Zero, startCancellation.Token), startCancellation.Token).ConfigureAwait(false);
             lock (gate)
                 return currentPlaybackId == playbackId ? playbackId : 0;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && request != Volatile.Read(ref generation))
+        {
+            return 0;
         }
         catch
         {
             lock (gate)
                 if (request == generation)
                 {
-                    currentPlaybackId = 0;
+                    currentPlaybackId = 0; wantsPlayback = false;
                     generation++;
                 }
             throw;
         }
+        finally { lock (gate) if (ReferenceEquals(pendingStart, startCancellation)) pendingStart = null; }
     }
 
-    private async Task StartAsync(string path, TimeSpan offset, long request, long playbackId, TimeSpan listenedBefore, CancellationToken cancellationToken, bool startPaused = false)
+    private async Task StartAsync(string path, TimeSpan offset, long request, long playbackId, TimeSpan listenedBefore, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var process = MediaTools.Start("ffmpeg", new[] { "-hide_banner", "-nostdin", "-v", "error", "-ss", offset.TotalSeconds.ToString(CultureInfo.InvariantCulture), "-i", path,
@@ -158,27 +173,26 @@ public sealed class AudioPlayer : IDisposable
         try
         {
             var initial = new byte[32768];
-            var count = await process.StandardOutput.BaseStream.ReadAsync(initial, cancellationToken);
+            var count = await process.StandardOutput.BaseStream.ReadAsync(initial, cancellationToken).ConfigureAwait(false);
             if (count == 0)
             {
                 await process.WaitForExitAsync(cancellationToken);
                 throw new IOException("Audio decoding failed. The file may be unavailable, unsupported, or protected by DRM. " + await session.ErrorText);
             }
             session.Provider.Buffer.AddSamples(initial, 0, count);
+            session.Output.Init(session.Provider);
+            var accepted = false;
             lock (gate)
             {
-                if (disposed || request != generation)
+                if (!disposed && request == generation)
                 {
-                    session.Dispose();
-                    return;
+                    session.Output.Volume = volume;
+                    session.Output.PlaybackStopped += (_, args) => OnPlaybackStopped(session, request, args.Exception);
+                    active = session; pendingPosition = offset; accepted = true;
+                    if (wantsPlayback) session.Output.Play();
                 }
-                session.Output.Init(session.Provider);
-                session.Output.Volume = volume;
-                session.Output.PlaybackStopped += (_, args) => OnPlaybackStopped(session, request, args.Exception);
-                active = session;
-                if (!startPaused)
-                    session.Output.Play();
             }
+            if (!accepted) { session.Dispose(); return; }
             session.Pump = PumpAsync(session, request);
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -225,7 +239,7 @@ public sealed class AudioPlayer : IDisposable
                 if (current)
                 {
                     active = null;
-                    currentPlaybackId = 0;
+                    currentPlaybackId = 0; wantsPlayback = false;
                     generation++;
                 }
             }
@@ -248,10 +262,13 @@ public sealed class AudioPlayer : IDisposable
                 return;
             ended = error is null && session.Provider.Completed && session.Provider.Buffer.BufferedBytes == 0;
             if (ended)
+            {
                 completion = new PlaybackCompletedEventArgs(session.SourcePath, session.PlaybackId, session.ListenedBefore + Heard(session), duration);
+                pendingPosition = duration;
+            }
             else
                 currentPlaybackId = 0;
-            active = null;
+            active = null; wantsPlayback = false;
             generation++;
         }
         // Dispose on another thread: disposing WaveOut from its callback can deadlock.
@@ -269,13 +286,19 @@ public sealed class AudioPlayer : IDisposable
     public void Pause()
     {
         lock (gate)
+        {
+            wantsPlayback = false;
             active?.Output.Pause();
+        }
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
     public void Resume()
     {
         lock (gate)
+        {
+            if (currentPlaybackId != 0) wantsPlayback = true;
             active?.Output.Play();
+        }
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -284,57 +307,64 @@ public sealed class AudioPlayer : IDisposable
         string? path;
         long request;
         Session? previous;
-        bool paused;
+        CancellationTokenSource? previousStart;
+        var startCancellation = new CancellationTokenSource();
         long playbackId;
         TimeSpan listenedBefore;
         lock (gate)
         {
-            if (active is null)
-                return;
+            if (currentPlaybackId == 0 || source is null) { startCancellation.Dispose(); return; }
+            previousStart = pendingStart; pendingStart = startCancellation;
             position = TimeSpan.FromMilliseconds(Math.Clamp(position.TotalMilliseconds, 0, Math.Max(0, duration.TotalMilliseconds - 1)));
-            path = source;
-            previous = active;
-            paused = active.Output.PlaybackState != PlaybackState.Playing;
-            playbackId = active.PlaybackId;
-            listenedBefore = active.ListenedBefore + Heard(active);
-            active = null;
-            request = ++generation;
+            path = source; previous = active; playbackId = currentPlaybackId;
+            listenedBefore = previous == null ? seekListened : previous.ListenedBefore + Heard(previous);
+            seekListened = listenedBefore; pendingPosition = position; active = null; request = ++generation;
         }
-        previous.Dispose();
-        if (path is not null)
-            _ = SeekAsync(path, position, request, playbackId, listenedBefore, paused);
+        CancelInBackground(previousStart);
+        if (previous != null) _ = Task.Run(previous.Dispose);
+        _ = Task.Run(() => SeekAsync(path, position, request, playbackId, listenedBefore, startCancellation));
+        StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task SeekAsync(string path, TimeSpan position, long request, long playbackId, TimeSpan listenedBefore, bool paused)
+    private async Task SeekAsync(string path, TimeSpan position, long request, long playbackId, TimeSpan listenedBefore, CancellationTokenSource startCancellation)
     {
-        try
-        {
-            await StartAsync(path, position, request, playbackId, listenedBefore, CancellationToken.None, paused);
-        }
+        try { await StartAsync(path, position, request, playbackId, listenedBefore, startCancellation.Token).ConfigureAwait(false); }
         catch (Exception error)
         {
             lock (gate)
             {
-                if (request != generation)
-                    return;
-                currentPlaybackId = 0;
+                if (request != generation) return;
+                currentPlaybackId = 0; wantsPlayback = false;
             }
             RaisePlaybackFailed(playbackId, path, error);
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
+        finally
+        {
+            lock (gate) if (ReferenceEquals(pendingStart, startCancellation)) pendingStart = null;
+            startCancellation.Dispose();
+        }
+    }
+
+    private static void CancelInBackground(CancellationTokenSource? cancellation)
+    {
+        if (cancellation == null) return;
+        _ = Task.Run(() => { try { cancellation.Cancel(); } catch (ObjectDisposedException) { } });
     }
 
     public void Stop()
     {
         Session? session;
+        CancellationTokenSource? pending;
         lock (gate)
         {
-            session = active;
+            session = active; pending = pendingStart; pendingStart = null;
             active = null;
-            currentPlaybackId = 0;
+            currentPlaybackId = 0; wantsPlayback = false; pendingPosition = TimeSpan.Zero;
             generation++;
         }
-        session?.Dispose();
+        CancelInBackground(pending);
+        if (session != null) _ = Task.Run(session.Dispose);
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 

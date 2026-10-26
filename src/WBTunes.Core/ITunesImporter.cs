@@ -9,7 +9,7 @@ public sealed partial class LibraryStore
 {
     public ImportResult ImportXml(string path, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1024 * 1024, FileOptions.SequentialScan);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreWhitespace = true, IgnoreComments = true, MaxCharactersFromEntities = 1024 });
         reader.MoveToContent();
         if (reader.Name != "plist")
@@ -28,6 +28,7 @@ public sealed partial class LibraryStore
         var root = new Dictionary<string, object?>();
         var libraryId = "";
         long tracks = 0, skipped = 0, playlists = 0;
+        var lastProgress = Environment.TickCount64;
         bool foundTracks = false;
         using var upsert = BuildTrackUpsert(c, tx);
         using var map = c.CreateCommand();
@@ -58,6 +59,11 @@ public sealed partial class LibraryStore
                         var source = reader.ReadElementContentAsString("key", "");
                         reader.MoveToContent();
                         var metadata = ReadValue(reader) as Dictionary<string, object?> ?? throw new InvalidDataException("Invalid track dictionary.");
+                        if (progress != null && Environment.TickCount64 - lastProgress >= 250)
+                        {
+                            progress.Report(new(tracks, playlists, $"Reading XML · {tracks:N0} audio tracks", stream.Position, stream.Length));
+                            lastProgress = Environment.TickCount64;
+                        }
                         if (!IsAudio(metadata))
                         {
                             skipped++;
@@ -72,8 +78,7 @@ public sealed partial class LibraryStore
                         map.Parameters["$id"].Value = id;
                         map.ExecuteNonQuery();
                         tracks++;
-                        if (tracks % 1000 == 0)
-                            progress?.Report(new(tracks, playlists, $"Imported {tracks:N0} audio tracks"));
+                        if (tracks % 1000 == 0) { progress?.Report(new(tracks, playlists, $"Reading XML · {tracks:N0} audio tracks", stream.Position, stream.Length)); lastProgress = Environment.TickCount64; }
                     }
                     reader.ReadEndElement();
                 }
@@ -95,7 +100,7 @@ public sealed partial class LibraryStore
                         ImportPlaylist(c, tx, libraryId, metadata, playlists);
                         playlists++;
                         if (playlists % 25 == 0)
-                            progress?.Report(new(tracks, playlists, $"Imported {playlists:N0} playlists"));
+                            progress?.Report(new(tracks, playlists, $"Importing {playlists:N0} playlists", stream.Position, stream.Length));
                     }
                     reader.ReadEndElement();
                 }
@@ -105,7 +110,12 @@ public sealed partial class LibraryStore
                 var value = ReadValue(reader);
                 root[key] = value;
                 if (key == "Library Persistent ID")
+                {
                     libraryId = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+                    using var own = c.CreateCommand(); own.Transaction = tx; own.CommandText = "SELECT value FROM settings WHERE key='xml-library-id'";
+                    if (own.ExecuteScalar() is string ownId && string.Equals(ownId, libraryId, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("This XML is this WBTunes library's own generated export. Import an external library XML instead.");
+                }
             }
         }
         reader.ReadEndElement();

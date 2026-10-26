@@ -504,7 +504,7 @@ public sealed partial class LibraryStore
         using var cmd = c.CreateCommand();
         cmd.CommandText = """
         UPDATE tracks SET title=$title,artist=$artist,album_artist=$albumArtist,album=$album,genre=$genre,composer=$composer,
-        grouping_name=$grouping,sort_title=$sortTitle,sort_artist=$sortArtist,sort_album=$sortAlbum,sort_album_artist=$sortAlbumArtist,sort_composer=$sortComposer,track_number=$track,disc_number=$disc,
+        grouping_name=$grouping,sort_title=$sortTitle,sort_artist=$sortArtist,sort_album=$sortAlbum,sort_album_artist=$sortAlbumArtist,sort_composer=$sortComposer,track_number=$track,track_count=$trackCount,disc_number=$disc,disc_count=$discCount,
         year=$year,rating=$rating,location=$location,source_location=$sourceLocation,comments=$comments,compilation=$compilation,enabled=$enabled,locally_edited=1,edited_fields_json=$editedFields WHERE id=$id
         """;
         TrackParameters(cmd, t);
@@ -518,7 +518,7 @@ public sealed partial class LibraryStore
         yield return ("title", a.Title, b.Title); yield return ("artist", a.Artist, b.Artist); yield return ("album_artist", a.AlbumArtist, b.AlbumArtist); yield return ("album", a.Album, b.Album);
         yield return ("genre", a.Genre, b.Genre); yield return ("composer", a.Composer, b.Composer); yield return ("grouping_name", a.Grouping, b.Grouping);
         yield return ("sort_title", a.SortTitle, b.SortTitle); yield return ("sort_artist", a.SortArtist, b.SortArtist); yield return ("sort_album", a.SortAlbum, b.SortAlbum); yield return ("sort_album_artist", a.SortAlbumArtist, b.SortAlbumArtist); yield return ("sort_composer", a.SortComposer, b.SortComposer);
-        yield return ("track_number", a.TrackNumber, b.TrackNumber); yield return ("disc_number", a.DiscNumber, b.DiscNumber); yield return ("year", a.Year, b.Year); yield return ("rating", a.Rating, b.Rating); yield return ("location", a.Location, b.Location); yield return ("comments", a.Comments, b.Comments); yield return ("compilation", a.Compilation, b.Compilation); yield return ("enabled", a.Enabled, b.Enabled);
+        yield return ("track_number", a.TrackNumber, b.TrackNumber); yield return ("track_count", a.TrackCount, b.TrackCount); yield return ("disc_number", a.DiscNumber, b.DiscNumber); yield return ("disc_count", a.DiscCount, b.DiscCount); yield return ("year", a.Year, b.Year); yield return ("rating", a.Rating, b.Rating); yield return ("location", a.Location, b.Location); yield return ("comments", a.Comments, b.Comments); yield return ("compilation", a.Compilation, b.Compilation); yield return ("enabled", a.Enabled, b.Enabled);
     }
     private static void TrackParameters(SqliteCommand cmd, Track t)
     {

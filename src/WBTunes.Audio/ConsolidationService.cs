@@ -3,6 +3,7 @@ using WBTunes.Core;
 namespace WBTunes.Audio;
 
 public sealed record ConsolidationPlan(IReadOnlyList<OrganizeItem> Items, IReadOnlyList<string> Missing);
+public sealed record ConsolidationProgress(int Completed, int Total, string Message);
 public sealed record ConsolidationResult(int Copied, int AlreadyOrganized, int Failed, bool Cancelled, IReadOnlyList<string> Errors);
 
 /// <summary>Plans the whole catalog and commits each verified copy independently.</summary>
@@ -34,7 +35,7 @@ public sealed class ConsolidationService
         return new(organizer.Preview(tracks, root), missing);
     }
 
-    public async Task<ConsolidationResult> ApplyAsync(ConsolidationPlan plan, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<ConsolidationResult> ApplyAsync(ConsolidationPlan plan, IProgress<string>? progress = null, CancellationToken cancellationToken = default, IProgress<ConsolidationProgress>? itemProgress = null)
     {
         int copied = 0, already = 0, failed = 0;
         var errors = new List<string>();
@@ -58,6 +59,7 @@ public sealed class ConsolidationService
             }
             catch (OperationCanceledException) { return new(copied, already, failed, true, errors); }
             catch (Exception ex) { failed++; if (errors.Count < 10) errors.Add($"{Path.GetFileName(item.Source)}: {ex.Message}"); }
+            finally { if (!cancellationToken.IsCancellationRequested) itemProgress?.Report(new(i + 1, plan.Items.Count, $"Consolidating: {Path.GetFileName(item.Source)}")); }
         }
         return new(copied, already, failed, false, errors);
     }
