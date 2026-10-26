@@ -46,7 +46,7 @@ internal sealed class PreferencesWindow : Window
         footer.Children.Add(cancel); footer.Children.Add(save); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
 
         var tabs = new TabControl();
-        tabs.Items.Add(Tab("General", GeneralTab())); tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Advanced", AdvancedTab()));
+        tabs.Items.Add(Tab("General", GeneralTab())); tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Advanced", new ScrollViewer { Content = AdvancedTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
         root.Children.Add(tabs); Content = root;
     }
 
@@ -75,7 +75,37 @@ internal sealed class PreferencesWindow : Window
         var backup = new Button { Content = "Back up library database now", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
         backup.Click += (_, _) => { try { var store = new WBTunes.Core.LibraryStore(System.IO.Path.Combine(dataDirectory, "library.db")); var path = System.IO.Path.Combine(dataDirectory, $"library-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db"); store.Backup(path); MessageBox.Show(this, $"Backup created:\n{path}", "Preferences"); } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Backup failed"); } };
         var open = new Button { Content = "Open data folder", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
-        open.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", dataDirectory) { UseShellExecute = true }); page.Children.Add(backup); page.Children.Add(open); return page;
+        open.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", dataDirectory) { UseShellExecute = true }); page.Children.Add(backup); page.Children.Add(open);
+        var cleanup = new Button { Content = "Clean up old library data…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
+        cleanup.Click += async (_, _) =>
+        {
+            var old = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WBTunes");
+            try
+            {
+                if (Process.GetProcessesByName("WBTunes").Any(p => p.Id != Environment.ProcessId)) { MessageBox.Show(this, "Close other WBTunes windows before cleaning up old data.", "Old library cleanup"); return; }
+                cleanup.IsEnabled = false;
+                var currentStore = new WBTunes.Core.LibraryStore(System.IO.Path.Combine(dataDirectory, "library.db"));
+                var reason = await Task.Run(() => WBTunes.Core.LibraryDataMigration.CleanupBlockReason(old, dataDirectory, currentStore));
+                if (reason != null) { MessageBox.Show(this, reason, "Old library cleanup"); return; }
+                if (MessageBox.Show(this, $"Move the verified old library data folder to the Windows Recycle Bin?\n\n{old}\n\nYour current library in {dataDirectory} will remain in place.", "Old library cleanup", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+                if (Process.GetProcessesByName("WBTunes").Any(p => p.Id != Environment.ProcessId)) { MessageBox.Show(this, "Another WBTunes window is open. Close it before cleanup.", "Old library cleanup"); return; }
+                reason = await Task.Run(() => WBTunes.Core.LibraryDataMigration.CleanupBlockReason(old, dataDirectory, currentStore));
+                if (reason != null) { MessageBox.Show(this, reason, "Old library cleanup"); return; }
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(old, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                MessageBox.Show(this, "Old library data was moved to the Recycle Bin.", "Old library cleanup");
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Old library cleanup"); }
+            finally { cleanup.IsEnabled = true; }
+        };
+        var uninstall = new Button { Content = "Remove old per-user installation…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
+        uninstall.Click += (_, _) =>
+        {
+            var old = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "WBTunes", "unins000.exe");
+            if (!System.IO.File.Exists(old)) { MessageBox.Show(this, "No old per-user WBTunes uninstaller was found.", "Old installation"); return; }
+            if (MessageBox.Show(this, "Start the old per-user WBTunes uninstaller? Follow its prompts to remove the old installation.", "Old installation", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            try { Process.Start(new ProcessStartInfo(old) { UseShellExecute = true }); } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Old installation"); }
+        };
+        page.Children.Add(cleanup); page.Children.Add(uninstall); return page;
     }
     UIElement FolderRow(TextBox field, string title)
     {

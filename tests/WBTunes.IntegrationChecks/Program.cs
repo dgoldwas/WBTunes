@@ -46,6 +46,77 @@ try
     Check(afterOrganize.Location.Contains("Integration Album Artist") && afterOrganize.Location.Contains("1-02 Integration Title"), "Managed path uses album artist, disc and track number");
     Check(File.Exists(output) && Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(source))) == sourceHash, "Conversion and organization preserve both source files");
 
+    // Consolidation must enumerate the complete catalog, preserve identities, and be repeatable.
+    var consolidationStore = new LibraryStore(Path.Combine(root, "consolidation.db"));
+    var sources = Path.Combine(root, "consolidation-sources"); Directory.CreateDirectory(sources);
+    var inputs = new List<Track>();
+    for (var i = 0; i < 505; i++)
+    {
+        var path = Path.Combine(sources, $"{i}.mp3"); File.WriteAllText(path, $"audio {i}");
+        inputs.Add(new Track { Title = i < 2 ? "Same title" : $"Track {i}", Artist = "Artist", Album = "Album", Location = path });
+    }
+    inputs.Add(new Track { Title = "Missing", Location = Path.Combine(sources, "missing.mp3") });
+    consolidationStore.UpsertLocalTracks(inputs);
+    var consolidation = new ConsolidationService(consolidationStore, Path.Combine(root, "consolidation-journals"));
+    var managedRoot = Path.Combine(root, "consolidated");
+    var fullPlan = consolidation.Plan(managedRoot);
+    Check(fullPlan.Items.Count == 505 && fullPlan.Missing.Count == 1, "Consolidation plans beyond the visible page and reports missing files");
+    var outcome = await consolidation.ApplyAsync(fullPlan);
+    Check(outcome.Copied == 505 && outcome.Failed == 0 && inputs.Take(505).All(t => File.Exists(t.Location)), "Consolidation copies the entire available library and keeps originals");
+    Check(consolidationStore.QueryTracks(new TrackQuery { Limit = 1000 }).Count(t => t.Title != "Missing" && t.Location.StartsWith(managedRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(t.Location)) == 505, "Consolidation updates all catalog locations");
+    var repeatPlan = consolidation.Plan(managedRoot);
+    Check(repeatPlan.Items.All(i => i.AlreadyOrganized), "Repeated consolidation recognizes collision-suffixed files");
+    using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+    var cancelledResult = await consolidation.ApplyAsync(repeatPlan, cancellationToken: cancelled.Token);
+    Check(cancelledResult.Cancelled && cancelledResult.Copied == 0, "Cancelled consolidation leaves completed library locations intact");
+
+    var partialStore = new LibraryStore(Path.Combine(root, "partial-consolidation.db"));
+    var partialPaths = Enumerable.Range(0, 3).Select(i => Path.Combine(sources, $"partial-{i}.mp3")).ToArray();
+    foreach (var path in partialPaths) File.WriteAllText(path, path);
+    partialStore.UpsertLocalTracks(partialPaths.Select((path, i) => new Track { Title = $"Partial {i}", Artist = "Artist", Album = "Album", Location = path }));
+    var partialService = new ConsolidationService(partialStore, Path.Combine(root, "partial-journals"));
+    var partialPlan = partialService.Plan(Path.Combine(root, "partial-managed"));
+    using var stopAfterFirst = new CancellationTokenSource();
+    var progressCalls = 0;
+    var partialResult = await partialService.ApplyAsync(partialPlan, new InlineProgress<string>(_ => { if (++progressCalls == 2) stopAfterFirst.Cancel(); }), stopAfterFirst.Token);
+    Check(partialResult.Cancelled && partialResult.Copied == 1 && partialStore.QueryTracks(new TrackQuery()).Count(t => t.Location.Contains("partial-managed")) == 1, "Mid-operation cancellation retains the completed catalog update");
+    var remainingPlan = partialService.Plan(Path.Combine(root, "partial-managed"));
+    File.Delete(remainingPlan.Items.First(i => !i.AlreadyOrganized).Source);
+    var failureResult = await partialService.ApplyAsync(remainingPlan);
+    Check(failureResult.Failed == 1 && failureResult.Copied == 1 && failureResult.AlreadyOrganized == 1, "A missing source after preview is reported while other files finish");
+
+    var legacyRoot = Path.Combine(root, "legacy-data");
+    var newRoot = Path.Combine(root, "music", "WBTunes");
+    var legacyStore = new LibraryStore(Path.Combine(legacyRoot, "library.db"));
+    var legacyTrack = new Track { Title = "Migration track", Location = source };
+    legacyStore.AddTrack(legacyTrack);
+    File.WriteAllText(Path.Combine(legacyRoot, "settings.json"), "{\"LibraryName\":\"Existing library\"}");
+    Directory.CreateDirectory(Path.Combine(legacyRoot, "journals"));
+    File.WriteAllText(Path.Combine(legacyRoot, "journals", "existing.jsonl"), "journal");
+    using (var live = new SqliteConnection($"Data Source={Path.Combine(legacyRoot, "library.db")};Pooling=False"))
+    {
+        live.Open();
+        using var write = live.CreateCommand(); write.CommandText = "UPDATE tracks SET title='WAL committed'"; write.ExecuteNonQuery();
+        Check(LibraryDataMigration.MigrateIfNeeded(legacyRoot, newRoot), "Existing library migrates to the Music folder");
+        var migrated = new LibraryStore(Path.Combine(newRoot, "library.db"));
+        Check(migrated.QueryTracks(new TrackQuery()).Single().Title == "WAL committed" && File.Exists(Path.Combine(legacyRoot, "library.db")), "SQLite backup includes committed WAL data and retains original database");
+        Check(LibraryDataMigration.CleanupBlockReason(legacyRoot, newRoot, migrated) == null, "Unchanged migrated data with no old-folder audio references is eligible for cleanup");
+        var legacyAudio = Path.Combine(legacyRoot, "audio.mp3"); File.WriteAllText(legacyAudio, "audio");
+        Check(LibraryDataMigration.CleanupBlockReason(legacyRoot, newRoot, migrated) != null, "Changed old library files block cleanup");
+        File.Delete(legacyAudio);
+        var trackReferencingOldFolder = migrated.QueryTracks(new TrackQuery()).Single();
+        trackReferencingOldFolder.SourceLocation = Path.Combine(legacyRoot, "original.mp3");
+        migrated.SaveTrack(trackReferencingOldFolder);
+        Check(LibraryDataMigration.CleanupBlockReason(legacyRoot, newRoot, migrated) != null, "Old-folder source references block cleanup");
+
+    }
+    Check(File.ReadAllText(Path.Combine(newRoot, "settings.json")).Contains("Existing library") && File.Exists(Path.Combine(newRoot, "journals", "existing.jsonl")), "Migration retains preferences and journals");
+    Check(!LibraryDataMigration.MigrateIfNeeded(legacyRoot, newRoot), "Migration does not overwrite an existing destination library");
+    var conflictRoot = Path.Combine(root, "migration-conflict"); Directory.CreateDirectory(conflictRoot);
+    File.WriteAllText(Path.Combine(conflictRoot, "settings.json"), "different settings");
+    try { LibraryDataMigration.MigrateIfNeeded(legacyRoot, conflictRoot); throw new Exception("Conflicting settings were overwritten"); }
+    catch (IOException) { Check(!File.Exists(Path.Combine(conflictRoot, "library.db")) && File.ReadAllText(Path.Combine(conflictRoot, "settings.json")) == "different settings", "Migration stops without overwriting conflicting files or creating an empty library"); }
+
     if (args.Contains("--playback"))
     {
         using var player = new AudioPlayer { Volume = 0 };
@@ -98,3 +169,5 @@ finally
     SqliteConnection.ClearAllPools();
     Directory.Delete(root, recursive: true);
 }
+
+sealed class InlineProgress<T>(Action<T> action) : IProgress<T> { public void Report(T value) => action(value); }

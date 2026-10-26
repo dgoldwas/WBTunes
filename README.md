@@ -1,14 +1,14 @@
-# WBTunes 0.3.13 — Windows development preview
+# WBTunes 0.3.16 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.13-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.16-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
 
-The default database, settings, import backups, and organization journals are in `%LOCALAPPDATA%/WBTunes`. Use `WBTunes.exe --data C:/some/separate/folder` for an isolated library. Copy the database using Preferences → Advanced → Back up library database, not by copying a live WAL database file on its own.
+The default database, settings, import backups, and organization journals are in your Windows Music folder under `WBTunes`. The default managed audio folder is `Music/WBTunes/Media`, and new installations copy added audio there by default. On first launch, an existing `%LOCALAPPDATA%/WBTunes` library is copied to the new location using a SQLite backup; the original is retained. Existing managed-folder preferences and audio locations stay unchanged. Preferences → Advanced provides controls to run the old per-user uninstaller and to move unchanged, verified old library data to the Recycle Bin; cleanup is blocked when the current library still references files there. If a library database already exists in the Music folder it is used without overwriting it. Use `WBTunes.exe --data C:/some/separate/folder` for an isolated library. Copy the database using Preferences → Advanced → Back up library database, not by copying a live WAL database file on its own.
 
 ## Use
 
@@ -22,6 +22,7 @@ The default database, settings, import backups, and organization journals are in
 - Preferences uses General, Playback, Files, and Advanced tabs for the library name, playback device and volume, managed/import and conversion folders, and database backup/data-folder access. Play-history policy is documented below.
 - Import audio files or recursively scan a folder. Folder import skips reparse points, ignores inaccessible directories, reports duplicates, and continues after per-file errors.
 - Convert creates and imports MP3, AAC, FLAC, ALAC, WAV, or AIFF. Defaults are MP3 320 kb/s, AAC 256 kb/s and WAV/AIFF 24-bit; the conversion dialog accepts supported bitrate, sample-rate, channel, and bit-depth settings. Original audio is retained. Protected DRM files cannot be converted. Conversion and organization have a Cancel operation button; previously completed work is retained.
+- File → Consolidate Library copies the entire catalog into the managed music folder, independent of the current selection and filters. Files are organized by album artist/album and track number, verified before library locations change, and originals are retained. Missing files are skipped and reported; completed work remains if canceled.
 - Organize files previews `Album Artist/Album/[disc-]track Title.ext` destinations, copies and verifies audio, updates WBTunes locations, and retains originals. Preferences can enable organized copies for future audio imports. XML imports keep their source paths.
 
 ## Migration and parity limits
@@ -49,3 +50,9 @@ dotnet run --project src/WBTunes.Audio/Checks/WBTunes.Audio.Checks.csproj -c Rel
 ```
 
 The ZIP builder explicitly writes forward-slash entry paths and verifies them. Test fixtures use temporary audio/database files. The large-library check reads the existing XML and uses a disposable database.
+
+## Windows installer (preview)
+
+Run `artifacts/WBTunes-0.3.16-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer. Home Sharing is not implemented yet.
+
+To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.

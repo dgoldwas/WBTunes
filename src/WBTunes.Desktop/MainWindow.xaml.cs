@@ -46,6 +46,7 @@ public partial class MainWindow : Window
             settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new();
         }
         catch { }
+        if (string.IsNullOrWhiteSpace(settings.MediaRoot)) settings.MediaRoot = Path.Combine(App.DataDirectory, "Media");
         InitializeComponent();
         TracksGrid.AddHandler(ContextMenuService.ContextMenuOpeningEvent, new ContextMenuEventHandler(ColumnHeaderContextMenu_Opening), true);
         LibraryRootButton.Content = $"♫   {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName)}";
@@ -151,6 +152,7 @@ public partial class MainWindow : Window
         var restorePendingSelections = false;
         var q = Query();
         var useAlbumArtists = UseAlbumArtists.IsChecked == true;
+        var groupCompilations = GroupCompilations.IsChecked == true;
         var groupField = SelectedGroupField();
         var facetFields = facetLists.Keys.ToArray();
         if (!busy)
@@ -175,7 +177,7 @@ public partial class MainWindow : Window
                     typeof(TrackQuery).GetProperty(filterName)?.SetValue(fq, null);
                     var listName = filterName switch { "Artist" => "Artists", "AlbumArtist" => "AlbumArtists", "Album" => "Albums", "Genre" => "Genres", "Composer" => "Composers", "Grouping" => "Groupings", "Year" => "Years", "TrackNumber" => "TrackNumbers", "DiscNumber" => "DiscNumbers", "Rating" => "Ratings", "PlayCount" => "PlayCounts", "SkipCount" => "SkipCounts", "Compilation" => "CompilationStates", "Enabled" => "EnabledStates", "Kind" => "Kinds", "DateAdded" => "DateAddedDays", "LastPlayed" => "LastPlayedDays", _ => "" };
                     if (listName != "") { object emptyList = filterName switch { "Year" or "TrackNumber" or "DiscNumber" or "Rating" or "Compilation" or "Enabled" => new List<int>(), "PlayCount" or "SkipCount" => new List<long>(), _ => new List<string>() }; typeof(TrackQuery).GetProperty(listName)!.SetValue(fq, emptyList); }
-                    if (f == "Artist" && GroupCompilations.IsChecked == true)
+                    if (f == "Artist" && groupCompilations)
                     {
                         fq.Artist = null; fq.Artists.Clear(); fq.AlbumArtist = null; fq.AlbumArtists.Clear(); fq.CompilationArtistGroup = false;
                         fq.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 0 };
@@ -667,7 +669,8 @@ public partial class MainWindow : Window
         var name = Dialogs.Text(this, "New playlist", "Playlist name");
         if (string.IsNullOrWhiteSpace(name))
             return;
-        await Task.Run(() => store.CreatePlaylist(name, SelectedFolder()));
+        var parent = SelectedFolder();
+        await Task.Run(() => store.CreatePlaylist(name, parent));
         await ReloadPlaylistsAsync();
     }
     string? SelectedFolder() => ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag as Playlist) is { IsFolder: true } p ? p.PersistentId : null;
@@ -676,7 +679,8 @@ public partial class MainWindow : Window
         var name = Dialogs.Text(this, "New playlist folder", "Folder name");
         if (string.IsNullOrWhiteSpace(name))
             return;
-        await Task.Run(() => store.CreateFolder(name, SelectedFolder()));
+        var parent = SelectedFolder();
+        await Task.Run(() => store.CreateFolder(name, parent));
         await ReloadPlaylistsAsync();
     }
     async void NewSmart_Click(object sender, RoutedEventArgs e)
@@ -1001,6 +1005,31 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { Report(ex); }
     }
+    async void ConsolidateLibrary_Click(object sender, RoutedEventArgs e)
+    {
+        var root = settings.MediaRoot;
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            var picker = new OpenFolderDialog { Title = "Choose your managed music folder", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic) };
+            if (picker.ShowDialog(this) != true) return;
+            root = picker.FolderName;
+        }
+        await RunJob("Planning library consolidation…", async () =>
+        {
+            var service = new ConsolidationService(store, Path.Combine(App.DataDirectory, "journals"));
+            var plan = await Task.Run(() => service.Plan(root, JobToken));
+            var copies = plan.Items.Count(i => !i.AlreadyOrganized);
+            var examples = string.Join("\n", plan.Items.Where(i => !i.AlreadyOrganized).Take(5).Select(i => $"{Path.GetFileName(i.Source)} → {i.Destination}"));
+            var missing = plan.Missing.Count == 0 ? "" : $"\n{plan.Missing.Count:N0} missing or inaccessible files will be skipped.";
+            if (MessageBox.Show(this, $"Consolidate the entire library into:\n{root}\n\n{copies:N0} files to copy; {plan.Items.Count - copies:N0} already organized.{missing}\n\n{examples}\n\nOriginal files are retained. Verified copies become the library locations. Continue?", "Consolidate Library", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            settings.MediaRoot = root; SaveSettings();
+            var progress = new Progress<string>(message => Status.Text = message);
+            var result = await service.ApplyAsync(plan, progress, JobToken);
+            var issues = plan.Missing.Select(x => "Missing: " + x).Concat(result.Errors).Take(10).ToArray();
+            var details = issues.Length == 0 ? "" : "\n\nFirst problems:\n" + string.Join("\n", issues);
+            MessageBox.Show(this, $"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}. Originals are retained.\n\n{result.Copied:N0} copied and updated\n{result.AlreadyOrganized:N0} already organized\n{plan.Missing.Count:N0} missing or inaccessible\n{result.Failed:N0} failed{details}", "Consolidate Library", MessageBoxButton.OK, result.Failed > 0 || plan.Missing.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        });
+    }
     void Settings_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory);
@@ -1229,10 +1258,7 @@ public partial class MainWindow : Window
     public class Settings
     {
         public string LibraryName { get; set; } = "Dan's Library";
-        public string MediaRoot { get; set; } = ""; public bool ManageImports
-        {
-            get; set;
-        }
+        public string MediaRoot { get; set; } = ""; public bool ManageImports { get; set; } = true;
         public bool UseAlbumArtists
         {
             get; set;

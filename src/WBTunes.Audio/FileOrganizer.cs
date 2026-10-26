@@ -28,10 +28,12 @@ public sealed class FileOrganizer
             var directory = Path.Combine(root, SafeName(artist, "Unknown Artist"), SafeName(track.Album, "Unknown Album"));
             var filename = SafeName(prefix + track.Title, Path.GetFileNameWithoutExtension(source));
             var destination = Path.Combine(directory, filename + extension);
+            // A prior consolidation may have chosen a numbered name because another
+            // track owns the preferred name. Recognize that existing copy on reruns.
+            for (var suffix = 2; !string.Equals(source, destination, StringComparison.OrdinalIgnoreCase) &&
+                 (File.Exists(destination) || reserved.Contains(destination)); suffix++)
+                destination = Path.Combine(directory, $"{filename} ({suffix}){extension}");
             var same = string.Equals(source, destination, StringComparison.OrdinalIgnoreCase);
-            if (!same)
-                for (var suffix = 2; File.Exists(destination) || reserved.Contains(destination); suffix++)
-                    destination = Path.Combine(directory, $"{filename} ({suffix}){extension}");
             ValidateTarget(root, destination);
             reserved.Add(destination);
             result.Add(new OrganizeItem(track.Id, source, destination, root, same));
