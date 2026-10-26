@@ -4,6 +4,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><PackageReference Include="NAudio" Version="2.2.1" /></ItemGroup>
+  <ItemGroup><PackageReference Include="NAudio" Version="2.2.1" /><PackageReference Include="TagLibSharp" Version="2.3.0" /></ItemGroup>
   <ItemGroup><Compile Remove="Checks/**/*.cs" /></ItemGroup>
 </Project>

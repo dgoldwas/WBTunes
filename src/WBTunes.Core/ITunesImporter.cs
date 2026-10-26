@@ -131,24 +131,24 @@ public sealed partial class LibraryStore
     {
         var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        var editable = new[] { "title", "artist", "album_artist", "album", "genre", "composer", "grouping_name", "sort_title", "sort_artist", "sort_album", "sort_album_artist", "sort_composer", "track_number", "disc_number", "year", "rating", "location", "comments", "compilation", "enabled" };
-        var update = string.Join(",", editable.Select(col => $"{col}=CASE WHEN tracks.locally_edited=0 THEN excluded.{col} ELSE tracks.{col} END"));
+        var editable = new[] { "title", "artist", "album_artist", "album", "genre", "composer", "grouping_name", "sort_title", "sort_artist", "sort_album", "sort_album_artist", "sort_composer", "track_number", "track_count", "disc_number", "disc_count", "year", "rating", "location", "comments", "compilation", "enabled" };
+        var update = string.Join(",", editable.Select(col => $"{col}=CASE WHEN EXISTS(SELECT 1 FROM json_each(tracks.edited_fields_json) WHERE value='{col}') THEN tracks.{col} ELSE excluded.{col} END"));
         cmd.CommandText = """
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,disc_number,year,rating,location,comments,compilation,enabled,imported_plays,skip_count,duration_ms,kind,date_added,last_played,raw_metadata)
-        VALUES($lib,$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$disc,$year,$rating,
-        $location,$comments,$compilation,$enabled,$plays,$skips,$duration,$kind,$added,$last,$raw)
+        track_number,track_count,disc_number,disc_count,year,rating,location,comments,compilation,enabled,imported_plays,skip_count,duration_ms,file_size_bytes,kind,date_added,last_played,raw_metadata)
+        VALUES($lib,$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
+        $location,$comments,$compilation,$enabled,$plays,$skips,$duration,$fileSize,$kind,$added,$last,$raw)
         ON CONFLICT(library_id,persistent_id) DO UPDATE SET
-        """ + " " + update + ",imported_plays=max(tracks.imported_plays,excluded.imported_plays),skip_count=max(tracks.skip_count,excluded.skip_count),duration_ms=excluded.duration_ms,kind=excluded.kind,date_added=excluded.date_added,last_played=max(coalesce(tracks.last_played,''),excluded.last_played),raw_metadata=excluded.raw_metadata RETURNING id;";
+        """ + " " + update + ",imported_plays=max(tracks.imported_plays,excluded.imported_plays),skip_count=max(tracks.skip_count,excluded.skip_count),duration_ms=excluded.duration_ms,file_size_bytes=excluded.file_size_bytes,kind=excluded.kind,date_added=excluded.date_added,last_played=max(coalesce(tracks.last_played,''),excluded.last_played),raw_metadata=excluded.raw_metadata RETURNING id;";
         TrackParameters(cmd, new());
-        foreach (var name in new[] { "lib", "pid", "plays", "skips", "duration", "kind", "added", "last", "raw" })
+        foreach (var name in new[] { "lib", "pid", "plays", "skips", "duration", "fileSize", "kind", "added", "last", "raw" })
             cmd.Parameters.AddWithValue("$" + name, "");
         cmd.Prepare();
         return cmd;
     }
     private static void SetTrackUpsert(SqliteCommand cmd, Track t, string libraryId, Dictionary<string, object?> raw)
     {
-        foreach (var (name, value) in new (string, object)[] { ("lib", libraryId), ("pid", t.PersistentId), ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("disc", t.DiscNumber), ("year", t.Year), ("rating", t.Rating), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0), ("plays", t.PlayCount), ("skips", t.SkipCount), ("duration", t.DurationMs), ("kind", t.Kind), ("added", D(t.DateAdded)), ("last", D(t.LastPlayed)), ("raw", JsonSerializer.Serialize(raw)) })
+        foreach (var (name, value) in new (string, object)[] { ("lib", libraryId), ("pid", t.PersistentId), ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("trackCount", t.TrackCount), ("disc", t.DiscNumber), ("discCount", t.DiscCount), ("year", t.Year), ("rating", t.Rating), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0), ("plays", t.PlayCount), ("skips", t.SkipCount), ("duration", t.DurationMs), ("fileSize", Number(raw, "Size")), ("kind", t.Kind), ("added", D(t.DateAdded)), ("last", D(t.LastPlayed)), ("raw", JsonSerializer.Serialize(raw)) })
             cmd.Parameters["$" + name].Value = value;
     }
     private static void ImportPlaylist(SqliteConnection c, SqliteTransaction tx, string libraryId, Dictionary<string, object?> raw, long ordinal)
@@ -156,6 +156,13 @@ public sealed partial class LibraryStore
         var pid = Text(raw, "Playlist Persistent ID");
         if (pid == "")
             pid = "playlist:" + Text(raw, "Playlist ID") + ":" + ordinal;
+        using (var deleted = c.CreateCommand())
+        {
+            deleted.Transaction = tx;
+            deleted.CommandText = "SELECT 1 FROM deleted_playlists WHERE library_id=$library AND persistent_id=$persistent";
+            deleted.Parameters.AddWithValue("$library", libraryId); deleted.Parameters.AddWithValue("$persistent", pid);
+            if (deleted.ExecuteScalar() is not null) return;
+        }
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -279,7 +286,9 @@ public sealed partial class LibraryStore
         SortAlbumArtist = Text(d, "Sort Album Artist"),
         SortComposer = Text(d, "Sort Composer"),
         TrackNumber = (int)Number(d, "Track Number"),
+        TrackCount = (int)Number(d, "Track Count"),
         DiscNumber = (int)Number(d, "Disc Number"),
+        DiscCount = (int)Number(d, "Disc Count"),
         Year = (int)Number(d, "Year"),
         Rating = (int)Number(d, "Rating"),
         PlayCount = Number(d, "Play Count"),

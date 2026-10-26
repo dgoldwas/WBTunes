@@ -21,15 +21,18 @@ public sealed class Track
     public string SortComposer { get; set; } = "";
     public string Kind { get; set; } = "";
     public string Location { get; set; } = "";
+    public string SourceLocation { get; set; } = "";
     public string Comments { get; set; } = "";
     public int TrackNumber
     {
         get; set;
     }
+    public int TrackCount { get; set; }
     public int DiscNumber
     {
         get; set;
     }
+    public int DiscCount { get; set; }
     public int Year
     {
         get; set;
@@ -50,6 +53,7 @@ public sealed class Track
     {
         get; set;
     }
+    public long FileSizeBytes { get; set; }
     public bool Compilation
     {
         get; set;
@@ -73,6 +77,14 @@ public sealed class Track
 public sealed class TrackQuery
 {
     public string Search { get; set; } = "";
+    public string SearchField { get; set; } = "All";
+    public string? RuleTitle { get; set; }
+    public string? RuleArtist { get; set; }
+    public string? RuleAlbumArtist { get; set; }
+    public string? RuleAlbum { get; set; }
+    public string? RuleGenre { get; set; }
+    public string? RuleComposer { get; set; }
+    public string? RuleGrouping { get; set; }
     public string? Artist
     {
         get; set;
@@ -97,6 +109,25 @@ public sealed class TrackQuery
     {
         get; set;
     }
+    public List<string> Artists { get; set; } = new();
+    public List<string> AlbumArtists { get; set; } = new();
+    public List<string> Albums { get; set; } = new();
+    public List<string> Genres { get; set; } = new();
+    public List<string> Composers { get; set; } = new();
+    public List<string> Groupings { get; set; } = new();
+    public List<int> Years { get; set; } = new();
+    public List<int> TrackNumbers { get; set; } = new();
+    public List<int> DiscNumbers { get; set; } = new();
+    public List<int> Ratings { get; set; } = new();
+    public List<long> PlayCounts { get; set; } = new();
+    public List<long> SkipCounts { get; set; } = new();
+    public List<int> CompilationStates { get; set; } = new();
+    public bool CompilationArtistGroup { get; set; }
+    public bool CompilationArtistGroupOnAlbumArtist { get; set; }
+    public List<int> EnabledStates { get; set; } = new();
+    public List<string> DateAddedDays { get; set; } = new();
+    public List<string> LastPlayedDays { get; set; } = new();
+    public List<string> Kinds { get; set; } = new();
     public long? PlaylistId
     {
         get; set;
@@ -116,15 +147,25 @@ public sealed class TrackQuery
     {
         get; set;
     }
+    public int? MaximumRating { get; set; }
+    public int? MinimumYear { get; set; }
+    public int? MaximumYear { get; set; }
+    public long? MinimumPlayCount { get; set; }
     public long? MaximumPlayCount
     {
         get; set;
     }
+    public long? MinimumDurationMs { get; set; }
+    public long? MaximumDurationMs { get; set; }
+    public long? MinimumFileSizeBytes { get; set; }
+    public long? MaximumFileSizeBytes { get; set; }
     internal TrackQuery? RequiredRule
     {
         get; set;
     }
 }
+
+public sealed record LibrarySummary(long Tracks, long FileSizeBytes, long DurationMs);
 
 public sealed class Playlist
 {

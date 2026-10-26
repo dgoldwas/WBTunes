@@ -7,7 +7,7 @@ Date: 2026-10-26. Status: working Windows 0.1 development preview; **not yet a c
 The user asked to continue until the five-hour Codex usage window reaches 50% remaining, then write this detailed plan, push the work to the private repository, and hold for further instructions. After that checkpoint, do not start the next milestone without a new user instruction.
 
 Repository: https://github.com/dgoldwas/WBTunes (confirmed private; default branch main).
-Workspace: C:/Users/Dan/Documents/ChatGPT/WBTunes.
+Workspace: P:/Codex/WBTunes.
 ZIP paths must always use forward slashes.
 
 ## Product scope

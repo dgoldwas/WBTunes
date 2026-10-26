@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using DataGridColumnHeader = System.Windows.Controls.Primitives.DataGridColumnHeader;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -14,6 +16,7 @@ using WBTunes.Core;
 namespace WBTunes.Desktop;
 public partial class MainWindow : Window
 {
+    sealed record FacetChoice(string Label, string? Value, bool IsAll = false);
     readonly LibraryStore store;
     readonly AudioPlayer player = new();
     readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -23,11 +26,17 @@ public partial class MainWindow : Window
     CancellationTokenSource? jobCancellation;
     CancellationToken JobToken => jobCancellation?.Token ?? lifetime.Token;
     readonly List<SortTerm> sortTerms = new();
+    static long nextImportId;
+    readonly Dictionary<string, ListBox> facetLists = new(StringComparer.Ordinal);
+    Dictionary<string, List<string>> pendingFacetSelections = new(StringComparer.Ordinal);
+    static readonly (string Field, string Label)[] FacetOptions = { ("Genre", "Genre"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("Year", "Year"), ("TrackNumber", "Track number"), ("DiscNumber", "Disc number"), ("Rating", "Rating"), ("PlayCount", "Play count"), ("SkipCount", "Skip count"), ("Compilation", "Compilation"), ("Enabled", "Enabled"), ("Kind", "Media kind"), ("DateAdded", "Date added"), ("LastPlayed", "Last played") };
     Settings settings = new();
     List<Track> page = new(); IReadOnlyList<QueueEntry> queue = Array.Empty<QueueEntry>(); IReadOnlyList<Playlist> playlists = Array.Empty<Playlist>();
-    readonly Dictionary<long, long> playbackTracks = new(); long playRequest;
+    readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
+    string viewSummary = "Your library starts here";
     const int PageSize = 500;
+    const string CompilationFacetValue = "\u0001WBTunesCompilations";
     string SettingsPath => Path.Combine(App.DataDirectory, "settings.json");
     public MainWindow()
     {
@@ -38,16 +47,51 @@ public partial class MainWindow : Window
         }
         catch { }
         InitializeComponent();
+        TracksGrid.AddHandler(ContextMenuService.ContextMenuOpeningEvent, new ContextMenuEventHandler(ColumnHeaderContextMenu_Opening), true);
+        LibraryRootButton.Content = $"♫   {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName)}";
+        ViewTitle.Text = settings.LibraryName;
+        VersionLabel.Text = $"WBTunes {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
         VolumeBar.Value = settings.Volume;
+        player.OutputDeviceNumber = settings.OutputDeviceNumber;
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
-        searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; await RefreshAsync(); };
+        GroupCompilations.IsChecked = settings.GroupCompilations;
+        sortBy = string.IsNullOrWhiteSpace(settings.SortBy) ? "Title" : settings.SortBy; desc = settings.SortDescending; sortTerms.AddRange(settings.SortTerms ?? new());
+        UpdateSortControls();
+        if (SearchField.Items.Count > 0) SearchField.SelectedIndex = Math.Clamp(Array.FindIndex(SearchField.Items.Cast<ComboBoxItem>().ToArray(), item => (string?)item.Tag == settings.SearchField), 0, SearchField.Items.Count - 1);
+        RebuildFacets();
+        searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
         playerTimer.Tick += (_, _) => { if (!SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } TimeText.Text = $"{FormatTime(player.Position)} / {FormatTime(player.Duration)}"; PauseButton.Content = player.IsPlaying ? "Ⅱ" : "▶"; };
         playerTimer.Start();
-        player.PlaybackCompleted += (_, completion) => Dispatcher.BeginInvoke(async () => { if (closing) return; try { if (playbackTracks.Remove(completion.PlaybackId, out var trackId) && completion.ShouldCountPlay) await Task.Run(() => store.RecordPlay(trackId)); if (player.CurrentPlaybackId == completion.PlaybackId) await AdvanceAsync(1, true); } catch (Exception e) { Report(e); } });
-        player.PlaybackFailed += (_, e) => Dispatcher.BeginInvoke(() => Report(e));
+        player.PlaybackCompleted += (_, completion) => Dispatcher.BeginInvoke(async () =>
+        {
+            if (closing) return;
+            try
+            {
+                var counted = playbackTracks.Remove(completion.PlaybackId, out var playbackTrack) && completion.ShouldCountPlay;
+                if (counted) { await Task.Run(() => store.RecordPlay(playbackTrack.TrackId)); await RefreshAsync(); }
+                if (player.CurrentPlaybackId == completion.PlaybackId) await AdvanceAsync(1, true);
+            }
+            catch (Exception e) { Report(e); }
+        });
+        player.PlaybackFailedDetailed += (_, e) => Dispatcher.BeginInvoke(async () =>
+        {
+            if (closing) return;
+            if (playbackTracks.Remove(e.PlaybackId, out var playbackTrack) && playbackTrack.Request == playRequest && queueIndex >= 0 && queueIndex < queue.Count && queue[queueIndex].TrackId == playbackTrack.TrackId && queue[queueIndex].PlaylistPosition == playbackTrack.Position)
+            {
+                failedQueueTracks.Add(playbackTrack.TrackId);
+                Status.Text = $"Playback failed for {Path.GetFileName(e.SourcePath)}; skipping to the next track. {e.Exception.Message}";
+                if (failedQueueTracks.Count < queue.Select(item => item.TrackId).Distinct().Count()) await AdvanceAsync(1);
+                else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; await RefreshAsync(); }
+            }
+            else { Status.Text = $"Playback failed: {e.Exception.Message}"; MessageBox.Show(this, e.Exception.Message, "Playback error", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        });
     }
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        var centeredText = new Style(typeof(TextBlock));
+        centeredText.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
+        centeredText.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
+        foreach (var column in TracksGrid.Columns.OfType<DataGridTextColumn>()) column.ElementStyle = centeredText;
         if (settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth)
             Width = settings.WindowWidth;
         if (settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight)
@@ -65,19 +109,50 @@ public partial class MainWindow : Window
         }
         if (TracksGrid.Columns.All(c => c.Visibility == Visibility.Collapsed))
             TracksGrid.Columns[0].Visibility = Visibility.Visible;
-        ArtistGroup.Header = UseAlbumArtists.IsChecked == true ? "Album artist" : "Artist";
         await ReloadPlaylistsAsync();
         await RefreshAsync();
+        changing = true;
+        SearchBox.Text = settings.SearchText ?? "";
+        foreach (var (field, values) in settings.BrowserSelections ?? new())
+            if (facetLists.TryGetValue(field, out var list)) { list.SelectedItems.Clear(); foreach (var value in values) if (list.Items.Contains(value)) list.SelectedItems.Add(value); if (list.SelectedItems.Count == 0 && list.Items.Count > 0) list.SelectedIndex = 0; }
+        if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
+        searchTimer.Stop(); changing = false;
+        await RefreshAsync();
     }
-    TrackQuery Query(bool paged = true) => new() { Search = SearchBox.Text.Trim(), PlaylistId = playlistId, Genre = Selected(GenreList), Artist = UseAlbumArtists.IsChecked == true ? null : Selected(ArtistList), AlbumArtist = UseAlbumArtists.IsChecked == true ? Selected(ArtistList) : null, Album = Selected(AlbumList), Composer = Selected(ComposerList), Grouping = Selected(GroupingList), SortBy = sortBy, Sorts = sortTerms.ToList(), Desc = desc, Offset = paged ? offset : 0, Limit = paged ? PageSize : int.MaxValue };
-    static string? Selected(ListBox list) => list.SelectedIndex <= 0 ? null : list.SelectedItem as string;
+    TrackQuery Query(bool paged = true)
+    {
+        List<string> Pick(string field, string alt = "") => facetLists.TryGetValue(field, out var list) ? SelectedValues(list) : alt != "" && facetLists.TryGetValue(alt, out list) ? SelectedValues(list) : new();
+        static List<int> Numbers(List<string> values) => values.Select(value => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : -1).Where(number => number >= 0).ToList();
+        static List<int> Years(List<string> values) => values.Select(value => value == "Unknown" ? 0 : int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : -1).Where(number => number >= 0).ToList();
+        static List<long> LongNumbers(List<string> values) => values.Select(value => long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : -1).Where(number => number >= 0).ToList();
+        static List<int> YesNo(List<string> values) => values.Select(value => value == "Yes" ? 1 : value == "No" ? 0 : -1).Where(number => number >= 0).ToList();
+        var artistSelections = Pick("Artist");
+        var compilationArtistGroup = artistSelections.Remove(CompilationFacetValue) && GroupCompilations.IsChecked == true;
+        var albumArtistSelections = Pick("AlbumArtist");
+        var useAlbumArtist = UseAlbumArtists.IsChecked == true;
+        return new()
+        {
+            Search = SearchBox.Text.Trim(), SearchField = SearchField.SelectedItem is ComboBoxItem item ? (string)item.Tag : "All", PlaylistId = playlistId,
+            Artists = useAlbumArtist ? new() : artistSelections,
+            AlbumArtists = useAlbumArtist ? (artistSelections.Count > 0 ? artistSelections : albumArtistSelections) : albumArtistSelections,
+            CompilationArtistGroup = compilationArtistGroup, CompilationArtistGroupOnAlbumArtist = useAlbumArtist, Genres = Pick("Genre"), Albums = Pick("Album"), Composers = Pick("Composer"), Groupings = Pick("Grouping"),
+            Years = Years(Pick("Year")), TrackNumbers = Numbers(Pick("TrackNumber")), DiscNumbers = Numbers(Pick("DiscNumber")), Ratings = Numbers(Pick("Rating")),
+            PlayCounts = LongNumbers(Pick("PlayCount")), SkipCounts = LongNumbers(Pick("SkipCount")), CompilationStates = YesNo(Pick("Compilation")), EnabledStates = YesNo(Pick("Enabled")),
+            Kinds = Pick("Kind"), DateAddedDays = Pick("DateAdded"), LastPlayedDays = Pick("LastPlayed"), SortBy = sortBy, Sorts = sortTerms.ToList(), Desc = desc,
+            Offset = paged ? offset : 0, Limit = paged ? PageSize : int.MaxValue
+        };
+    }    static List<string> SelectedValues(ListBox list) => list.SelectedItems.OfType<FacetChoice>().Where(choice => !choice.IsAll && choice.Value != null).Select(choice => choice.Value!).ToList();
+    static int FacetCount(IReadOnlyList<string> values) => values.Count(value => !string.IsNullOrWhiteSpace(value));
     async Task RefreshAsync()
     {
         if (!IsLoaded || closing)
             return;
         var version = ++refreshVersion;
+        var restorePendingSelections = false;
         var q = Query();
-        var artistField = UseAlbumArtists.IsChecked == true ? "AlbumArtist" : "Artist";
+        var useAlbumArtists = UseAlbumArtists.IsChecked == true;
+        var groupField = SelectedGroupField();
+        var facetFields = facetLists.Keys.ToArray();
         if (!busy)
             Status.Text = "Loading library view…";
         await refreshGate.WaitAsync();
@@ -85,27 +160,65 @@ public partial class MainWindow : Window
         {
             if (version != refreshVersion)
                 return;
-            var data = await Task.Run(() => { var count = store.CountTracks(q); var tracks = store.QueryTracks(q).ToList(); var facets = new Dictionary<string, IReadOnlyList<string>>(); foreach (var f in new[] { "Genre", artistField, "Album", "Composer", "Grouping" }) { var fq = CopyQuery(q); typeof(TrackQuery).GetProperty(f)!.SetValue(fq, null); facets[f] = store.GetFacets(f, fq); } return (count, tracks, facets); });
+            var data = await Task.Run(() =>
+            {
+                var summary = store.GetSummary(q);
+                var tracks = store.QueryTracks(q).ToList();
+                var groupColumn = groupField == "Artist" && useAlbumArtists ? "AlbumArtist" : groupField;
+                var groups = groupColumn == "None" ? new Dictionary<string, long>() : store.GetGroupCounts(groupColumn, q);
+                var facets = new Dictionary<string, IReadOnlyList<string>>();
+                var compilationBucketAvailable = false;
+                foreach (var f in facetFields)
+                {
+                    var fq = CopyQuery(q);
+                    var filterName = f == "Artist" && useAlbumArtists ? "AlbumArtist" : f;
+                    typeof(TrackQuery).GetProperty(filterName)?.SetValue(fq, null);
+                    var listName = filterName switch { "Artist" => "Artists", "AlbumArtist" => "AlbumArtists", "Album" => "Albums", "Genre" => "Genres", "Composer" => "Composers", "Grouping" => "Groupings", "Year" => "Years", "TrackNumber" => "TrackNumbers", "DiscNumber" => "DiscNumbers", "Rating" => "Ratings", "PlayCount" => "PlayCounts", "SkipCount" => "SkipCounts", "Compilation" => "CompilationStates", "Enabled" => "EnabledStates", "Kind" => "Kinds", "DateAdded" => "DateAddedDays", "LastPlayed" => "LastPlayedDays", _ => "" };
+                    if (listName != "") { object emptyList = filterName switch { "Year" or "TrackNumber" or "DiscNumber" or "Rating" or "Compilation" or "Enabled" => new List<int>(), "PlayCount" or "SkipCount" => new List<long>(), _ => new List<string>() }; typeof(TrackQuery).GetProperty(listName)!.SetValue(fq, emptyList); }
+                    if (f == "Artist" && GroupCompilations.IsChecked == true)
+                    {
+                        fq.Artist = null; fq.Artists.Clear(); fq.AlbumArtist = null; fq.AlbumArtists.Clear(); fq.CompilationArtistGroup = false;
+                        fq.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 0 };
+                        var compilationQuery = CopyQuery(fq);
+                        compilationQuery.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 1 };
+                        compilationBucketAvailable = store.GetSummary(compilationQuery).Tracks > 0;
+                    }
+                    facets[f] = store.GetFacets(filterName, fq);
+                }
+                return (summary, tracks, facets, groups, groupColumn, compilationBucketAvailable);
+            });
             if (version != refreshVersion || closing)
                 return;
-            total = data.count;
+            total = data.summary.Tracks;
             page = data.tracks;
             changing = true;
             try
             {
-                foreach (var (field, list) in new[] { ("Genre", GenreList), (artistField, ArtistList), ("Album", AlbumList), ("Composer", ComposerList), ("Grouping", GroupingList) })
+                foreach (var (field, list) in facetLists)
                 {
-                    var old = Selected(list);
-                    list.ItemsSource = new[] { "All" }.Concat(data.facets[field]).ToArray();
-                    list.SelectedItem = old ?? "All";
-                    if (list.SelectedIndex < 0)
-                        list.SelectedIndex = 0;
+                    var old = SelectedValues(list);
+                    if (old.Count == 0 && pendingFacetSelections.TryGetValue(field, out var pending)) old = pending;
+                    var values = data.facets.GetValueOrDefault(field) ?? Array.Empty<string>();
+                    var choices = new[] { new FacetChoice($"All ({FacetCount(values) + (field == "Artist" && data.compilationBucketAvailable ? 1 : 0):N0})", null, true) }
+                        .Concat(values.Select(value => new FacetChoice(value, value)))
+                        .Concat(field == "Artist" && data.compilationBucketAvailable ? new[] { new FacetChoice("Compilations", CompilationFacetValue) } : Array.Empty<FacetChoice>()).ToArray();
+                    list.ItemsSource = choices;
+                    list.SelectedItems.Clear();
+                    var found = old.Select(value => choices.FirstOrDefault(choice => !choice.IsAll && choice.Value == value)).Where(choice => choice != null).Cast<FacetChoice>().ToArray();
+                    if (found.Length == 0) list.SelectedIndex = 0; else { foreach (var choice in found) list.SelectedItems.Add(choice); restorePendingSelections |= pendingFacetSelections.ContainsKey(field); }
                 }
+                pendingFacetSelections.Clear();
             }
             finally { changing = false; }
-            TracksGrid.ItemsSource = page.Select(t => new TrackRow(t)).ToList();
+            var selectedKeys = TracksGrid.SelectedItems.Cast<TrackRow>().Select(row => (row.Track.Id, row.Track.PlaylistPosition)).ToHashSet();
+            var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
+            TracksGrid.SelectedItems.Clear();
+            TracksGrid.ItemsSource = rows;
+            foreach (var row in rows)
+                if (selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
             ApplyGrouping();
-            Summary.Text = $"{total:N0} tracks · {playlists.Count(p => !p.IsFolder):N0} playlists";
+            viewSummary = $"{total:N0} {(total == 1 ? "track" : "tracks")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)} · {playlists.Count(p => !p.IsFolder):N0} playlists";
+            UpdateSummary();
             PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
             Notice.Text = p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist. Details and play history are saved locally.";
@@ -114,8 +227,20 @@ public partial class MainWindow : Window
         }
         catch (Exception e) { Report(e); }
         finally { refreshGate.Release(); }
+        if (restorePendingSelections) await RefreshAsync();
     }
     static TrackQuery CopyQuery(TrackQuery q) => JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(q))!;
+    void Tracks_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSummary();
+    void UpdateSummary()
+    {
+        var selected = Selection();
+        if (selected.Count == 0) { Summary.Text = viewSummary; return; }
+        var count = selected.Count;
+        var bytes = selected.Sum(track => Math.Max(0, track.FileSizeBytes));
+        var duration = selected.Sum(track => Math.Max(0, track.DurationMs));
+        Summary.Text = $"{count:N0} selected {(count == 1 ? "track" : "tracks")} · {FormatBytes(bytes)} · {FormatLibraryDuration(duration)} · {playlists.Count(p => !p.IsFolder):N0} playlists";
+    }
+    string SelectedGroupField() => (GroupBy.SelectedItem as ComboBoxItem) is { } item ? (string?)item.Tag ?? item.Content?.ToString() ?? "None" : "None";
     async Task ReloadPlaylistsAsync()
     {
         playlists = await Task.Run(() => store.GetPlaylists());
@@ -123,7 +248,17 @@ public partial class MainWindow : Window
         try
         {
             PlaylistsTree.Items.Clear();
-            var nodes = playlists.ToDictionary(p => p.Id, p => new TreeViewItem { Header = $"{(p.IsFolder ? "▱" : p.IsSmart ? "◇" : "♫")}  {p.Name}", Tag = p, ToolTip = p.IsSmart ? "Smart playlist" : "Playlist", AllowDrop = true });
+            var nodes = playlists.ToDictionary(p => p.Id, p => new TreeViewItem
+            {
+                Header = $"{(p.IsFolder ? "▱" : p.IsSmart ? "◇" : "♫")}  {p.Name}",
+                Tag = p,
+                ToolTip = p.IsSmart
+                    ? string.IsNullOrEmpty(p.SmartQueryJson)
+                        ? "Imported iTunes smart playlist — shows its saved membership; original rules are preserved but not evaluated."
+                        : "WBTunes smart playlist — updates from its saved filters."
+                    : p.IsFolder ? "Playlist folder" : "Playlist",
+                AllowDrop = true
+            });
             foreach (var p in playlists)
             {
                 var n = nodes[p.Id];
@@ -153,8 +288,9 @@ public partial class MainWindow : Window
     async void AllAudio_Click(object sender, RoutedEventArgs e)
     {
         playlistId = null;
-        ViewTitle.Text = "All audio";
+        ViewTitle.Text = settings.LibraryName;
         offset = 0;
+        sortBy = "Title"; sortTerms.Clear(); desc = false; UpdateSortControls();
         ResetFilters();
         await RefreshAsync();
     }
@@ -172,6 +308,7 @@ public partial class MainWindow : Window
             sortBy = "PlaylistOrder";
             sortTerms.Clear();
             desc = false;
+            UpdateSortControls();
             ResetFilters();
             await RefreshAsync();
         }
@@ -183,21 +320,35 @@ public partial class MainWindow : Window
         searchTimer.Stop();
         searchTimer.Start();
     }
+    async void SearchField_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        settings.SearchField = SearchField.SelectedItem is ComboBoxItem item ? (string)item.Tag : "All";
+        SaveViewSettings(); offset = 0; await RefreshAsync();
+    }
     async void Facet_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (changing || !IsLoaded)
             return;
+        if (sender is ListBox list)
+        {
+            changing = true;
+            try { var selectedAll = list.SelectedItems.OfType<FacetChoice>().FirstOrDefault(choice => choice.IsAll); if (selectedAll != null && list.SelectedItems.Count > 1) { list.SelectedItems.Clear(); list.SelectedIndex = 0; } else if (selectedAll != null && list.SelectedItems.Count > 1) list.SelectedItems.Remove(selectedAll); }
+            finally { changing = false; }
+        }
+        SaveViewSettings();
         offset = 0;
         await RefreshAsync();
     }
     void ResetFilters()
     {
         changing = true;
-        foreach (var l in new[] { GenreList, ArtistList, AlbumList, ComposerList, GroupingList })
-            l.SelectedIndex = 0;
+        foreach (var l in facetLists.Values) { l.SelectedItems.Clear(); l.SelectedIndex = 0; }
         SearchBox.Text = "";
+        settings.SearchText = ""; settings.BrowserSelections ??= new(); settings.BrowserSelections.Clear();
         searchTimer.Stop();
         changing = false;
+        SaveViewSettings();
     }
     async void ClearFilters_Click(object sender, RoutedEventArgs e)
     {
@@ -219,6 +370,8 @@ public partial class MainWindow : Window
             sortTerms.RemoveAll(t => t.Field == field);
         sortTerms.Add(new SortTerm(field, desc));
         sortBy = sortTerms[0].Field;
+        UpdateSortControls();
+        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList(); SaveSettings();
         foreach (var c in TracksGrid.Columns)
         {
             var term = sortTerms.FirstOrDefault(t => t.Field == c.SortMemberPath);
@@ -227,23 +380,133 @@ public partial class MainWindow : Window
         offset = 0;
         await RefreshAsync();
     }
+    async void SortPreset_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || changing || SortPreset.SelectedItem is not ComboBoxItem { Tag: string field }) return;
+        sortBy = field;
+        sortTerms.Clear(); sortTerms.Add(new SortTerm(field, desc));
+        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList(); SaveSettings();
+        offset = 0; await RefreshAsync();
+    }
+    async void SortDirection_Click(object sender, RoutedEventArgs e)
+    {
+        desc = !desc;
+        if (sortTerms.Count == 0) sortTerms.Add(new SortTerm(sortBy, desc));
+        else sortTerms[0] = sortTerms[0] with { Desc = desc };
+        sortBy = sortTerms[0].Field;
+        UpdateSortControls();
+        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList(); SaveSettings();
+        offset = 0; await RefreshAsync();
+    }
+    void UpdateSortControls()
+    {
+        if (SortPreset == null || SortDirectionButton == null) return;
+        var wasChanging = changing;
+        changing = true;
+        SortPreset.SelectedItem = SortPreset.Items.Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == sortBy) ?? SortPreset.Items.Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == "Title");
+        SortDirectionButton.Content = desc ? "Descending ↓" : "Ascending ↑";
+        changing = wasChanging;
+    }
     async void AlbumArtists_Changed(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded)
             return;
         changing = true;
-        ArtistList.SelectedIndex = 0;
-        ArtistGroup.Header = UseAlbumArtists.IsChecked == true ? "Album artist" : "Artist";
+        foreach (var list in facetLists.Values) { list.SelectedItems.Clear(); list.SelectedIndex = 0; }
+        RebuildFacets();
         changing = false;
         settings.UseAlbumArtists = UseAlbumArtists.IsChecked == true;
-        SaveSettings();
+        SaveViewSettings();
         offset = 0;
         await RefreshAsync();
+    }
+    async void GroupCompilations_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        settings.GroupCompilations = GroupCompilations.IsChecked == true;
+        SaveViewSettings();
+        offset = 0;
+        await RefreshAsync();
+    }
+    void ChooseFacets_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = Dialogs.MultiSelect(this, "Column Browser fields", "Choose the fields shown as filters.", FacetOptions.Select(f => (f.Field, f.Label)), settings.VisibleFacetFields);
+        if (selected == null) return;
+        SaveViewSettings();
+        pendingFacetSelections = settings.BrowserSelections.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), StringComparer.Ordinal);
+        settings.VisibleFacetFields = selected.ToList(); RebuildFacets(); SaveSettings(); offset = 0; _ = RefreshAsync();
+    }
+    void RebuildFacets()
+    {
+        if (FacetGrid == null) return;
+        settings.VisibleFacetFields ??= new() { "Genre", "Artist", "Album", "Composer", "Grouping" };
+        facetLists.Clear(); FacetGrid.Children.Clear(); FacetGrid.ColumnDefinitions.Clear();
+        var fields = settings.VisibleFacetFields.Where(f => FacetOptions.Any(x => x.Field == f)).Distinct().ToList();
+        if (fields.Count == 0) fields.Add("Genre");
+        settings.VisibleFacetFields = fields.ToList();
+        if (UseAlbumArtists.IsChecked == true && fields.Contains("Artist") && fields.Contains("AlbumArtist")) fields.Remove("AlbumArtist");
+        settings.FacetWidths ??= new(StringComparer.Ordinal);
+        FacetGrid.Width = Math.Max(fields.Count * 175 + Math.Max(0, fields.Count - 1) * 5, FacetScroller.ActualWidth);
+        for (var i = 0; i < fields.Count; i++)
+        {
+            var field = fields[i];
+            var label = FacetOptions.First(x => x.Field == field).Label;
+            var savedWidth = settings.FacetWidths.GetValueOrDefault(field);
+            FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(savedWidth > 0 ? savedWidth : 1, GridUnitType.Star), MinWidth = 170 });
+            var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label) }; list.SelectionChanged += Facet_Changed;
+            var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Margin = new Thickness(0, 0, 6, 0), BorderBrush = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#E3E5EF")!, Content = list };
+            Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list;
+            if (i < fields.Count - 1)
+            {
+                FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(9), MinWidth = 9, MaxWidth = 9 });
+                var splitter = new GridSplitter { Width = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ShowsPreview = false, Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#D9DCE5")!, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "Drag to resize browser columns" };
+                splitter.MouseEnter += (_, _) => splitter.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#8D7BC4")!;
+                splitter.MouseLeave += (_, _) => splitter.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#D9DCE5")!;
+                Grid.SetColumn(splitter, i * 2 + 1); FacetGrid.Children.Add(splitter);
+                splitter.DragCompleted += (_, _) =>
+                {
+                    for (var j = 0; j < fields.Count; j++) settings.FacetWidths[fields[j]] = FacetGrid.ColumnDefinitions[j * 2].ActualWidth;
+                    SaveSettings();
+                };
+            }
+        }
+        LayoutFacets();
+    }
+    void FacetScroller_SizeChanged(object sender, SizeChangedEventArgs e) => LayoutFacets();
+    void LayoutFacets()
+    {
+        if (FacetGrid == null || FacetScroller == null || FacetGrid.ColumnDefinitions.Count == 0) return;
+        var minimum = facetLists.Count * 170d + Math.Max(0, facetLists.Count - 1) * 5;
+        var available = Math.Max(FacetScroller.ViewportWidth, FacetScroller.ActualWidth);
+        FacetGrid.Width = Math.Max(minimum, available);
+    }
+    void ColumnsMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        PopulateColumnMenu(sender as ItemsControl);
+    }
+    void ColumnHeaderContextMenu_Opening(object sender, ContextMenuEventArgs e)
+    {
+        if (FindParent<DataGridColumnHeader>(e.OriginalSource as DependencyObject) is not { } header) return;
+        var menu = new ContextMenu();
+        PopulateColumnMenu(menu);
+        header.ContextMenu = menu;
+    }
+    void PopulateColumnMenu(ItemsControl? parent)
+    {
+        if (parent == null) return;
+        parent.Items.Clear();
+        foreach (var column in TracksGrid.Columns.OrderBy(c => c.DisplayIndex).ToArray())
+        {
+            var item = new MenuItem { Header = column.Header, IsCheckable = true, IsChecked = column.Visibility == Visibility.Visible, Tag = column, StaysOpenOnClick = true };
+            item.Click += (_, _) => { var col = (DataGridColumn)item.Tag; if (item.IsChecked || TracksGrid.Columns.Count(c => c.Visibility == Visibility.Visible) > 1) { col.Visibility = item.IsChecked ? Visibility.Visible : Visibility.Collapsed; SaveSettings(); } else item.IsChecked = true; };
+            parent.Items.Add(item);
+        }
     }
     void GroupBy_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded)
             return;
+        if (!changing) { settings.GroupBy = SelectedGroupField(); SaveSettings(); offset = 0; _ = RefreshAsync(); }
         ApplyGrouping();
     }
     void ApplyGrouping()
@@ -252,9 +515,9 @@ public partial class MainWindow : Window
             return;
         var v = CollectionViewSource.GetDefaultView(TracksGrid.ItemsSource);
         v.GroupDescriptions.Clear();
-        var field = (GroupBy.SelectedItem as ComboBoxItem)?.Content?.ToString();
+        var field = SelectedGroupField();
         if (field != null && field != "None")
-            v.GroupDescriptions.Add(new PropertyGroupDescription(field));
+            v.GroupDescriptions.Add(new PropertyGroupDescription(nameof(TrackRow.GroupLabel)));
     }
     async void PreviousPage_Click(object sender, RoutedEventArgs e)
     {
@@ -310,49 +573,94 @@ public partial class MainWindow : Window
     }
     async void AddFiles_Click(object sender, RoutedEventArgs e)
     {
-        var d = new OpenFileDialog { Title = "Add audio files", Filter = "Audio|*.mp3;*.m4a;*.aac;*.flac;*.wav;*.aif;*.aiff;*.wma;*.ogg;*.opus;*.m4b|All files|*.*", Multiselect = true };
+        var d = new OpenFileDialog { Title = "Add audio files", Filter = "Audio|*.mp3;*.mp2;*.m4a;*.m4b;*.m4p;*.aac;*.flac;*.wav;*.aif;*.aiff;*.wma;*.ogg;*.opus;*.ape;*.wv;*.mpc;*.mka;*.ac3|All files|*.*", Multiselect = true };
         if (d.ShowDialog(this) != true)
             return;
         await RunJob("Reading audio metadata…", () => AddAudioAsync(d.FileNames));
     }
+    async void ImportFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Import audio folder", InitialDirectory = settings.MediaRoot };
+        if (dialog.ShowDialog(this) != true) return;
+        await RunJob("Scanning audio folder…", () => ImportFolderAsync(dialog.FolderName));
+    }
+    async Task ImportFolderAsync(string root)
+    {
+        var extensions = new HashSet<string>(new[] { ".mp3", ".mp2", ".m4a", ".m4b", ".m4p", ".aac", ".flac", ".wav", ".aif", ".aiff", ".wma", ".ogg", ".opus", ".ape", ".wv", ".mpc", ".mka", ".ac3" }, StringComparer.OrdinalIgnoreCase);
+        var enumeration = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        var added = 0; var duplicates = 0; var failureCount = 0; var scanned = 0; var failures = new List<string>();
+        try
+        {
+            using var enumerator = Directory.EnumerateFiles(root, "*", enumeration).Where(path => extensions.Contains(Path.GetExtension(path))).GetEnumerator();
+            while (true)
+            {
+                var batch = new List<string>(250);
+                while (batch.Count < 250 && enumerator.MoveNext())
+                {
+                    JobToken.ThrowIfCancellationRequested();
+                    batch.Add(enumerator.Current);
+                    scanned++;
+                }
+                if (batch.Count == 0) break;
+                Status.Text = $"Scanning and importing audio… {scanned:N0} files found";
+                var existing = await Task.Run(() => store.ExistingLocations(batch));
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var pendingTracks = new List<Track>(batch.Count);
+                foreach (var file in batch)
+                {
+                    try
+                    {
+                        JobToken.ThrowIfCancellationRequested();
+                        Status.Text = $"Importing audio… {scanned:N0} files found · {Path.GetFileName(file)}";
+                        var fullPath = Path.GetFullPath(file);
+                        if (!seen.Add(fullPath) || existing.Contains(fullPath)) { duplicates++; continue; }
+                        pendingTracks.Add(await PrepareAudioTrackAsync(file));
+                    }
+                    catch (OperationCanceledException) { if (pendingTracks.Count > 0) { await Task.Run(() => store.UpsertLocalTracks(pendingTracks)); added += pendingTracks.Count; pendingTracks.Clear(); } throw; }
+                    catch (Exception ex) { failureCount++; if (failures.Count < 10) failures.Add($"{Path.GetFileName(file)}: {ex.Message}"); }
+                }
+                if (pendingTracks.Count > 0) { await Task.Run(() => store.UpsertLocalTracks(pendingTracks)); added += pendingTracks.Count; }
+            }
+        }
+        catch (OperationCanceledException) { MessageBox.Show(this, $"Folder import cancelled after scanning {scanned:N0} audio files. Completed work is retained.\n\n{added:N0} added\n{duplicates:N0} duplicates skipped\n{failureCount:N0} failed", "Folder import", MessageBoxButton.OK, MessageBoxImage.Information); throw; }
+        var detail = failureCount == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failures);
+        MessageBox.Show(this, $"Folder import finished.\n\n{scanned:N0} audio files scanned\n{added:N0} added\n{duplicates:N0} already in the library\n{failureCount:N0} failed{detail}", "Folder import", MessageBoxButton.OK, failureCount == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
     async Task AddAudioAsync(IEnumerable<string> files, Track? template = null)
     {
+        var pendingTracks = new List<Track>(100);
+        async Task CommitPendingAsync()
+        {
+            if (pendingTracks.Count == 0) return;
+            await Task.Run(() => store.UpsertLocalTracks(pendingTracks));
+            pendingTracks.Clear();
+        }
         foreach (var file in files)
         {
-            JobToken.ThrowIfCancellationRequested();
-            Status.Text = $"Adding {Path.GetFileName(file)}";
-            var m = await AudioMetadata.ReadAsync(file, JobToken);
-            var t = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(file) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, Location = Path.GetFullPath(file), DateAdded = DateTime.UtcNow };
-            if (template != null)
-            {
-                t.Title = template.Title;
-                t.Artist = template.Artist;
-                t.AlbumArtist = template.AlbumArtist;
-                t.Album = template.Album;
-                t.Genre = template.Genre;
-                t.Composer = template.Composer;
-                t.Grouping = template.Grouping;
-                t.TrackNumber = template.TrackNumber;
-                t.DiscNumber = template.DiscNumber;
-                t.Year = template.Year;
-                t.Rating = template.Rating;
-                t.SortTitle = template.SortTitle;
-                t.SortArtist = template.SortArtist;
-                t.SortAlbum = template.SortAlbum;
-                t.SortAlbumArtist = template.SortAlbumArtist;
-                t.SortComposer = template.SortComposer;
-                t.Compilation = template.Compilation;
-                t.Comments = template.Comments;
-            }
-            if (settings.ManageImports && !string.IsNullOrWhiteSpace(settings.MediaRoot))
-            {
-                var org = new FileOrganizer();
-                var plan = org.Preview(new[] { ToOrganize(t) }, settings.MediaRoot);
-                var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken);
-                t.Location = paths[t.Id];
-            }
-            await Task.Run(() => store.UpsertLocalTrack(t));
+            Track track;
+            try { JobToken.ThrowIfCancellationRequested(); track = await PrepareAudioTrackAsync(file, template); }
+            catch { await CommitPendingAsync(); throw; }
+            pendingTracks.Add(track);
+            if (pendingTracks.Count >= 100) await CommitPendingAsync();
         }
+        await CommitPendingAsync();
+    }
+    async Task<Track> PrepareAudioTrackAsync(string file, Track? template = null)
+    {
+        JobToken.ThrowIfCancellationRequested(); Status.Text = $"Adding {Path.GetFileName(file)}";
+        var m = await AudioMetadata.ReadAsync(file, JobToken);
+        var t = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(file) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, Location = Path.GetFullPath(file), SourceLocation = Path.GetFullPath(file), DateAdded = DateTime.UtcNow };
+        if (template != null)
+        {
+            t.Title = template.Title; t.Artist = template.Artist; t.AlbumArtist = template.AlbumArtist; t.Album = template.Album; t.Genre = template.Genre; t.Composer = template.Composer; t.Grouping = template.Grouping;
+            t.TrackNumber = template.TrackNumber; t.DiscNumber = template.DiscNumber; t.Year = template.Year; t.Rating = template.Rating; t.SortTitle = template.SortTitle; t.SortArtist = template.SortArtist;
+            t.SortAlbum = template.SortAlbum; t.SortAlbumArtist = template.SortAlbumArtist; t.SortComposer = template.SortComposer; t.Compilation = template.Compilation; t.Comments = template.Comments;
+        }
+        if (settings.ManageImports && !string.IsNullOrWhiteSpace(settings.MediaRoot))
+        {
+            t.Id = Interlocked.Decrement(ref nextImportId); var org = new FileOrganizer(); var plan = org.Preview(new[] { ToOrganize(t) }, settings.MediaRoot);
+            var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken); t.Location = paths[t.Id];
+        }
+        return t;
     }
     async void NewPlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -373,20 +681,80 @@ public partial class MainWindow : Window
     }
     async void NewSmart_Click(object sender, RoutedEventArgs e)
     {
-        var values = Dialogs.Form(this, "New smart playlist", new[] { ("Name", "New smart playlist"), ("Minimum rating (0–100)", "0"), ("Maximum play count (blank = any)", "") }, "Saves the current search and browser filters as live rules, plus optional rating and play-count conditions.");
-        if (values == null)
-            return;
-        if (!int.TryParse(values[1], out var rating) || rating < 0 || rating > 100 || (!string.IsNullOrWhiteSpace(values[2]) && (!long.TryParse(values[2], out var max) || max < 0)))
-        {
-            MessageBox.Show(this, "Enter a rating from 0 to 100 and a nonnegative play count.");
-            return;
-        }
         var q = Query(false);
         q.PlaylistId = null;
-        q.MinimumRating = rating;
-        q.MaximumPlayCount = long.TryParse(values[2], out var playMax) ? playMax : null;
-        await Task.Run(() => store.CreateSmartPlaylist(values[0], q));
+        var values = ShowSmartCriteria("New smart playlist", "New smart playlist", q, "Saves the current search and browser filters, plus any numeric ranges or exact text matches below.");
+        if (values == null || !TryApplySmartCriteria(values, q, out var name)) return;
+        await Task.Run(() => store.CreateSmartPlaylist(name, q));
         await ReloadPlaylistsAsync();
+    }
+    string[]? ShowSmartCriteria(string title, string name, TrackQuery rule, string note)
+    {
+        static string IntValue(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "";
+        static string LongValue(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "";
+        static string Seconds(long? value) => value.HasValue ? (value.Value / 1000d).ToString("0.###", CultureInfo.InvariantCulture) : "";
+        static string Megabytes(long? value) => value.HasValue ? (value.Value / (1024d * 1024d)).ToString("0.###", CultureInfo.InvariantCulture) : "";
+        return Dialogs.Form(this, title, new[]
+        {
+            ("Name", name), ("Minimum rating (0–100, blank = any)", IntValue(rule.MinimumRating)), ("Maximum rating (0–100, blank = any)", IntValue(rule.MaximumRating)),
+            ("Minimum year (blank = any)", IntValue(rule.MinimumYear)), ("Maximum year (blank = any)", IntValue(rule.MaximumYear)),
+            ("Minimum play count (blank = any)", LongValue(rule.MinimumPlayCount)), ("Maximum play count (blank = any)", LongValue(rule.MaximumPlayCount)),
+            ("Minimum duration in seconds (blank = any)", Seconds(rule.MinimumDurationMs)), ("Maximum duration in seconds (blank = any)", Seconds(rule.MaximumDurationMs)),
+            ("Minimum file size in MB (blank = any)", Megabytes(rule.MinimumFileSizeBytes)), ("Maximum file size in MB (blank = any)", Megabytes(rule.MaximumFileSizeBytes)),
+            ("Title equals (blank = any)", rule.RuleTitle ?? ""), ("Artist equals (blank = any)", rule.RuleArtist ?? ""),
+            ("Album artist equals (blank = any)", rule.RuleAlbumArtist ?? ""), ("Album equals (blank = any)", rule.RuleAlbum ?? ""),
+            ("Genre equals (blank = any)", rule.RuleGenre ?? ""), ("Composer equals (blank = any)", rule.RuleComposer ?? ""),
+            ("Grouping equals (blank = any)", rule.RuleGrouping ?? "")
+        }, note);
+    }
+    bool TryApplySmartCriteria(string[] values, TrackQuery rule, out string name)
+    {
+        name = values[0].Trim();
+        static int? OptionalInt(string value) => string.IsNullOrWhiteSpace(value) ? null : int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : int.MinValue;
+        static long? OptionalLong(string value) => string.IsNullOrWhiteSpace(value) ? null : long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : long.MinValue;
+        static double? OptionalDouble(string value) => string.IsNullOrWhiteSpace(value) ? null : double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : double.NaN;
+        var minRating = OptionalInt(values[1]); var maxRating = OptionalInt(values[2]);
+        var minYear = OptionalInt(values[3]); var maxYear = OptionalInt(values[4]);
+        var minPlays = OptionalLong(values[5]); var maxPlays = OptionalLong(values[6]);
+        var minSeconds = OptionalDouble(values[7]); var maxSeconds = OptionalDouble(values[8]);
+        var minMb = OptionalDouble(values[9]); var maxMb = OptionalDouble(values[10]);
+        if (string.IsNullOrWhiteSpace(name) || new[] { minRating, maxRating }.Any(x => x is int v && (v < 0 || v > 100)) ||
+            new[] { minYear, maxYear }.Any(x => x is int v && v < 0) || new[] { minPlays, maxPlays }.Any(x => x is long v && v < 0) ||
+            new[] { minSeconds, maxSeconds, minMb, maxMb }.Any(x => x.HasValue && (!double.IsFinite(x.Value) || x.Value < 0)) ||
+            new[] { minRating, maxRating, minYear, maxYear }.Any(x => x == int.MinValue) || new[] { minPlays, maxPlays }.Any(x => x == long.MinValue) ||
+            new[] { minSeconds, maxSeconds, minMb, maxMb }.Any(x => x.HasValue && double.IsNaN(x.Value)) ||
+            minRating.HasValue && maxRating.HasValue && minRating > maxRating || minYear.HasValue && maxYear.HasValue && minYear > maxYear ||
+            minPlays.HasValue && maxPlays.HasValue && minPlays > maxPlays || minSeconds.HasValue && maxSeconds.HasValue && minSeconds > maxSeconds || minMb.HasValue && maxMb.HasValue && minMb > maxMb ||
+            new[] { minSeconds, maxSeconds }.Any(x => x.HasValue && x.Value >= long.MaxValue / 1000d) || new[] { minMb, maxMb }.Any(x => x.HasValue && x.Value >= long.MaxValue / (1024d * 1024d)))
+        {
+            MessageBox.Show(this, "Enter valid nonnegative limits, ratings from 0 to 100, and minimum values no greater than maximum values.");
+            return false;
+        }
+        rule.MinimumRating = minRating; rule.MaximumRating = maxRating; rule.MinimumYear = minYear; rule.MaximumYear = maxYear;
+        rule.MinimumPlayCount = minPlays; rule.MaximumPlayCount = maxPlays;
+        rule.MinimumDurationMs = minSeconds.HasValue ? checked((long)Math.Round(minSeconds.Value * 1000, MidpointRounding.AwayFromZero)) : null;
+        rule.MaximumDurationMs = maxSeconds.HasValue ? checked((long)Math.Round(maxSeconds.Value * 1000, MidpointRounding.AwayFromZero)) : null;
+        rule.MinimumFileSizeBytes = minMb.HasValue ? checked((long)Math.Round(minMb.Value * 1024 * 1024, MidpointRounding.AwayFromZero)) : null;
+        rule.MaximumFileSizeBytes = maxMb.HasValue ? checked((long)Math.Round(maxMb.Value * 1024 * 1024, MidpointRounding.AwayFromZero)) : null;
+        rule.RuleTitle = EmptyToNull(values[11]); rule.RuleArtist = EmptyToNull(values[12]); rule.RuleAlbumArtist = EmptyToNull(values[13]);
+        rule.RuleAlbum = EmptyToNull(values[14]); rule.RuleGenre = EmptyToNull(values[15]); rule.RuleComposer = EmptyToNull(values[16]); rule.RuleGrouping = EmptyToNull(values[17]);
+        return true;
+    }
+    static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    async void EditSmart_Click(object sender, RoutedEventArgs e)
+    {
+        if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist { IsSmart: true } playlist) return;
+        if (string.IsNullOrWhiteSpace(playlist.SmartQueryJson))
+        {
+            MessageBox.Show(this, "This imported iTunes smart playlist is a saved-membership snapshot. Its original rules are preserved, but cannot be edited as live WBTunes rules.");
+            return;
+        }
+        var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.SmartQueryJson) ?? new();
+        var values = ShowSmartCriteria("Edit smart playlist", playlist.Name, rule, "Adjust the saved rules. Existing search and Column Browser rules are kept.");
+        if (values == null || !TryApplySmartCriteria(values, rule, out var name)) return;
+        await Task.Run(() => store.UpdateSmartPlaylist(playlist.Id, name, rule));
+        await ReloadPlaylistsAsync();
+        await RefreshAsync();
     }
     async void AddToPlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -400,6 +768,18 @@ public partial class MainWindow : Window
         var target = choices.First(p => $"{p.Name}  [#{p.Id}]" == choice);
         await Task.Run(() => store.AddToPlaylist(target.Id, selection.Select(t => t.Id)));
         await ReloadPlaylistsAsync();
+    }
+    void PlaylistsTree_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (FindParent<TreeViewItem>(e.OriginalSource as DependencyObject) is { } item) item.IsSelected = true;
+    }
+    void Tracks_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (FindParent<DataGridRow>(e.OriginalSource as DependencyObject) is { } row && !row.IsSelected)
+        {
+            TracksGrid.SelectedItems.Clear();
+            row.IsSelected = true;
+        }
     }
     async void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -418,7 +798,8 @@ public partial class MainWindow : Window
             return;
         await Task.Run(() => store.MovePlaylistItem(playlistId.Value, position, delta));
         sortBy = "PlaylistOrder";
-        desc = false;
+        sortTerms.Clear(); sortTerms.Add(new SortTerm("PlaylistOrder")); desc = false; UpdateSortControls();
+        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList(); SaveSettings();
         await RefreshAsync();
     }
     async void MovePlaylistUp_Click(object sender, RoutedEventArgs e) => await MovePlaylistAsync(-1);
@@ -483,17 +864,25 @@ public partial class MainWindow : Window
         if (tracks.Count == 0)
             return;
         var t = tracks[0];
-        var specs = new[] { ("Title", "Title"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Genre", "Genre"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("TrackNumber", "Track number"), ("DiscNumber", "Disc number"), ("Year", "Year"), ("Rating", "Rating (0–100)"), ("Compilation", "Compilation (true/false)"), ("Comments", "Comments"), ("SortTitle", "Sort title"), ("SortArtist", "Sort artist"), ("SortAlbum", "Sort album"), ("SortAlbumArtist", "Sort album artist"), ("SortComposer", "Sort composer") };
+        var specs = new[] { ("Title", "Title"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Genre", "Genre"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("TrackNumber", "Track number"), ("DiscNumber", "Disc number"), ("Year", "Year"), ("Rating", "Rating (0–100)"), ("Compilation", "Part of a compilation"), ("Comments", "Comments"), ("SortTitle", "Sort title"), ("SortArtist", "Sort artist"), ("SortAlbum", "Sort album"), ("SortAlbumArtist", "Sort album artist"), ("SortComposer", "Sort composer") };
         var properties = specs.Select(s => typeof(Track).GetProperty(s.Item1)!).ToArray();
-        var fields = specs.Select((s, i) => (s.Item2, s.Item1 == "Title" && tracks.Count > 1 ? "" : Convert.ToString(properties[i].GetValue(t)) ?? "")).ToArray();
-        var values = Dialogs.Form(this, tracks.Count == 1 ? "Track details" : $"Edit {tracks.Count} tracks", fields, tracks.Count > 1 ? "Only values you change are applied to all selected tracks. Audio-file tags are unchanged; edits are stored in WBTunes." : "Edits are stored in WBTunes. Audio-file tags are unchanged.");
+        var fields = specs.Select((s, i) =>
+        {
+            var raw = properties[i].GetValue(t);
+            var value = raw is int number && number == 0 || raw is long count && count == 0 ? "" : Convert.ToString(raw, CultureInfo.InvariantCulture) ?? "";
+            if (tracks.Count > 1 && tracks.Skip(1).Any(track => !Equals(properties[i].GetValue(track), properties[i].GetValue(t)))) value = "(Multiple values)";
+            return (s.Item2, value);
+        }).ToArray();
+        var values = Dialogs.Form(this, tracks.Count == 1 ? "Track details" : $"Edit {tracks.Count} tracks", fields, tracks.Count > 1 ? "Blank numeric values stay unchanged unless you enter a value. Changed fields are written to audio file tags and the WBTunes catalog; play count and rating remain in WBTunes." : "Changes are written to audio file tags and the WBTunes catalog. Play count and rating are stored in WBTunes.", new HashSet<string>(StringComparer.Ordinal) { "Part of a compilation" });
         if (values == null)
             return;
         var parsed = new object[values.Length];
         for (var i = 0; i < values.Length; i++)
         {
+            if (values[i] == fields[i].Item2) continue;
             if (properties[i].PropertyType == typeof(int))
             {
+                if (string.IsNullOrWhiteSpace(values[i])) { parsed[i] = 0; continue; }
                 if (!int.TryParse(values[i], out var number) || number < 0 || (properties[i].Name == "Rating" && number > 100))
                 {
                     MessageBox.Show(this, $"Enter a valid nonnegative value for {specs[i].Item2}. Ratings range from 0 to 100.");
@@ -505,7 +894,7 @@ public partial class MainWindow : Window
             {
                 if (!bool.TryParse(values[i], out var value))
                 {
-                    MessageBox.Show(this, "Compilation must be true or false.");
+                    MessageBox.Show(this, $"Enter true or false for {specs[i].Item2}.");
                     return;
                 }
                 parsed[i] = value;
@@ -513,7 +902,28 @@ public partial class MainWindow : Window
             else
                 parsed[i] = values[i];
         }
-        await RunJob("Saving track details…", async () => { await Task.Run(() => { foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (values[i] != fields[i].Item2) properties[i].SetValue(track, parsed[i]); store.SaveTrack(track); } }); });
+        var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+        if (changedFields.Count == 0) return;
+        await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) MessageBox.Show(this, $"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be updated; those catalog entries were left unchanged.\n\n" + string.Join("\n", failures.Take(8)), "Some tags could not be written"); });
+    }
+    static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer);
+    async void Artwork_Click(object sender, RoutedEventArgs e)
+    {
+        var tracks = Selection();
+        if (tracks.Count == 0) return;
+        byte[]? existing = null;
+        try { existing = await Task.Run(() => AudioTagWriter.ReadArtwork(tracks[0].Location)); }
+        catch (Exception ex) { MessageBox.Show(this, $"Could not read artwork from {tracks[0].Title}.\n{ex.Message}", "Artwork"); return; }
+        var result = ArtworkEditor.Show(this, existing, tracks.Count == 1 ? $"Artwork — {tracks[0].Title}" : $"Artwork for {tracks.Count:N0} selected tracks");
+        if (!result.Accepted) return;
+        await RunJob("Writing album artwork…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); try { AudioTagWriter.WriteArtwork(track.Location, result.Image); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) MessageBox.Show(this, $"Updated artwork in {tracks.Count - failures.Count:N0} files. {failures.Count:N0} files could not be updated.\n\n" + string.Join("\n", failures.Take(8)), "Some artwork could not be written"); });
+        if (current != null && tracks.Any(t => t.Id == current.Id)) SetPlayerArtwork(result.Image);
+    }
+    void SetPlayerArtwork(byte[]? bytes)
+    {
+        NowArtwork.Source = null;
+        if (bytes == null) return;
+        try { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); NowArtwork.Source = bitmap; } catch { NowArtwork.Source = null; }
     }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
@@ -523,10 +933,11 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Select the tracks you want to convert.");
             return;
         }
-        var format = Dialogs.Choose(this, "Convert audio", "Create copies in this format. Originals are retained.", new[] { "flac", "alac", "wav", "aiff", "mp3", "aac" });
+        var format = Dialogs.Choose(this, "Convert audio", "Create copies in this format. Originals are retained.", new[] { "flac", "alac", "wav", "aiff", "mp3", "aac" }, settings.LastConversionFormat);
         if (format == null)
             return;
-        var values = Dialogs.Form(this, $"{format.ToUpperInvariant()} encoding", new[] { ("Bit rate kb/s (MP3/AAC only; blank = preset)", ""), ("Sample rate Hz (blank = source)", ""), ("Channels (blank = source; 1 = mono; 2 = stereo)", ""), ("PCM bit depth (lossless only; blank = default)", "") }, "Defaults: MP3 320 kb/s, AAC 256 kb/s; source sample rate/channels; WAV/AIFF 24-bit. Source-rate choices: 44100, 48000, 88200, 96000, 192000 Hz, subject to encoder support. Lossless depth: 16 or 24; WAV/AIFF also 32.");
+        var sameFormat = string.Equals(format, settings.LastConversionFormat, StringComparison.OrdinalIgnoreCase);
+        var values = Dialogs.Form(this, $"{format.ToUpperInvariant()} encoding", new[] { ("Bit rate kb/s (MP3/AAC only; blank = preset)", sameFormat ? settings.LastBitRate ?? "" : ""), ("Sample rate Hz (blank = source)", sameFormat ? settings.LastSampleRate ?? "" : ""), ("Channels (blank = source; 1 = mono; 2 = stereo)", sameFormat ? settings.LastChannels ?? "" : ""), ("PCM bit depth (lossless only; blank = default)", sameFormat ? settings.LastPcmBits ?? "" : "") }, "Defaults: MP3 320 kb/s, AAC 256 kb/s; source sample rate/channels; WAV/AIFF 24-bit. Source-rate choices: 44100, 48000, 88200, 96000, 192000 Hz, subject to encoder support. Lossless depth: 16 or 24; WAV/AIFF also 32.");
         if (values == null)
             return;
         var parsed = new int?[4];
@@ -542,10 +953,30 @@ public partial class MainWindow : Window
             parsed[i] = number;
         }
         var conversionOptions = new ConversionOptions { BitRateKbps = parsed[0], SampleRate = parsed[1], Channels = parsed[2], PcmBits = parsed[3] };
-        var d = new OpenFolderDialog { Title = "Choose a folder for converted audio" };
+        try { ConversionService.ValidateOptions(format, conversionOptions); }
+        catch (ArgumentException error) { MessageBox.Show(this, error.Message, "Conversion settings", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+        var d = new OpenFolderDialog { Title = "Choose a folder for converted audio", InitialDirectory = Directory.Exists(settings.ConversionOutputDirectory) ? settings.ConversionOutputDirectory : Environment.GetFolderPath(Environment.SpecialFolder.MyMusic) };
         if (d.ShowDialog(this) != true)
             return;
-        await RunJob("Converting audio…", async () => { var service = new ConversionService(); foreach (var track in selection) { Status.Text = $"Converting {track.Title}…"; var tags = new Dictionary<string, string> { { "title", track.Title }, { "artist", track.Artist }, { "album_artist", track.AlbumArtist }, { "album", track.Album }, { "genre", track.Genre }, { "composer", track.Composer }, { "grouping", track.Grouping }, { "comment", track.Comments }, { "date", track.Year == 0 ? "" : track.Year.ToString() }, { "sort_name", track.SortTitle }, { "sort_artist", track.SortArtist }, { "sort_album", track.SortAlbum } }; var result = await service.ConvertAsync(track.Location, d.FolderName, format, conversionOptions with { MetadataTags = tags }, JobToken); await AddAudioAsync(new[] { result }, track); } });
+        settings.LastConversionFormat = format; settings.LastBitRate = values[0]; settings.LastSampleRate = values[1]; settings.LastChannels = values[2]; settings.LastPcmBits = values[3]; settings.ConversionOutputDirectory = d.FolderName; SaveSettings();
+        await RunJob("Converting audio…", async () =>
+        {
+            var service = new ConversionService(); var converted = 0; var failedCount = 0; var failed = new List<string>();
+            foreach (var track in selection)
+            {
+                JobToken.ThrowIfCancellationRequested(); Status.Text = $"Converting {converted + failedCount + 1:N0} of {selection.Count:N0}: {track.Title}";
+                try
+                {
+                    var tags = new Dictionary<string, string> { { "title", track.Title }, { "artist", track.Artist }, { "album_artist", track.AlbumArtist }, { "album", track.Album }, { "genre", track.Genre }, { "composer", track.Composer }, { "grouping", track.Grouping }, { "comment", track.Comments }, { "date", track.Year == 0 ? "" : track.Year.ToString(CultureInfo.InvariantCulture) }, { "sort_name", track.SortTitle }, { "sort_artist", track.SortArtist }, { "sort_album", track.SortAlbum } };
+                    var result = await service.ConvertAsync(track.Location, d.FolderName, format, conversionOptions with { MetadataTags = tags }, JobToken);
+                    await AddAudioAsync(new[] { result }, track); converted++;
+                }
+                catch (OperationCanceledException) { MessageBox.Show(this, $"Conversion cancelled. Originals are retained. Completed files are kept.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed", "Convert audio", MessageBoxButton.OK, MessageBoxImage.Information); throw; }
+                catch (Exception ex) { failedCount++; if (failed.Count < 10) failed.Add($"{track.Title}: {ex.Message}"); }
+            }
+            var details = failed.Count == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failed);
+            MessageBox.Show(this, $"Conversion finished. Originals are retained.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}{details}", "Convert audio", MessageBoxButton.OK, failedCount == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        });
     }
     static OrganizeTrack ToOrganize(Track t) => new(t.Id, t.Location, t.Title, t.Artist, t.Album, t.AlbumArtist, t.TrackNumber, t.DiscNumber, t.Compilation);
     async void Organize_Click(object sender, RoutedEventArgs e)
@@ -566,42 +997,19 @@ public partial class MainWindow : Window
             var preview = string.Join("\n", plan.Take(8).Select(p => $"{Path.GetFileName(p.Source)}\n  → {p.Destination}"));
             if (MessageBox.Show(this, $"Copy {plan.Count} selected files into organized album folders?\n\n{preview}\n\nOriginals are retained. WBTunes will use the verified copies.", "Organize files — preview", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
                 return;
-            await RunJob("Copying and verifying audio…", async () => { var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken); await Task.Run(() => { foreach (var track in tracks) if (paths.TryGetValue(track.Id, out var path)) { track.Location = path; store.SaveTrack(track); } }); settings.MediaRoot = d.FolderName; SaveSettings(); });
+            await RunJob("Copying and verifying audio…", async () => { var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken); await Task.Run(() => { foreach (var track in tracks) if (paths.TryGetValue(track.Id, out var path)) { if (string.IsNullOrWhiteSpace(track.SourceLocation)) track.SourceLocation = track.Location; track.Location = path; store.SaveTrack(track); } }); settings.MediaRoot = d.FolderName; SaveSettings(); });
         }
         catch (Exception ex) { Report(ex); }
     }
     void Settings_Click(object sender, RoutedEventArgs e)
     {
-        var choice = Dialogs.Choose(this, "Library settings", "Choose a setting", new[] { "Choose visible columns", "Set managed audio folder", "Enable organized copies when adding audio", "Disable organized copies when adding audio", "Back up library database", "Open WBTunes data folder" });
-        switch (choice)
-        {
-            case "Choose visible columns":
-                Dialogs.Columns(this, TracksGrid);
-                break;
-            case "Set managed audio folder":
-                var d = new OpenFolderDialog { Title = "Managed audio folder", InitialDirectory = settings.MediaRoot };
-                if (d.ShowDialog(this) == true)
-                    settings.MediaRoot = d.FolderName;
-                break;
-            case "Enable organized copies when adding audio":
-                if (string.IsNullOrWhiteSpace(settings.MediaRoot))
-                {
-                    MessageBox.Show(this, "Set a managed audio folder first.");
-                    return;
-                }
-                settings.ManageImports = true;
-                break;
-            case "Disable organized copies when adding audio":
-                settings.ManageImports = false;
-                break;
-            case "Back up library database":
-                store.Backup(Path.Combine(App.DataDirectory, $"library-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db"));
-                MessageBox.Show(this, "Database backup created in the WBTunes data folder.");
-                break;
-            case "Open WBTunes data folder":
-                Process.Start(new ProcessStartInfo("explorer.exe", App.DataDirectory) { UseShellExecute = true });
-                break;
-        }
+        var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory);
+        if (dialog.ShowDialog() != true) return;
+        LibraryRootButton.Content = $"♫   {settings.LibraryName}";
+        if (playlistId == null) ViewTitle.Text = settings.LibraryName;
+        player.OutputDeviceNumber = settings.OutputDeviceNumber;
+        VolumeBar.Value = settings.Volume;
+        UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
         SaveSettings();
     }
     void SaveSettings()
@@ -613,6 +1021,14 @@ public partial class MainWindow : Window
         var temp = SettingsPath + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temp, SettingsPath, true);
+    }
+    void SaveViewSettings()
+    {
+        settings.SearchText = SearchBox.Text;
+        settings.BrowserSelections ??= new();
+        foreach (var pair in facetLists) settings.BrowserSelections[pair.Key] = SelectedValues(pair.Value);
+        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList();
+        SaveSettings();
     }
     void Reveal_Click(object sender, RoutedEventArgs e)
     {
@@ -637,6 +1053,7 @@ public partial class MainWindow : Window
         if (request != playRequest)
             return;
         queue = matchingQueue;
+        failedQueueTracks.Clear();
         queueIndex = -1;
         for (var i = 0; i < queue.Count; i++)
             if (queue[i].TrackId == selected.Id && queue[i].PlaylistPosition == selected.PlaylistPosition)
@@ -644,31 +1061,61 @@ public partial class MainWindow : Window
                 queueIndex = i;
                 break;
             }
-        await PlayCurrentAsync();
+        await PlayAvailableFromCurrentAsync();
     }
     async Task PlayCurrentAsync()
     {
         if (queueIndex < 0 || queueIndex >= queue.Count)
             return;
+        current = null;
         var request = ++playRequest;
         var entry = queue[queueIndex];
         var track = await Task.Run(() => store.GetTrack(entry.TrackId));
-        if (track == null || request != playRequest)
+        if (request != playRequest)
             return;
+        if (track == null) { failedQueueTracks.Add(entry.TrackId); Status.Text = "This queue entry is no longer in the library; skipping it."; return; }
         try
         {
             current = null;
             var playbackId = await player.PlayIdentifiedAsync(track.Location, lifetime.Token);
             if (playbackId == 0 || request != playRequest)
                 return;
-            playbackTracks[playbackId] = track.Id;
+            playbackTracks[playbackId] = (track.Id, entry.PlaylistPosition, request);
             foreach (var old in playbackTracks.Keys.Where(k => k < playbackId - 16).ToArray())
                 playbackTracks.Remove(old);
             current = track;
+            failedQueueTracks.Remove(track.Id);
             NowTitle.Text = track.Title;
             NowArtist.Text = $"{track.Artist} · {track.Album}";
+            try { SetPlayerArtwork(await Task.Run(() => AudioTagWriter.ReadArtwork(track.Location))); } catch { SetPlayerArtwork(null); }
         }
-        catch (Exception e) { Report(e); }
+        catch (Exception e)
+        {
+            failedQueueTracks.Add(track.Id);
+            Status.Text = $"Could not play {track.Title}; skipping to the next available track. {e.Message}";
+            current = null;
+        }
+    }
+    async Task PlayAvailableFromCurrentAsync()
+    {
+        var attempts = 0;
+        while (queueIndex >= 0 && queueIndex < queue.Count && attempts++ < queue.Count)
+        {
+            await PlayCurrentAsync();
+            if (current != null || queueIndex < 0 || queueIndex >= queue.Count || !failedQueueTracks.Contains(queue[queueIndex].TrackId)) return;
+            if (Shuffle.IsChecked == true && queue.Count > 1)
+            {
+                var choices = Enumerable.Range(0, queue.Count).Where(index => index != queueIndex && !failedQueueTracks.Contains(queue[index].TrackId)).ToArray();
+                if (choices.Length == 0) break;
+                queueIndex = choices[Random.Shared.Next(choices.Length)];
+            }
+            else
+            {
+                queueIndex++;
+                while (queueIndex < queue.Count && failedQueueTracks.Contains(queue[queueIndex].TrackId)) queueIndex++;
+            }
+        }
+        current = null; player.Stop(); NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; await RefreshAsync();
     }
     async Task AdvanceAsync(int step, bool ended = false)
     {
@@ -676,19 +1123,30 @@ public partial class MainWindow : Window
             return;
         if (ended && Repeat.IsChecked == true)
         {
-            await PlayCurrentAsync();
+            await PlayAvailableFromCurrentAsync();
             return;
         }
-        queueIndex = Shuffle.IsChecked == true ? Random.Shared.Next(queue.Count) : queueIndex + step;
+        if (Shuffle.IsChecked == true && queue.Count > 1)
+        {
+            var currentTrackId = queueIndex >= 0 && queueIndex < queue.Count ? queue[queueIndex].TrackId : -1;
+            var choices = Enumerable.Range(0, queue.Count).Where(index => queue[index].TrackId != currentTrackId && !failedQueueTracks.Contains(queue[index].TrackId)).ToArray();
+            queueIndex = choices.Length == 0 ? queue.Count : choices[Random.Shared.Next(choices.Length)];
+        }
+        else
+        {
+            queueIndex += step;
+            while (queueIndex >= 0 && queueIndex < queue.Count && failedQueueTracks.Contains(queue[queueIndex].TrackId)) queueIndex += step;
+        }
         if (queueIndex < 0 || queueIndex >= queue.Count)
         {
             current = null;
             player.Stop();
             NowTitle.Text = "Queue finished";
+            NowArtist.Text = "Select a track to start listening";
             await RefreshAsync();
             return;
         }
-        await PlayCurrentAsync();
+        await PlayAvailableFromCurrentAsync();
     }
     async void PreviousTrack_Click(object sender, RoutedEventArgs e)
     {
@@ -737,6 +1195,19 @@ public partial class MainWindow : Window
             Pause_Click(sender, e);
         }
     }
+    void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.I && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            e.Handled = true;
+            Edit_Click(sender, new RoutedEventArgs());
+        }
+        else if (e.Key == Key.OemComma && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            e.Handled = true;
+            Settings_Click(sender, new RoutedEventArgs());
+        }
+    }
     void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (busy)
@@ -750,11 +1221,14 @@ public partial class MainWindow : Window
         searchTimer.Stop();
         playerTimer.Stop();
         player.Dispose();
-        SaveSettings();
+        SaveViewSettings();
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+    static string FormatLibraryDuration(long durationMs) { var t = TimeSpan.FromMilliseconds(Math.Max(0, durationMs)); return $"{(long)t.TotalHours:N0}:{t.Minutes:00}:{t.Seconds:00}"; }
+    static string FormatBytes(long bytes) { string[] units = { "B", "KB", "MB", "GB", "TB", "PB" }; double size = Math.Max(0, bytes); var unit = 0; while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; } return $"{size:N1} {units[unit]}"; }
     public class Settings
     {
+        public string LibraryName { get; set; } = "Dan's Library";
         public string MediaRoot { get; set; } = ""; public bool ManageImports
         {
             get; set;
@@ -763,10 +1237,27 @@ public partial class MainWindow : Window
         {
             get; set;
         }
+        public bool GroupCompilations { get; set; } = true;
         public float Volume { get; set; } = 0.65f;
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
         public List<ColumnLayout> Columns { get; set; } = new();
+        public List<string> VisibleFacetFields { get; set; } = new() { "Genre", "Artist", "Album", "Composer", "Grouping" };
+        public Dictionary<string, double> FacetWidths { get; set; } = new(StringComparer.Ordinal);
+        public string SearchField { get; set; } = "All";
+        public string? SearchText { get; set; }
+        public Dictionary<string, List<string>> BrowserSelections { get; set; } = new();
+        public string SortBy { get; set; } = "Title";
+        public bool SortDescending { get; set; }
+        public List<SortTerm> SortTerms { get; set; } = new();
+        public string GroupBy { get; set; } = "None";
+        public int OutputDeviceNumber { get; set; } = -1;
+        public string? LastConversionFormat { get; set; }
+        public string? LastBitRate { get; set; }
+        public string? LastSampleRate { get; set; }
+        public string? LastChannels { get; set; }
+        public string? LastPcmBits { get; set; }
+        public string ConversionOutputDirectory { get; set; } = "";
     }
     public class ColumnLayout
     {
@@ -782,14 +1273,19 @@ public partial class MainWindow : Window
     }
     public class TrackRow
     {
-        public TrackRow(Track t)
+        readonly string groupField; readonly IReadOnlyDictionary<string, long> groups;
+        public TrackRow(Track t, string groupField = "None", IReadOnlyDictionary<string, long>? groups = null)
         {
             Track = t;
+            this.groupField = groupField; this.groups = groups ?? new Dictionary<string, long>();
         }
         public Track Track
         {
             get;
         }
-        public string Title => Track.Title; public string Artist => Track.Artist; public string Album => Track.Album; public string AlbumArtist => Track.AlbumArtist; public string Genre => Track.Genre; public string Composer => Track.Composer; public string Grouping => Track.Grouping; public int TrackNumber => Track.TrackNumber; public int DiscNumber => Track.DiscNumber; public int Year => Track.Year; public int Rating => Track.Rating; public long PlayCount => Track.PlayCount; public long DurationMs => Track.DurationMs; public string DurationText => FormatTime(TimeSpan.FromMilliseconds(Track.DurationMs)); public string Location => Track.Location; public DateTime? DateAdded => Track.DateAdded; public DateTime? LastPlayed => Track.LastPlayed;
+        public string GroupLabel { get { var key = groupField switch { "Album" => Track.Album, "Artist" => Track.Artist, "AlbumArtist" => Track.AlbumArtist, "Genre" => Track.Genre, "Composer" => Track.Composer, "Grouping" => Track.Grouping, "Year" => Track.Year.ToString(CultureInfo.InvariantCulture), "Rating" => Track.Rating.ToString(CultureInfo.InvariantCulture), "PlayCount" => Track.PlayCount.ToString(CultureInfo.InvariantCulture), "SkipCount" => Track.SkipCount.ToString(CultureInfo.InvariantCulture), "Compilation" => Track.Compilation ? "Yes" : "No", "Enabled" => Track.Enabled ? "Yes" : "No", "Kind" => Track.Kind, "DateAdded" => Track.DateAdded?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", _ => "" }; var name = groupField switch { "Year" when Track.Year == 0 => "Unknown", "DateAdded" when key == "" => "Unknown", "Rating" => key + "/100", "PlayCount" => key + " plays", "SkipCount" => key + " skips", _ => string.IsNullOrWhiteSpace(key) ? "Unknown" : key }; var count = groups.GetValueOrDefault(key); return count > 0 ? $"{name} · {count:N0} tracks" : name; } }
+        public string Title => Track.Title; public string Artist => Track.Artist; public string Album => Track.Album; public string AlbumArtist => Track.AlbumArtist; public string Genre => Track.Genre; public string Composer => Track.Composer; public string Grouping => Track.Grouping; public string Kind => Track.Kind; public string Comments => Track.Comments; public string SortTitle => Track.SortTitle; public string SortArtist => Track.SortArtist; public string SortAlbum => Track.SortAlbum; public string SortAlbumArtist => Track.SortAlbumArtist; public string SortComposer => Track.SortComposer; public string TrackNumberText => PositionText(Track.TrackNumber, Track.TrackCount); public string DiscNumberText => PositionText(Track.DiscNumber, Track.DiscCount); public string YearText => EmptyZero(Track.Year); public string RatingText => EmptyZero(Track.Rating); public string PlayCountText => EmptyZero(Track.PlayCount); public string SkipCountText => EmptyZero(Track.SkipCount); public int TrackNumber => Track.TrackNumber; public int DiscNumber => Track.DiscNumber; public int Year => Track.Year; public int Rating => Track.Rating; public long PlayCount => Track.PlayCount; public long SkipCount => Track.SkipCount; public bool Compilation => Track.Compilation; public bool Enabled => Track.Enabled; public long DurationMs => Track.DurationMs; public string DurationText => Track.DurationMs <= 0 ? "" : FormatTime(TimeSpan.FromMilliseconds(Track.DurationMs)); public long FileSizeBytes => Track.FileSizeBytes; public string FileSizeText => Track.FileSizeBytes <= 0 ? "" : FormatBytes(Track.FileSizeBytes); public string Location => Track.Location; public DateTime? DateAdded => Track.DateAdded; public DateTime? LastPlayed => Track.LastPlayed;
     }
+    static string PositionText(int value, int total) => value <= 0 ? "" : total > 0 ? $"{value} of {total}" : value.ToString(CultureInfo.InvariantCulture);
+    static string EmptyZero(long value) => value == 0 ? "" : value.ToString(CultureInfo.InvariantCulture);
 }

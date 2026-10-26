@@ -41,7 +41,7 @@ public sealed class ConversionService
         if (!File.Exists(input))
             throw new FileNotFoundException("The source audio file could not be found.", input);
         format = format.ToLowerInvariant();
-        Validate(format, settings);
+        ValidateOptions(format, settings);
         var pcmBits = settings.PcmBits ?? 24;
         var (extension, codec, options) = format switch
         {
@@ -92,8 +92,9 @@ public sealed class ConversionService
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static void Validate(string format, ConversionOptions settings)
+    public static void ValidateOptions(string format, ConversionOptions settings)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         if (!Formats.Contains(format))
             throw new ArgumentException("Choose MP3, AAC, FLAC, WAV, ALAC or AIFF.", nameof(format));
         if (settings.SampleRate is { } sampleRate && (!SampleRates.Contains(sampleRate) || format == "mp3" && sampleRate > 48000 || format == "aac" && sampleRate > 96000))

@@ -13,6 +13,13 @@ public sealed class PlaybackCompletedEventArgs(string sourcePath, long playbackI
     // Completion plus actual listening avoids counting a seek directly to the end as a play.
     public bool ShouldCountPlay => Duration > TimeSpan.Zero && PlayedDuration >= TimeSpan.FromSeconds(Math.Min(Duration.TotalSeconds / 2, 240));
 }
+public sealed class PlaybackFailedEventArgs(long playbackId, string sourcePath, Exception exception) : EventArgs
+{
+    public long PlaybackId { get; } = playbackId;
+    public string SourcePath { get; } = sourcePath;
+    public Exception Exception { get; } = exception;
+}
+public sealed record AudioOutputDevice(int Number, string Name);
 
 /// <summary>Decodes audio locally with FFmpeg; NAudio owns the Windows output device.</summary>
 public sealed class AudioPlayer : IDisposable
@@ -24,6 +31,7 @@ public sealed class AudioPlayer : IDisposable
     private long currentPlaybackId;
     private bool disposed;
     private float volume = .75f;
+    private int outputDeviceNumber = -1;
     private string? source;
     private TimeSpan duration;
 
@@ -31,6 +39,14 @@ public sealed class AudioPlayer : IDisposable
     public event EventHandler? TrackEnded;
     public event EventHandler<PlaybackCompletedEventArgs>? PlaybackCompleted;
     public event EventHandler<Exception>? PlaybackFailed;
+    public event EventHandler<PlaybackFailedEventArgs>? PlaybackFailedDetailed;
+    public int OutputDeviceNumber { get { lock (gate) return outputDeviceNumber; } set { lock (gate) outputDeviceNumber = value; } }
+    public static IReadOnlyList<AudioOutputDevice> GetOutputDevices()
+    {
+        var devices = new List<AudioOutputDevice> { new(-1, "Windows default output") };
+        for (var i = 0; i < WaveOut.DeviceCount; i++) devices.Add(new(i, WaveOut.GetCapabilities(i).ProductName));
+        return devices;
+    }
 
     public bool IsPlaying
     {
@@ -136,7 +152,7 @@ public sealed class AudioPlayer : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var process = MediaTools.Start("ffmpeg", new[] { "-hide_banner", "-nostdin", "-v", "error", "-ss", offset.TotalSeconds.ToString(CultureInfo.InvariantCulture), "-i", path,
             "-map", "0:a:0", "-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ar", "48000", "-ac", "2", "pipe:1" });
-        var session = new Session(process, offset, Path.GetFullPath(path), playbackId, listenedBefore);
+        var session = new Session(process, offset, Path.GetFullPath(path), playbackId, listenedBefore, OutputDeviceNumber);
         session.ErrorText = process.StandardError.ReadToEndAsync();
         using var cancelStartup = cancellationToken.Register(() => { session.Cancellation.Cancel(); MediaTools.Kill(process); });
         try
@@ -216,7 +232,7 @@ public sealed class AudioPlayer : IDisposable
             session.Dispose();
             if (current)
             {
-                PlaybackFailed?.Invoke(this, error);
+                RaisePlaybackFailed(session.PlaybackId, session.SourcePath, error);
                 StateChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -241,7 +257,7 @@ public sealed class AudioPlayer : IDisposable
         // Dispose on another thread: disposing WaveOut from its callback can deadlock.
         _ = Task.Run(session.Dispose);
         if (error is not null)
-            PlaybackFailed?.Invoke(this, error);
+            RaisePlaybackFailed(session.PlaybackId, session.SourcePath, error);
         else if (ended)
         {
             PlaybackCompleted?.Invoke(this, completion!);
@@ -303,7 +319,7 @@ public sealed class AudioPlayer : IDisposable
                     return;
                 currentPlaybackId = 0;
             }
-            PlaybackFailed?.Invoke(this, error);
+            RaisePlaybackFailed(playbackId, path, error);
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -361,7 +377,13 @@ public sealed class AudioPlayer : IDisposable
         catch (ObjectDisposedException) { return TimeSpan.Zero; }
     }
 
-    private sealed class Session(Process process, TimeSpan offset, string sourcePath, long playbackId, TimeSpan listenedBefore) : IDisposable
+    private void RaisePlaybackFailed(long playbackId, string sourcePath, Exception error)
+    {
+        PlaybackFailed?.Invoke(this, error);
+        PlaybackFailedDetailed?.Invoke(this, new PlaybackFailedEventArgs(playbackId, sourcePath, error));
+    }
+
+    private sealed class Session(Process process, TimeSpan offset, string sourcePath, long playbackId, TimeSpan listenedBefore, int outputDeviceNumber) : IDisposable
     {
         public Process Process { get; } = process;
         public TimeSpan Offset { get; } = offset;
@@ -369,7 +391,7 @@ public sealed class AudioPlayer : IDisposable
         public long PlaybackId { get; } = playbackId;
         public TimeSpan ListenedBefore { get; } = listenedBefore;
         public FiniteProvider Provider { get; } = new();
-        public WaveOutEvent Output { get; } = new() { DesiredLatency = 120 };
+        public WaveOutEvent Output { get; } = new() { DesiredLatency = 120, DeviceNumber = outputDeviceNumber };
         public CancellationTokenSource Cancellation { get; } = new();
         public Task<string> ErrorText { get; set; } = Task.FromResult("");
         public Task? Pump

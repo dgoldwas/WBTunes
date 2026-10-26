@@ -23,12 +23,16 @@ public sealed partial class LibraryStore
         ["SortAlbum"] = "sort_album",
         ["SortAlbumArtist"] = "sort_album_artist",
         ["SortComposer"] = "sort_composer",
+        ["SkipCount"] = "skip_count",
+        ["Compilation"] = "compilation",
+        ["Enabled"] = "enabled",
         ["TrackNumber"] = "track_number",
         ["DiscNumber"] = "disc_number",
         ["Year"] = "year",
         ["Rating"] = "rating",
         ["PlayCount"] = "(t.imported_plays+t.local_plays)",
         ["DurationMs"] = "duration_ms",
+        ["FileSizeBytes"] = "file_size_bytes",
         ["Location"] = "location",
         ["Kind"] = "kind",
         ["DateAdded"] = "date_added",
@@ -53,17 +57,22 @@ public sealed partial class LibraryStore
               genre TEXT NOT NULL DEFAULT '',composer TEXT NOT NULL DEFAULT '',grouping_name TEXT NOT NULL DEFAULT '',
               sort_title TEXT NOT NULL DEFAULT '',sort_artist TEXT NOT NULL DEFAULT '',sort_album TEXT NOT NULL DEFAULT '',
               sort_album_artist TEXT NOT NULL DEFAULT '',sort_composer TEXT NOT NULL DEFAULT '',
-              track_number INTEGER NOT NULL DEFAULT 0,disc_number INTEGER NOT NULL DEFAULT 0,year INTEGER NOT NULL DEFAULT 0,rating INTEGER NOT NULL DEFAULT 0,
+              track_number INTEGER NOT NULL DEFAULT 0,track_count INTEGER NOT NULL DEFAULT 0,disc_number INTEGER NOT NULL DEFAULT 0,disc_count INTEGER NOT NULL DEFAULT 0,year INTEGER NOT NULL DEFAULT 0,rating INTEGER NOT NULL DEFAULT 0,
               imported_plays INTEGER NOT NULL DEFAULT 0,local_plays INTEGER NOT NULL DEFAULT 0,skip_count INTEGER NOT NULL DEFAULT 0,
-              duration_ms INTEGER NOT NULL DEFAULT 0,location TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT '',comments TEXT NOT NULL DEFAULT '',
+              duration_ms INTEGER NOT NULL DEFAULT 0,file_size_bytes INTEGER NOT NULL DEFAULT 0,location TEXT NOT NULL DEFAULT '',source_location TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT '',comments TEXT NOT NULL DEFAULT '',
               date_added TEXT,last_played TEXT,local_last_played TEXT,compilation INTEGER NOT NULL DEFAULT 0,enabled INTEGER NOT NULL DEFAULT 1,
-              locally_edited INTEGER NOT NULL DEFAULT 0,raw_metadata TEXT NOT NULL DEFAULT '{}',UNIQUE(library_id,persistent_id));
+              locally_edited INTEGER NOT NULL DEFAULT 0,edited_fields_json TEXT NOT NULL DEFAULT '[]',raw_metadata TEXT NOT NULL DEFAULT '{}',UNIQUE(library_id,persistent_id));
             CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_album_artist ON tracks(album_artist COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_genre ON tracks(genre COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS tracks_composer ON tracks(composer COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_grouping ON tracks(grouping_name COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_title ON tracks(title COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS tracks_location ON tracks(location COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS tracks_year_rating ON tracks(year,rating);
+            CREATE INDEX IF NOT EXISTS tracks_disc_track ON tracks(disc_number,track_number);
+            CREATE INDEX IF NOT EXISTS tracks_date_added ON tracks(date_added);
             CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY,library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,name TEXT NOT NULL,
               parent_persistent_id TEXT NOT NULL DEFAULT '',is_folder INTEGER NOT NULL DEFAULT 0,is_smart INTEGER NOT NULL DEFAULT 0,
               smart_rules_json TEXT NOT NULL DEFAULT '',raw_metadata TEXT NOT NULL DEFAULT '{}',locally_edited INTEGER NOT NULL DEFAULT 0,
@@ -71,10 +80,54 @@ public sealed partial class LibraryStore
             CREATE TABLE IF NOT EXISTS playlist_items(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
               position INTEGER NOT NULL,track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,PRIMARY KEY(playlist_id,position));
             CREATE INDEX IF NOT EXISTS playlist_track ON playlist_items(track_id);
+            CREATE TABLE IF NOT EXISTS deleted_playlists(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             """;
         cmd.ExecuteNonQuery();
+        MigrateTrackCounts(c);
         MigrateTrackSorting(c);
+        MigrateEditedFields(c);
+        using var sizeMigration = c.CreateCommand();
+        sizeMigration.CommandText = "PRAGMA table_info(tracks)";
+        var hasFileSize = false;
+        using (var reader = sizeMigration.ExecuteReader())
+            while (reader.Read()) if (reader.GetString(1) == "file_size_bytes") hasFileSize = true;
+        if (!hasFileSize) { using var tx = c.BeginTransaction(); sizeMigration.Transaction = tx; sizeMigration.CommandText = "ALTER TABLE tracks ADD COLUMN file_size_bytes INTEGER NOT NULL DEFAULT 0"; sizeMigration.ExecuteNonQuery(); sizeMigration.CommandText = "UPDATE tracks SET file_size_bytes=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.Size') AS INTEGER),0) ELSE 0 END"; sizeMigration.ExecuteNonQuery(); tx.Commit(); }
+        using (var trackColumns = c.CreateCommand())
+        {
+            trackColumns.CommandText = "PRAGMA table_info(tracks)";
+            var hasSourceLocation = false;
+            using (var reader = trackColumns.ExecuteReader()) while (reader.Read()) if (reader.GetString(1) == "source_location") hasSourceLocation = true;
+            if (!hasSourceLocation) { using var tx = c.BeginTransaction(); trackColumns.Transaction = tx; trackColumns.CommandText = "ALTER TABLE tracks ADD COLUMN source_location TEXT NOT NULL DEFAULT ''"; trackColumns.ExecuteNonQuery(); tx.Commit(); }
+        }
+        using (var trackIndexes = c.CreateCommand()) { trackIndexes.CommandText = "CREATE INDEX IF NOT EXISTS tracks_file_size ON tracks(file_size_bytes); CREATE INDEX IF NOT EXISTS tracks_duration ON tracks(duration_ms); CREATE INDEX IF NOT EXISTS tracks_rating ON tracks(rating); CREATE INDEX IF NOT EXISTS tracks_total_plays ON tracks(imported_plays+local_plays); CREATE INDEX IF NOT EXISTS tracks_source_location ON tracks(source_location COLLATE NOCASE) WHERE source_location<>''"; trackIndexes.ExecuteNonQuery(); }
+    }
+    private static void MigrateEditedFields(SqliteConnection c)
+    {
+        using var cmd = c.CreateCommand(); cmd.CommandText = "PRAGMA table_info(tracks)"; var found = false;
+        using (var reader = cmd.ExecuteReader()) while (reader.Read()) if (reader.GetString(1) == "edited_fields_json") found = true;
+        if (found) return;
+        using var tx = c.BeginTransaction(); cmd.Transaction = tx;
+        cmd.CommandText = "ALTER TABLE tracks ADD COLUMN edited_fields_json TEXT NOT NULL DEFAULT '[]'"; cmd.ExecuteNonQuery();
+        const string fields = "[\"title\",\"artist\",\"album_artist\",\"album\",\"genre\",\"composer\",\"grouping_name\",\"sort_title\",\"sort_artist\",\"sort_album\",\"sort_album_artist\",\"sort_composer\",\"track_number\",\"disc_number\",\"year\",\"rating\",\"location\",\"comments\",\"compilation\",\"enabled\"]";
+        cmd.CommandText = "UPDATE tracks SET edited_fields_json=$fields WHERE locally_edited=1"; cmd.Parameters.AddWithValue("$fields", fields); cmd.ExecuteNonQuery(); tx.Commit();
+    }
+    private static void MigrateTrackCounts(SqliteConnection c)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "PRAGMA table_info(tracks)";
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var reader = cmd.ExecuteReader()) while (reader.Read()) columns.Add(reader.GetString(1));
+        using var tx = c.BeginTransaction();
+        cmd.Transaction = tx;
+        if (!columns.Contains("track_count")) { cmd.CommandText = "ALTER TABLE tracks ADD COLUMN track_count INTEGER NOT NULL DEFAULT 0"; cmd.ExecuteNonQuery(); }
+        if (!columns.Contains("disc_count")) { cmd.CommandText = "ALTER TABLE tracks ADD COLUMN disc_count INTEGER NOT NULL DEFAULT 0"; cmd.ExecuteNonQuery(); }
+        if (!columns.Contains("track_count") || !columns.Contains("disc_count"))
+        {
+            cmd.CommandText = "UPDATE tracks SET track_count=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.\"Track Count\"') AS INTEGER),0) ELSE 0 END,disc_count=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.\"Disc Count\"') AS INTEGER),0) ELSE 0 END";
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
     private static void MigrateTrackSorting(SqliteConnection c)
     {
@@ -107,6 +160,9 @@ public sealed partial class LibraryStore
     {
         var c = new SqliteConnection(connectionString);
         c.Open();
+        var compareInfo = CultureInfo.InvariantCulture.CompareInfo;
+        c.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, CompareOptions.IgnoreCase));
+        c.CreateFunction<string?, string?, bool>("wbtunes_contains", (value, term) => !string.IsNullOrEmpty(value) && !string.IsNullOrEmpty(term) && compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0, isDeterministic: true);
         using var cmd = c.CreateCommand();
         cmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=60000;";
         cmd.ExecuteNonQuery();
@@ -133,6 +189,7 @@ public sealed partial class LibraryStore
     private static DateTime? ParseDate(string text) => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
     private static string S(SqliteDataReader r, string name) => r[name] is DBNull ? "" : Convert.ToString(r[name], CultureInfo.InvariantCulture) ?? "";
     private static long N(SqliteDataReader r, string name) => r[name] is DBNull ? 0 : Convert.ToInt64(r[name]);
+    private static string CollationFor(string value) => value.All(char.IsAscii) ? "NOCASE" : "WBTUNES_NOCASE";
     private static Track ReadTrack(SqliteDataReader r) => new()
     {
         Id = N(r, "id"),
@@ -150,13 +207,17 @@ public sealed partial class LibraryStore
         SortAlbumArtist = S(r, "sort_album_artist"),
         SortComposer = S(r, "sort_composer"),
         TrackNumber = (int)N(r, "track_number"),
+        TrackCount = (int)N(r, "track_count"),
         DiscNumber = (int)N(r, "disc_number"),
+        DiscCount = (int)N(r, "disc_count"),
         Year = (int)N(r, "year"),
         Rating = (int)N(r, "rating"),
         PlayCount = N(r, "imported_plays") + N(r, "local_plays"),
         SkipCount = N(r, "skip_count"),
         DurationMs = N(r, "duration_ms"),
+        FileSizeBytes = N(r, "file_size_bytes"),
         Location = S(r, "location"),
+        SourceLocation = S(r, "source_location"),
         Kind = S(r, "kind"),
         Comments = S(r, "comments"),
         DateAdded = ParseDate(S(r, "date_added")),
@@ -169,15 +230,71 @@ public sealed partial class LibraryStore
         var clauses = new List<string> { "1=1" };
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
-            clauses.Add($"(t.title LIKE ${prefix}search ESCAPE '\\' OR t.artist LIKE ${prefix}search ESCAPE '\\' OR t.album LIKE ${prefix}search ESCAPE '\\' OR t.album_artist LIKE ${prefix}search ESCAPE '\\' OR t.composer LIKE ${prefix}search ESCAPE '\\' OR t.grouping_name LIKE ${prefix}search ESCAPE '\\' OR t.comments LIKE ${prefix}search ESCAPE '\\')");
-            cmd.Parameters.AddWithValue("$" + prefix + "search", "%" + q.Search.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
+            {
+                var searchColumns = q.SearchField switch
+                {
+                    "Title" => new[] { "t.title" }, "Artist" => new[] { "t.artist" }, "Album artist" => new[] { "t.album_artist" },
+                    "Album" => new[] { "t.album" }, "Genre" => new[] { "t.genre" }, "Composer" => new[] { "t.composer" },
+                    "Grouping" => new[] { "t.grouping_name" }, "Comments" => new[] { "t.comments" }, "Location" => new[] { "t.location" },
+                    "Year" => new[] { "CAST(t.year AS TEXT)" }, "Rating" => new[] { "CAST(t.rating AS TEXT)" }, "Play count" => new[] { "CAST(t.imported_plays+t.local_plays AS TEXT)" }, "Skip count" => new[] { "CAST(t.skip_count AS TEXT)" }, "Compilation" => new[] { "CASE WHEN t.compilation!=0 THEN 'true' ELSE 'false' END" }, "Enabled" => new[] { "CASE WHEN t.enabled!=0 THEN 'true' ELSE 'false' END" }, "Kind" => new[] { "t.kind" },
+                    "Track number" => new[] { "CAST(t.track_number AS TEXT)" }, "Disc number" => new[] { "CAST(t.disc_number AS TEXT)" }, "Date added" => new[] { "t.date_added" },
+                    "Last played" => new[] { "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))" }, "Size" => new[] { "CAST(t.file_size_bytes AS TEXT)" },
+                    _ => new[]
+                    {
+                        "t.title", "t.artist", "t.album_artist", "t.album", "t.genre", "t.composer", "t.grouping_name", "t.comments",
+                        "t.location", "t.kind", "t.sort_title", "t.sort_artist", "t.sort_album_artist", "t.sort_album", "t.sort_composer",
+                        "CAST(t.year AS TEXT)", "CAST(t.rating AS TEXT)", "CAST(t.imported_plays+t.local_plays AS TEXT)", "CAST(t.skip_count AS TEXT)",
+                        "CAST(t.track_number AS TEXT)", "CAST(t.disc_number AS TEXT)", "CAST(t.file_size_bytes AS TEXT)",
+                        "t.date_added", "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))",
+                        "CASE WHEN t.compilation!=0 THEN 'true' ELSE 'false' END", "CASE WHEN t.enabled!=0 THEN 'true' ELSE 'false' END"
+                    }
+                };
+                var unicodeSearch = q.Search.Any(character => !char.IsAscii(character));
+                clauses.Add("(" + string.Join(" OR ", searchColumns.Select(col => unicodeSearch ? $"wbtunes_contains({col},${prefix}search)" : $"{col} LIKE ${prefix}search ESCAPE '\\'")) + ")");
+            }
+            var searchValue = q.Search.Any(character => !char.IsAscii(character)) ? q.Search : "%" + q.Search.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            cmd.Parameters.AddWithValue("$" + prefix + "search", searchValue);
         }
         foreach (var (name, value) in new[] { ("artist", q.Artist), ("album_artist", q.AlbumArtist), ("album", q.Album), ("genre", q.Genre), ("composer", q.Composer), ("grouping_name", q.Grouping) })
             if (value != null)
             {
-                clauses.Add($"t.{name}=${prefix}{name} COLLATE NOCASE");
+                var expression = name == "album_artist" ? "coalesce(nullif(trim(t.album_artist),''),t.artist)" : $"t.{name}";
+                clauses.Add($"{expression}=${prefix}{name} COLLATE {CollationFor(value)}");
                 cmd.Parameters.AddWithValue("$" + prefix + name, value);
             }
+        foreach (var (name, value) in new[] { ("title", q.RuleTitle), ("artist", q.RuleArtist), ("album_artist", q.RuleAlbumArtist), ("album", q.RuleAlbum), ("genre", q.RuleGenre), ("composer", q.RuleComposer), ("grouping_name", q.RuleGrouping) })
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                clauses.Add($"t.{name}=${prefix}rule_{name} COLLATE {CollationFor(value)}");
+                cmd.Parameters.AddWithValue($"${prefix}rule_{name}", value.Trim());
+            }
+        foreach (var (name, values) in new[] { ("album", q.Albums), ("genre", q.Genres), ("composer", q.Composers), ("grouping_name", q.Groupings) })
+            if (values.Count > 0)
+            {
+                var terms = new List<string>();
+                var collation = values.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
+                for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{name}_{i}"; terms.Add($"t.{name}={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
+                clauses.Add("(" + string.Join(" OR ", terms) + ")");
+            }
+        AddArtistChoices(q.Artists, "t.artist", "artist", q.CompilationArtistGroup && !q.CompilationArtistGroupOnAlbumArtist, cmd, clauses, prefix);
+        AddArtistChoices(q.AlbumArtists, "coalesce(nullif(trim(t.album_artist),''),t.artist)", "album_artist", q.CompilationArtistGroup && q.CompilationArtistGroupOnAlbumArtist, cmd, clauses, prefix);
+        AddNumericChoices(q.Years, "t.year", "year", cmd, clauses, prefix);
+        AddNumericChoices(q.TrackNumbers, "t.track_number", "track_number", cmd, clauses, prefix);
+        AddNumericChoices(q.DiscNumbers, "t.disc_number", "disc_number", cmd, clauses, prefix);
+        AddNumericChoices(q.Ratings, "t.rating", "rating", cmd, clauses, prefix);
+        AddNumericChoices(q.PlayCounts, "t.imported_plays+t.local_plays", "plays", cmd, clauses, prefix);
+        AddNumericChoices(q.SkipCounts, "t.skip_count", "skips", cmd, clauses, prefix);
+        AddNumericChoices(q.CompilationStates, "t.compilation", "compilation", cmd, clauses, prefix);
+        AddNumericChoices(q.EnabledStates, "t.enabled", "enabled", cmd, clauses, prefix);
+        AddStringChoices(q.DateAddedDays.Select(day => day == "Unknown" ? "" : day).ToArray(), "substr(coalesce(t.date_added,''),1,10)", "date_added_day", cmd, clauses, prefix);
+        AddStringChoices(q.LastPlayedDays.Select(day => day == "Never" ? "" : day).ToArray(), "substr(max(coalesce(t.last_played,''),coalesce(t.local_last_played,'')),1,10)", "last_played_day", cmd, clauses, prefix);
+        if (q.Kinds.Count > 0)
+        {
+            var terms = new List<string>();
+            var collation = q.Kinds.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
+            for (var i = 0; i < q.Kinds.Count; i++) { var parameter = $"${prefix}kind_{i}"; terms.Add($"t.kind={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, q.Kinds[i]); }
+            clauses.Add("(" + string.Join(" OR ", terms) + ")");
+        }
         if (q.PlaylistId.HasValue)
         {
             clauses.Add($"pi.playlist_id=${prefix}playlist");
@@ -188,14 +305,45 @@ public sealed partial class LibraryStore
             clauses.Add($"t.rating >= ${prefix}rating");
             cmd.Parameters.AddWithValue("$" + prefix + "rating", q.MinimumRating.Value);
         }
+        if (q.MaximumRating.HasValue) { clauses.Add($"t.rating <= ${prefix}max_rating"); cmd.Parameters.AddWithValue("$" + prefix + "max_rating", q.MaximumRating.Value); }
+        if (q.MinimumYear.HasValue) { clauses.Add($"t.year >= ${prefix}min_year"); cmd.Parameters.AddWithValue("$" + prefix + "min_year", q.MinimumYear.Value); }
+        if (q.MaximumYear.HasValue) { clauses.Add($"t.year <= ${prefix}max_year"); cmd.Parameters.AddWithValue("$" + prefix + "max_year", q.MaximumYear.Value); }
+        if (q.MinimumPlayCount.HasValue) { clauses.Add($"t.imported_plays+t.local_plays >= ${prefix}min_plays"); cmd.Parameters.AddWithValue("$" + prefix + "min_plays", q.MinimumPlayCount.Value); }
         if (q.MaximumPlayCount.HasValue)
         {
             clauses.Add($"t.imported_plays+t.local_plays <= ${prefix}plays");
             cmd.Parameters.AddWithValue("$" + prefix + "plays", q.MaximumPlayCount.Value);
         }
+        if (q.MinimumDurationMs.HasValue) { clauses.Add($"t.duration_ms >= ${prefix}min_duration"); cmd.Parameters.AddWithValue("$" + prefix + "min_duration", q.MinimumDurationMs.Value); }
+        if (q.MaximumDurationMs.HasValue) { clauses.Add($"t.duration_ms <= ${prefix}max_duration"); cmd.Parameters.AddWithValue("$" + prefix + "max_duration", q.MaximumDurationMs.Value); }
+        if (q.MinimumFileSizeBytes.HasValue) { clauses.Add($"t.file_size_bytes >= ${prefix}min_size"); cmd.Parameters.AddWithValue("$" + prefix + "min_size", q.MinimumFileSizeBytes.Value); }
+        if (q.MaximumFileSizeBytes.HasValue) { clauses.Add($"t.file_size_bytes <= ${prefix}max_size"); cmd.Parameters.AddWithValue("$" + prefix + "max_size", q.MaximumFileSizeBytes.Value); }
         if (q.RequiredRule != null)
             clauses.Add("(" + Filter(q.RequiredRule, cmd, prefix + "smart_") + ")");
         return string.Join(" AND ", clauses);
+    }
+    private static void AddNumericChoices<T>(IReadOnlyList<T> values, string expression, string parameterName, SqliteCommand cmd, List<string> clauses, string prefix) where T : struct
+    {
+        if (values.Count == 0) return;
+        var terms = new List<string>();
+        for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{parameterName}_{i}"; terms.Add($"({expression})={parameter}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
+        clauses.Add("(" + string.Join(" OR ", terms) + ")");
+    }
+    private static void AddStringChoices(IReadOnlyList<string> values, string expression, string parameterName, SqliteCommand cmd, List<string> clauses, string prefix)
+    {
+        if (values.Count == 0) return;
+        var terms = new List<string>();
+        for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{parameterName}_{i}"; terms.Add($"{expression}={parameter}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
+        clauses.Add("(" + string.Join(" OR ", terms) + ")");
+    }
+    private static void AddArtistChoices(IReadOnlyList<string> values, string expression, string parameterName, bool includeCompilations, SqliteCommand cmd, List<string> clauses, string prefix)
+    {
+        if (values.Count == 0 && !includeCompilations) return;
+        var terms = new List<string>();
+        var collation = values.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
+        for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{parameterName}_{i}"; terms.Add($"{expression}={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
+        if (includeCompilations) terms.Add("t.compilation!=0");
+        clauses.Add("(" + string.Join(" OR ", terms) + ")");
     }
     private const string Join = " JOIN playlist_items pi ON pi.track_id=t.id ";
     private TrackQuery ExpandSmart(TrackQuery source, SqliteConnection c)
@@ -235,7 +383,7 @@ public sealed partial class LibraryStore
                 sort = "coalesce(nullif(t.sort_composer,''),t.composer)";
             if (term.Field.Equals("PlaylistOrder", StringComparison.OrdinalIgnoreCase) && q.PlaylistId.HasValue)
                 sort = "pi.position";
-            expressions.Add($"{sort} COLLATE NOCASE {(term.Desc ? "DESC" : "ASC")}");
+            expressions.Add($"{sort} COLLATE WBTUNES_NOCASE {(term.Desc ? "DESC" : "ASC")}");
         }
         expressions.Add("t.disc_number,t.track_number,t.id");
         if (q.PlaylistId.HasValue)
@@ -293,63 +441,150 @@ public sealed partial class LibraryStore
         cmd.CommandText = $"SELECT count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where}";
         return (long)cmd.ExecuteScalar()!;
     }
+    public LibrarySummary GetSummary(TrackQuery? query = null)
+    {
+        using var c = Open();
+        var q = ExpandSmart(query ?? new(), c);
+        using var cmd = c.CreateCommand();
+        var where = Filter(q, cmd);
+        cmd.CommandText = $"SELECT count(*),coalesce(sum(t.file_size_bytes),0),coalesce(sum(t.duration_ms),0) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where}";
+        using var r = cmd.ExecuteReader();
+        r.Read();
+        return new(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2));
+    }
+    public IReadOnlyDictionary<string, long> GetGroupCounts(string field, TrackQuery? query = null)
+    {
+        var column = field switch
+        {
+            "Album" => "t.album", "Artist" => "t.artist", "AlbumArtist" => "t.album_artist", "Genre" => "t.genre", "Composer" => "t.composer", "Grouping" => "t.grouping_name",
+            "Year" => "t.year", "Rating" => "t.rating", "PlayCount" => "t.imported_plays+t.local_plays", "SkipCount" => "t.skip_count", "Compilation" => "CASE WHEN t.compilation!=0 THEN 'Yes' ELSE 'No' END", "Enabled" => "CASE WHEN t.enabled!=0 THEN 'Yes' ELSE 'No' END", "Kind" => "t.kind", "DateAdded" => "substr(coalesce(t.date_added,''),1,10)",
+            _ => throw new ArgumentException("Unsupported group field", nameof(field))
+        };
+        using var c = Open(); var q = ExpandSmart(query ?? new(), c); using var cmd = c.CreateCommand(); var where = Filter(q, cmd);
+        cmd.CommandText = $"SELECT CAST({column} AS TEXT),count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY {column}";
+        using var r = cmd.ExecuteReader(); var result = new Dictionary<string, long>(StringComparer.Ordinal);
+        while (r.Read()) result[r.IsDBNull(0) ? "" : r.GetString(0)] = r.GetInt64(1);
+        return result;
+    }
     public IReadOnlyList<string> GetFacets(string field, TrackQuery? query = null)
     {
-        if (!Fields.TryGetValue(field, out var col) || !new[] { "artist", "album", "genre", "composer", "grouping_name", "album_artist" }.Contains(col))
+        if (!Fields.TryGetValue(field, out var col) || !new[] { "artist", "album", "genre", "composer", "grouping_name", "album_artist", "year", "rating", "kind", "track_number", "disc_number", "date_added", "skip_count", "compilation", "enabled", "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))", "(t.imported_plays+t.local_plays)" }.Contains(col))
             throw new ArgumentException("Unsupported browser field", nameof(field));
         using var c = Open();
         var q = ExpandSmart(query ?? new(), c);
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd);
-        cmd.CommandText = $"SELECT DISTINCT t.{col} FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} ORDER BY t.{col} COLLATE NOCASE";
+        var expression = col switch
+        {
+            "(t.imported_plays+t.local_plays)" => col,
+            "album_artist" => "coalesce(nullif(trim(t.album_artist),''),t.artist)",
+            "compilation" => "CASE WHEN t.compilation!=0 THEN 'Yes' ELSE 'No' END",
+            "enabled" => "CASE WHEN t.enabled!=0 THEN 'Yes' ELSE 'No' END",
+            "year" => "CASE WHEN t.year=0 THEN 'Unknown' ELSE CAST(t.year AS TEXT) END",
+            "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))" => "CASE WHEN " + col + "='' THEN 'Never' ELSE substr(" + col + ",1,10) END",
+            "date_added" => "CASE WHEN coalesce(t.date_added,'')='' THEN 'Unknown' ELSE substr(t.date_added,1,10) END",
+            _ => "t." + col
+        };
+        var numeric = new[] { "year", "rating", "track_number", "disc_number", "skip_count", "(t.imported_plays+t.local_plays)" }.Contains(col);
+        cmd.CommandText = $"SELECT DISTINCT CAST({expression} AS TEXT){(numeric ? "" : " COLLATE WBTUNES_NOCASE")} FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} ORDER BY {(numeric ? expression : "1")}";
         using var r = cmd.ExecuteReader();
         var list = new List<string>();
         while (r.Read())
-            list.Add(r.GetString(0));
+            if (!r.IsDBNull(0)) list.Add(r.GetString(0));
         return list;
     }
     public void SaveTrack(Track t)
     {
         using var c = Open();
+        using var read = c.CreateCommand(); read.CommandText = "SELECT * FROM tracks WHERE id=$id"; read.Parameters.AddWithValue("$id", t.Id);
+        Track previous; using (var reader = read.ExecuteReader()) { if (!reader.Read()) return; previous = ReadTrack(reader); }
+        using var fieldsRead = c.CreateCommand(); fieldsRead.CommandText = "SELECT edited_fields_json FROM tracks WHERE id=$id"; fieldsRead.Parameters.AddWithValue("$id", t.Id);
+        var edited = JsonSerializer.Deserialize<HashSet<string>>(Convert.ToString(fieldsRead.ExecuteScalar(), CultureInfo.InvariantCulture) ?? "[]") ?? new(StringComparer.Ordinal);
+        foreach (var (name, before, after) in EditableValues(previous, t)) if (!Equals(before, after)) edited.Add(name);
         using var cmd = c.CreateCommand();
         cmd.CommandText = """
         UPDATE tracks SET title=$title,artist=$artist,album_artist=$albumArtist,album=$album,genre=$genre,composer=$composer,
         grouping_name=$grouping,sort_title=$sortTitle,sort_artist=$sortArtist,sort_album=$sortAlbum,sort_album_artist=$sortAlbumArtist,sort_composer=$sortComposer,track_number=$track,disc_number=$disc,
-        year=$year,rating=$rating,location=$location,comments=$comments,compilation=$compilation,enabled=$enabled,locally_edited=1 WHERE id=$id
+        year=$year,rating=$rating,location=$location,source_location=$sourceLocation,comments=$comments,compilation=$compilation,enabled=$enabled,locally_edited=1,edited_fields_json=$editedFields WHERE id=$id
         """;
         TrackParameters(cmd, t);
+        cmd.Parameters.AddWithValue("$sourceLocation", t.SourceLocation ?? "");
+        cmd.Parameters.AddWithValue("$editedFields", JsonSerializer.Serialize(edited));
         cmd.Parameters.AddWithValue("$id", t.Id);
         cmd.ExecuteNonQuery();
     }
+    private static IEnumerable<(string Name, object? Before, object? After)> EditableValues(Track a, Track b)
+    {
+        yield return ("title", a.Title, b.Title); yield return ("artist", a.Artist, b.Artist); yield return ("album_artist", a.AlbumArtist, b.AlbumArtist); yield return ("album", a.Album, b.Album);
+        yield return ("genre", a.Genre, b.Genre); yield return ("composer", a.Composer, b.Composer); yield return ("grouping_name", a.Grouping, b.Grouping);
+        yield return ("sort_title", a.SortTitle, b.SortTitle); yield return ("sort_artist", a.SortArtist, b.SortArtist); yield return ("sort_album", a.SortAlbum, b.SortAlbum); yield return ("sort_album_artist", a.SortAlbumArtist, b.SortAlbumArtist); yield return ("sort_composer", a.SortComposer, b.SortComposer);
+        yield return ("track_number", a.TrackNumber, b.TrackNumber); yield return ("disc_number", a.DiscNumber, b.DiscNumber); yield return ("year", a.Year, b.Year); yield return ("rating", a.Rating, b.Rating); yield return ("location", a.Location, b.Location); yield return ("comments", a.Comments, b.Comments); yield return ("compilation", a.Compilation, b.Compilation); yield return ("enabled", a.Enabled, b.Enabled);
+    }
     private static void TrackParameters(SqliteCommand cmd, Track t)
     {
-        foreach (var (name, value) in new (string, object)[] { ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("disc", t.DiscNumber), ("year", t.Year), ("rating", Math.Clamp(t.Rating, 0, 100)), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0) })
+        foreach (var (name, value) in new (string, object)[] { ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("trackCount", t.TrackCount), ("disc", t.DiscNumber), ("discCount", t.DiscCount), ("year", t.Year), ("rating", Math.Clamp(t.Rating, 0, 100)), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0) })
             cmd.Parameters.AddWithValue("$" + name, value ?? "");
     }
     public long AddTrack(Track t)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
+        using var tx = c.BeginTransaction();
+        var id = AddTrack(c, tx, t);
+        tx.Commit();
+        return id;
+    }
+    private long AddTrack(SqliteConnection c, SqliteTransaction tx, Track t)
+    {
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
         // A local file is imported only once; converted files have a different path.
-        cmd.CommandText = "SELECT id FROM tracks WHERE location=$p COLLATE NOCASE LIMIT 1";
+        var sourcePath = string.IsNullOrWhiteSpace(t.SourceLocation) ? Path.GetFullPath(t.Location) : Path.GetFullPath(t.SourceLocation);
+        cmd.CommandText = "SELECT id FROM tracks WHERE location COLLATE NOCASE IN ($p,$source) OR (source_location<>'' AND source_location COLLATE NOCASE IN ($p,$source)) LIMIT 1";
         cmd.Parameters.AddWithValue("$p", Path.GetFullPath(t.Location));
+        cmd.Parameters.AddWithValue("$source", sourcePath);
         if (cmd.ExecuteScalar() is long existing)
             return existing;
         cmd.Parameters.Clear();
         cmd.CommandText = """
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,disc_number,year,rating,location,comments,compilation,enabled,duration_ms,kind,date_added,imported_plays,locally_edited)
-        VALUES('local',$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$disc,$year,$rating,
-        $location,$comments,$compilation,$enabled,$duration,$kind,$added,$plays,1);SELECT last_insert_rowid();
+        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited)
+        VALUES('local',$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
+        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1);SELECT last_insert_rowid();
         """;
         t.Location = Path.GetFullPath(t.Location);
         TrackParameters(cmd, t);
         cmd.Parameters.AddWithValue("$pid", string.IsNullOrEmpty(t.PersistentId) ? Guid.NewGuid().ToString("N") : t.PersistentId);
+        cmd.Parameters.AddWithValue("$sourceLocation", string.IsNullOrWhiteSpace(t.SourceLocation) ? t.Location : Path.GetFullPath(t.SourceLocation));
         cmd.Parameters.AddWithValue("$duration", t.DurationMs);
+        if (t.FileSizeBytes <= 0 && File.Exists(t.Location)) t.FileSizeBytes = new FileInfo(t.Location).Length;
+        cmd.Parameters.AddWithValue("$fileSize", t.FileSizeBytes);
         cmd.Parameters.AddWithValue("$kind", t.Kind);
         cmd.Parameters.AddWithValue("$added", D(t.DateAdded ?? DateTime.UtcNow));
         cmd.Parameters.AddWithValue("$plays", t.PlayCount);
         return (long)cmd.ExecuteScalar()!;
+    }
+    public IReadOnlyList<long> UpsertLocalTracks(IEnumerable<Track> tracks)
+    {
+        using var c = Open(); using var tx = c.BeginTransaction(); var ids = new List<long>();
+        foreach (var track in tracks) ids.Add(AddTrack(c, tx, track));
+        tx.Commit(); return ids;
+    }
+    public bool ContainsLocation(string path)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT 1 FROM tracks WHERE location=$p COLLATE NOCASE OR (source_location<>'' AND source_location=$p COLLATE NOCASE) LIMIT 1"; cmd.Parameters.AddWithValue("$p", Path.GetFullPath(path)); return cmd.ExecuteScalar() != null;
+    }
+    public IReadOnlySet<string> ExistingLocations(IEnumerable<string> paths)
+    {
+        var fullPaths = paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase); using var c = Open();
+        for (var offset = 0; offset < fullPaths.Length; offset += 500)
+        {
+            var batch = fullPaths.Skip(offset).Take(500).ToArray(); using var cmd = c.CreateCommand();
+            var parameters = batch.Select((_, i) => "$p" + i).ToArray();
+            for (var i = 0; i < batch.Length; i++) cmd.Parameters.AddWithValue(parameters[i], batch[i]);
+              cmd.CommandText = $"SELECT location,source_location FROM tracks WHERE location COLLATE NOCASE IN ({string.Join(',', parameters)}) OR (source_location<>'' AND source_location COLLATE NOCASE IN ({string.Join(',', parameters)}))";
+              using var reader = cmd.ExecuteReader(); while (reader.Read()) { if (!reader.IsDBNull(0)) result.Add(Path.GetFullPath(reader.GetString(0))); if (!reader.IsDBNull(1) && reader.GetString(1) != "") result.Add(Path.GetFullPath(reader.GetString(1))); }
+        }
+        return result;
     }
     public long UpsertLocalTrack(Track t) => AddTrack(t);
     public void Backup(string path)
@@ -378,7 +613,7 @@ public sealed partial class LibraryStore
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT p.*,(SELECT count(*) FROM playlist_items WHERE playlist_id=p.id) AS item_count FROM playlists p ORDER BY p.name COLLATE NOCASE";
+        cmd.CommandText = "SELECT p.*,(SELECT count(*) FROM playlist_items WHERE playlist_id=p.id) AS item_count FROM playlists p ORDER BY p.name COLLATE WBTUNES_NOCASE";
         var list = new List<Playlist>();
         using (var r = cmd.ExecuteReader())
             while (r.Read())
@@ -425,6 +660,15 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$id", id);
         cmd.ExecuteNonQuery();
         return id;
+    }
+    public void UpdateSmartPlaylist(long id, string name, TrackQuery rule)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A smart playlist needs a name.", nameof(name));
+        rule.PlaylistId = null;
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE playlists SET name=$name,smart_rules_json=$json,locally_edited=1 WHERE id=$id AND library_id='local' AND is_smart=1 AND smart_rules_json<>''";
+        cmd.Parameters.AddWithValue("$name", name.Trim()); cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(rule)); cmd.Parameters.AddWithValue("$id", id);
+        if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("This playlist does not contain editable WBTunes smart rules.");
     }
     public long CreateFolder(string name, string? parentPersistentId = null)
     {
@@ -552,9 +796,16 @@ public sealed partial class LibraryStore
     public void DeletePlaylist(long playlistId)
     {
         using var c = Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "DELETE FROM playlists WHERE id=$id";
-        cmd.Parameters.AddWithValue("$id", playlistId);
-        cmd.ExecuteNonQuery();
+        using var tx = c.BeginTransaction();
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = "SELECT library_id,persistent_id FROM playlists WHERE id=$id"; cmd.Parameters.AddWithValue("$id", playlistId);
+        string libraryId; string persistentId;
+        using (var reader = cmd.ExecuteReader()) { if (!reader.Read()) { tx.Rollback(); return; } libraryId = reader.GetString(0); persistentId = reader.GetString(1); }
+        if (libraryId != "local")
+        {
+            cmd.Parameters.Clear(); cmd.CommandText = "INSERT INTO deleted_playlists(library_id,persistent_id) VALUES($library,$persistent) ON CONFLICT DO NOTHING";
+            cmd.Parameters.AddWithValue("$library", libraryId); cmd.Parameters.AddWithValue("$persistent", persistentId); cmd.ExecuteNonQuery();
+        }
+        cmd.Parameters.Clear(); cmd.CommandText = "DELETE FROM playlists WHERE id=$id"; cmd.Parameters.AddWithValue("$id", playlistId); cmd.ExecuteNonQuery();
+        tx.Commit();
     }
 }
