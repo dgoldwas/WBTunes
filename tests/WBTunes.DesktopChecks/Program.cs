@@ -197,6 +197,11 @@ internal static class Program
                 var report = type.GetMethod("SetJobProgress", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var running = (Task)job.Invoke(window, new object[] { "Testing import", (Func<Task>)(() => gate.Task) })!;
+                if (!window.IsEnabled || !grid.IsEnabled || window.Cursor == System.Windows.Input.Cursors.Wait) throw new Exception("Background job made the window appear disabled");
+                var beforeSelection = grid.SelectedItems.Count;
+                grid.UnselectAll();
+                if (grid.SelectedItems.Count != 0) throw new Exception("Song selection did not respond during a background job");
+                Console.WriteLine("PASS Background jobs keep the window and song list interactive");
                 report.Invoke(window, new object[] { "Import audio", "Importing audio", 2L, 10L, false });
                 await Task.Delay(1300);
                 var panel = (FrameworkElement)window.FindName("JobProgressPanel");

@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     readonly SemaphoreSlim refreshGate = new(1, 1);
     readonly CancellationTokenSource lifetime = new();
     CancellationTokenSource? jobCancellation;
+    string jobMediaRoot = ""; bool jobManageImports;
     CancellationToken JobToken => jobCancellation?.Token ?? lifetime.Token;
     readonly List<SortTerm> sortTerms = new();
     static long nextImportId;
@@ -603,13 +604,12 @@ public partial class MainWindow : Window
             Status.Text = "Wait for the current library operation to finish.";
             return;
         }
-        busy = true; jobSerial++;
+        busy = true; jobSerial++; jobMediaRoot = settings.MediaRoot; jobManageImports = settings.ManageImports;
         jobCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         jobElapsed.Restart(); phaseElapsed.Restart(); jobCompleted = 0; jobTotal = 0; jobPhase = "";
         JobProgressPanel.Visibility = Visibility.Visible; CancelJob.IsEnabled = true;
         SetJobProgress("Preparing", label, 0, 0); jobTimer.Start();
         Status.Text = label;
-        Cursor = Cursors.Wait;
         try
         {
             await action();
@@ -617,7 +617,7 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException) { Status.Text = "Cancelled"; }
         catch (Exception e) { Report(e); }
-        finally { busy = false; jobSerial++; jobTimer.Stop(); jobElapsed.Stop(); phaseElapsed.Stop(); jobCancellation.Dispose(); jobCancellation = null; JobProgressPanel.Visibility = Visibility.Collapsed; Cursor = null; if (!closing) { await ReloadPlaylistsAsync(); await RefreshAsync(); } }
+        finally { busy = false; jobSerial++; jobTimer.Stop(); jobElapsed.Stop(); phaseElapsed.Stop(); jobCancellation.Dispose(); jobCancellation = null; JobProgressPanel.Visibility = Visibility.Collapsed; if (!closing) { await ReloadPlaylistsAsync(); await RefreshAsync(); } }
     }
     void SetJobProgress(string phase, string label, long completed, long total, bool isBytes = false)
     {
@@ -757,7 +757,10 @@ public partial class MainWindow : Window
     async Task<Track> PrepareAudioTrackAsync(string file, Track? template = null)
     {
         JobToken.ThrowIfCancellationRequested(); Status.Text = $"Adding {Path.GetFileName(file)}";
-        var m = await AudioMetadata.ReadAsync(file, JobToken);
+        var token = JobToken; var mediaRoot = jobMediaRoot; var manageImports = jobManageImports;
+        return await Task.Run(async () =>
+        {
+        var m = await AudioMetadata.ReadAsync(file, token).ConfigureAwait(false);
         var t = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(file) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, BitRateKbps = m.BitRateKbps, SampleRate = m.SampleRate, Kind = m.DescribeKind(file), Location = Path.GetFullPath(file), SourceLocation = Path.GetFullPath(file), DateAdded = DateTime.UtcNow };
         if (template != null)
         {
@@ -765,12 +768,13 @@ public partial class MainWindow : Window
             t.TrackNumber = template.TrackNumber; t.DiscNumber = template.DiscNumber; t.Year = template.Year; t.Rating = template.Rating; t.SortTitle = template.SortTitle; t.SortArtist = template.SortArtist;
             t.SortAlbum = template.SortAlbum; t.SortAlbumArtist = template.SortAlbumArtist; t.SortComposer = template.SortComposer; t.Compilation = template.Compilation; t.Comments = template.Comments;
         }
-        if (settings.ManageImports && !string.IsNullOrWhiteSpace(settings.MediaRoot))
+        if (manageImports && !string.IsNullOrWhiteSpace(mediaRoot))
         {
-            t.Id = Interlocked.Decrement(ref nextImportId); var org = new FileOrganizer(); var plan = org.Preview(new[] { ToOrganize(t) }, settings.MediaRoot);
-            var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken); t.Location = paths[t.Id];
+            t.Id = Interlocked.Decrement(ref nextImportId); var org = new FileOrganizer(); var plan = org.Preview(new[] { ToOrganize(t) }, mediaRoot);
+            var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), token).ConfigureAwait(false); t.Location = paths[t.Id];
         }
         return t;
+        }, token);
     }
     async void NewPlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -1238,7 +1242,7 @@ public partial class MainWindow : Window
         SaveSettings();
         await RunJob("Converting audio…", async () =>
         {
-            var service = new ManagedConversionService(store, settings.MediaRoot, Path.Combine(App.DataDirectory, "Conversion Staging"), Path.Combine(App.DataDirectory, "journals"));
+            var service = new ManagedConversionService(store, jobMediaRoot, Path.Combine(App.DataDirectory, "Conversion Staging"), Path.Combine(App.DataDirectory, "journals"));
             var converted = 0; var failedCount = 0; var failed = new List<string>(); var stagingLeft = new List<string>();
             foreach (var track in selection)
             {
@@ -1247,7 +1251,8 @@ public partial class MainWindow : Window
                 try
                 {
                     var tags = new Dictionary<string, string> { { "title", track.Title }, { "artist", track.Artist }, { "album_artist", track.AlbumArtist }, { "album", track.Album }, { "genre", track.Genre }, { "composer", track.Composer }, { "grouping", track.Grouping }, { "comment", track.Comments }, { "date", track.Year == 0 ? "" : track.Year.ToString(CultureInfo.InvariantCulture) }, { "sort_name", track.SortTitle }, { "sort_artist", track.SortArtist }, { "sort_album", track.SortAlbum } };
-                    var result = await service.ConvertAsync(track, format, conversionOptions with { MetadataTags = tags }, JobToken);
+                    var token = JobToken;
+                    var result = await Task.Run(() => service.ConvertAsync(track, format, conversionOptions with { MetadataTags = tags }, token), token);
                     if (result.RetainedStagingPath != null) stagingLeft.Add(result.RetainedStagingPath);
                     converted++;
                 }
