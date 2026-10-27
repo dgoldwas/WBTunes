@@ -2,7 +2,7 @@ namespace WBTunes.Audio;
 
 public sealed record ConversionOptions
 {
-    /// <summary>"bitrate" uses a target average rate; "vbr" uses quality-based AAC VBR.</summary>
+    /// <summary>"bitrate" uses the selected AAC target; "vbr" uses Windows Media Foundation AAC at the selected average target.</summary>
     public string RateMode { get; init; } = "bitrate";
     public int? BitRateKbps
     {
@@ -48,7 +48,9 @@ public sealed class ConversionService
         var (extension, codec, options) = format switch
         {
             "mp3" => (".mp3", "libmp3lame", new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }),
-            "aac" => (".m4a", "aac", settings.RateMode == "vbr" ? new[] { "-q:a", "2" } : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
+            // Unlike -q:a, which is an unconstrained quality scale and can produce 300+ kbps,
+            // Media Foundation's AAC encoder accepts a bitrate target while varying frame sizes.
+            "aac" => (".m4a", settings.RateMode == "vbr" ? "aac_mf" : "aac", new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
             "flac" => (".flac", "flac", Array.Empty<string>()),
             "wav" => (".wav", $"pcm_s{pcmBits}le", Array.Empty<string>()),
             "alac" => (".m4a", "alac", Array.Empty<string>()),

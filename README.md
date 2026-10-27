@@ -1,10 +1,10 @@
-# WBTunes 0.3.37 — Windows development preview
+# WBTunes 0.3.38 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.37-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.38-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
 
@@ -62,7 +62,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.37-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
+Run `artifacts/WBTunes-0.3.38-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 
@@ -79,7 +79,7 @@ Smart playlists support nested all/any groups. iTunes XML imports support a subs
 
 ## Conversion presets
 
-Select tracks and choose **Convert** to open the format-aware settings window. Choose a format, rate control, sample rate, channels, and any supported lossless bit depth; save named settings with **Save preset**. The built-in AAC/M4A approximately 192 kbps VBR preset uses FFmpeg's quality-based VBR mode, so the actual bitrate varies with the audio. Conversion retains the originals and imports the new files into WBTunes. FFmpeg and ffprobe are required.
+Select tracks and choose **Convert** to open the format-aware settings window. Choose a format, rate control, sample rate, channels, and any supported lossless bit depth; save named settings with **Save preset**. The built-in AAC/M4A 192 kbps (VBR) preset uses FFmpeg's Windows Media Foundation AAC encoder with a 192 kbps average target, allowing the rate to vary with the audio instead of using an unconstrained quality setting. Conversion retains the originals and imports the new files into WBTunes. FFmpeg and ffprobe are required.
 
 Resize a song-list column by dragging the visible boundary in its header. Double-click the boundary to fit, or right-click the header and choose **Set Column Width** or **Auto Size Column**.
 

@@ -62,7 +62,7 @@ internal sealed class ConversionSettingsWindow : Window
     private void RefreshPresets()
     {
         updating = true;
-        var builtIn = new ConversionPreset { Name = "AAC / M4A · approximately 192 kbps VBR", Format = "aac", Options = new ConversionOptions { BitRateKbps = 192, RateMode = "vbr", Channels = 2 } };
+        var builtIn = new ConversionPreset { Name = "AAC / M4A · 192 kbps (VBR)", Format = "aac", Options = new ConversionOptions { BitRateKbps = 192, RateMode = "vbr", Channels = 2 } };
         preset.ItemsSource = new[] { builtIn }.Concat(presets).ToArray(); preset.SelectedIndex = -1; updating = false;
     }
     private void Apply(string selectedFormat, ConversionOptions options)
@@ -89,7 +89,7 @@ internal sealed class ConversionSettingsWindow : Window
         depth.ItemsSource = new[] { "Default / source", "16", "24" }.Concat(f is "wav" or "aiff" ? new[] { "32" } : Array.Empty<string>()).ToArray();
         depth.SelectedItem = depth.Items.Contains(priorDepth) ? priorDepth : "Default / source"; depth.IsEnabled = !lossy; depthLabel.IsEnabled = !lossy;
         if (channels.SelectedIndex < 0) channels.SelectedIndex = 0;
-        note.Text = vbr ? "True quality-based VBR. 192 kbps is an approximate stereo quality level; the resulting bitrate varies with the audio." : lossy ? "Target bitrate and optional sample rate/channel conversion." : "Lossless format: choose source/default or an output bit depth. Bitrate is determined by the audio.";
+        note.Text = vbr ? "AAC VBR with a 192 kbps average target, like the iTunes setting. The encoder varies bitrate with the audio; results can differ by track." : lossy ? "Target bitrate and optional sample rate/channel conversion." : "Lossless format: choose source/default or an output bit depth. Bitrate is determined by the audio.";
         updating = wasUpdating;
     }
     private bool TryOptions(out ConversionOptions result)
