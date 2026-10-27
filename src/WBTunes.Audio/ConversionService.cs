@@ -78,6 +78,24 @@ public sealed class ConversionService
                     arguments.AddRange(new[] { "-metadata", key + "=" + value });
             arguments.Add(temporary);
             await MediaTools.RunAsync("ffmpeg", arguments, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            // FFmpeg maps only the audio stream above, so preserve embedded artwork explicitly.
+            byte[]? artwork;
+            try { artwork = AudioTagWriter.ReadArtwork(input); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { throw new IOException($"Could not read the source artwork; conversion was not imported: {ex.Message}", ex); }
+            if (artwork is { Length: > 0 })
+            {
+                try
+                {
+                    AudioTagWriter.WriteArtwork(temporary, artwork);
+                    var copiedArtwork = AudioTagWriter.ReadArtwork(temporary);
+                    if (copiedArtwork == null || !copiedArtwork.SequenceEqual(artwork))
+                        throw new InvalidDataException("The embedded artwork did not survive verification.");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                { throw new IOException($"Could not preserve artwork in the converted {format.ToUpperInvariant()} file: {ex.Message}", ex); }
+            }
             var result = await AudioMetadata.ReadAsync(temporary, cancellationToken);
             if (result.DurationMs <= 0 || new FileInfo(temporary).Length == 0)
                 throw new InvalidDataException("The converted file did not pass validation.");

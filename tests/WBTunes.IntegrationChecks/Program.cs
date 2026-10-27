@@ -25,8 +25,11 @@ try
     var store = new LibraryStore(Path.Combine(root, "library.db"));
     var source = Path.Combine(root, "original.flac");
     await Generate(source, 1.2);
+    var conversionCover = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=");
+    AudioTagWriter.WriteArtwork(source, conversionCover);
     var sourceHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(source)));
     var output = await new ConversionService().ConvertAsync(source, Path.Combine(root, "converted"), "alac");
+    Check(AudioTagWriter.ReadArtwork(output)!.SequenceEqual(conversionCover), "FLAC to ALAC conversion preserves embedded artwork");
     var metadata = await AudioMetadata.ReadAsync(output);
     var track = new Track { Title = metadata.Title, Artist = metadata.Artist, Album = metadata.Album, AlbumArtist = metadata.AlbumArtist, TrackNumber = metadata.TrackNumber, Location = output, DurationMs = metadata.DurationMs };
     track.Id = store.AddTrack(track);
@@ -59,10 +62,16 @@ try
     var managedConversion = new ManagedConversionService(convertedLibrary, conversionRoot, conversionStaging, Path.Combine(root, "conversion-journals"));
     var conversionSource = new Track { Title = "Test conversion", Artist = "Track Artist", AlbumArtist = "Album Artist", Album = "Test Album", TrackNumber = 2, Location = source, Rating = 80 };
     var conversionResult = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions { RateMode = "vbr", BitRateKbps = 192, Channels = 2 });
+    Check(AudioTagWriter.ReadArtwork(conversionResult.Location)!.SequenceEqual(conversionCover), "Managed FLAC to AAC conversion preserves embedded artwork");
     var storedConversion = convertedLibrary.GetTrack(conversionResult.TrackId)!;
     Check(storedConversion.BitRateKbps > 0 && storedConversion.SampleRate > 0, "Managed conversion stores audio bitrate and sample rate");
     Check(storedConversion.Location.StartsWith(conversionRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(storedConversion.Location) && storedConversion.Rating == 80, "Conversion is imported directly into the managed library with metadata");
     Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source) && conversionResult.RetainedStagingPath == null && !Directory.EnumerateFiles(conversionStaging, "*", SearchOption.AllDirectories).Any(), "Managed conversion organizes the output, preserves its source and removes staging copies");
+    foreach (var artworkFormat in new[] { "mp3", "flac", "wav", "aiff" })
+    {
+        var artworkOutput = await new ConversionService().ConvertAsync(source, Path.Combine(root, "artwork-" + artworkFormat), artworkFormat);
+        Check(AudioTagWriter.ReadArtwork(artworkOutput)!.SequenceEqual(conversionCover), $"Conversion to {artworkFormat} preserves embedded artwork");
+    }
     var secondConversion = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions());
     Check(secondConversion.Location != conversionResult.Location && File.Exists(conversionResult.Location) && convertedLibrary.CountTracks() == 2, "Repeated conversions avoid overwriting existing managed audio");
     var dropFolder = Path.Combine(root, "drop-source"); var nestedDrop = Path.Combine(dropFolder, "nested"); Directory.CreateDirectory(nestedDrop);
