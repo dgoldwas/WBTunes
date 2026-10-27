@@ -22,7 +22,7 @@ public sealed class ManagedConversionService(LibraryStore store, string mediaRoo
                 Genre = source.Genre, Composer = source.Composer, Grouping = source.Grouping, TrackNumber = source.TrackNumber, TrackCount = source.TrackCount,
                 DiscNumber = source.DiscNumber, DiscCount = source.DiscCount, Year = source.Year, Rating = source.Rating,
                 SortTitle = source.SortTitle, SortArtist = source.SortArtist, SortAlbum = source.SortAlbum, SortAlbumArtist = source.SortAlbumArtist,
-                SortComposer = source.SortComposer, Compilation = source.Compilation, Comments = source.Comments, DurationMs = metadata.DurationMs, Kind = metadata.DescribeKind(output),
+                SortComposer = source.SortComposer, Compilation = source.Compilation, Comments = source.Comments, DurationMs = metadata.DurationMs, BitRateKbps = metadata.BitRateKbps, SampleRate = metadata.SampleRate, Kind = metadata.DescribeKind(output),
                 Location = output, DateAdded = DateTime.UtcNow };
             var organizer = new FileOrganizer();
             var plan = organizer.Preview(new[] { new OrganizeTrack(-1, output, copy.Title, copy.Artist, copy.Album, copy.AlbumArtist, copy.TrackNumber, copy.DiscNumber, copy.Compilation) }, mediaRoot);

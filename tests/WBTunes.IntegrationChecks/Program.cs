@@ -60,6 +60,7 @@ try
     var conversionSource = new Track { Title = "Test conversion", Artist = "Track Artist", AlbumArtist = "Album Artist", Album = "Test Album", TrackNumber = 2, Location = source, Rating = 80 };
     var conversionResult = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions { RateMode = "vbr", BitRateKbps = 192, Channels = 2 });
     var storedConversion = convertedLibrary.GetTrack(conversionResult.TrackId)!;
+    Check(storedConversion.BitRateKbps > 0 && storedConversion.SampleRate > 0, "Managed conversion stores audio bitrate and sample rate");
     Check(storedConversion.Location.StartsWith(conversionRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(storedConversion.Location) && storedConversion.Rating == 80, "Conversion is imported directly into the managed library with metadata");
     Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source) && conversionResult.RetainedStagingPath == null && !Directory.EnumerateFiles(conversionStaging, "*", SearchOption.AllDirectories).Any(), "Managed conversion organizes the output, preserves its source and removes staging copies");
     var secondConversion = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions());
@@ -77,6 +78,7 @@ try
     var dropResult = await dropService.ImportAsync(new[] { dropFolder, dropOne }, dropPlaylist, new InlineProgress<AudioDropProgress>(dropUpdates.Add));
     Check(dropResult.Imported == 2 && dropResult.Existing == 0 && dropResult.AddedToPlaylist == 2 && dropResult.Unsupported == 1 && dropStore.CountTracks() == 2, "Dropping nested folders imports supported files once and adds them to the playlist");
     Check(dropStore.QueryTracks(new() { Limit = 10 }).All(t => t.Location.StartsWith(dropMedia, StringComparison.OrdinalIgnoreCase) && File.Exists(t.Location)) && File.Exists(dropOne) && File.Exists(dropTwo), "Managed folder drops copy into organized storage and retain original files");
+    Check(dropStore.QueryTracks(new() { Limit = 10 }).All(t => t.BitRateKbps > 0 && t.SampleRate > 0), "Dropped files retain their probed bitrate and sample rate");
     Check(dropStore.QueryTracks(new() { Limit = 10 }).All(t => t.Kind == "FLAC"), "Dropped audio imports include format in Kind");
     var kindLegacyStore = new LibraryStore(Path.Combine(root, "legacy-kind.db"));
     var legacyId = kindLegacyStore.AddTrack(new Track { Title = "Legacy", Location = source });
@@ -235,8 +237,8 @@ try
     Check(importUpdates.Any(p => p.BytesRead > 0 && p.TotalBytes > 0 && p.BytesRead <= p.TotalBytes), "XML import reports read progress against the source file size");
 
     var xmlStore = new LibraryStore(Path.Combine(root, "xml-catalog.db"));
-    var xmlA = new Track { Title = "A & café", Artist = "Artist", Album = "Album", Location = source, TrackNumber = 2, TrackCount = 9, DiscNumber = 1, DiscCount = 2 };
-    var xmlB = new Track { Title = "B", Artist = "Artist", Album = "Album", Location = Path.Combine(root, "other # café.mp3") };
+    var xmlA = new Track { Title = "A & café", Artist = "Artist", Album = "Album", Location = source, TrackNumber = 2, TrackCount = 9, DiscNumber = 1, DiscCount = 2, BitRateKbps = 192, SampleRate = 44100 };
+    var xmlB = new Track { Title = "B", Artist = "Artist", Album = "Album", Location = Path.Combine(root, "other # café.mp3"), BitRateKbps = 320, SampleRate = 48000 };
     File.WriteAllText(xmlB.Location, "other test audio");
     xmlA.Id = xmlStore.AddTrack(xmlA); xmlB.Id = xmlStore.AddTrack(xmlB);
     var folderId = xmlStore.CreateFolder("Folder");
@@ -262,6 +264,12 @@ try
     Check(xmlImported.Tracks == 2 && importedItems.Select(t => t.Title).SequenceEqual(new[] { "B", "A & café", "B" }), "Export imports with track metadata and repeated playlist order intact");
     Check(copy.GetPlaylists().Any(p => p.IsFolder && p.Name == "Folder") && copy.GetPlaylists().Any(p => p.Name == "Dynamic" && p.Count == 2), "Export includes folders and evaluated smart-playlist membership");
     Check(copy.QueryTracks(new TrackQuery { Search = "A & café" }).Single().TrackCount == 9 && copy.QueryTracks(new TrackQuery { Search = "A & café" }).Single().PlayCount == 1, "Export retains totals and play counts");
+    var roundtripAudio = copy.QueryTracks(new TrackQuery { Search = "A & café" }).Single();
+    Check(roundtripAudio.BitRateKbps == 192 && roundtripAudio.SampleRate == 44100, "Bitrate and sample rate survive XML export and import");
+    Check(copy.QueryTracks(new TrackQuery { SortBy = "BitRate", Limit = 10 }).Select(t => t.BitRateKbps).SequenceEqual(new[] { 192, 320 }), "Bitrate sorts numerically");
+    Check(copy.QueryTracks(new TrackQuery { SortBy = "SampleRate", Desc = true, Limit = 10 }).Select(t => t.SampleRate).SequenceEqual(new[] { 48000, 44100 }), "Sample rate sorts numerically");
+    var highBitrate = xmlStore.CreateSmartPlaylist("High bitrate", new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = new() { new SmartRule { Field = "BitRate", Operator = "atLeast", Value = "256" } } } });
+    Check(xmlStore.QueryTracks(new TrackQuery { PlaylistId = highBitrate }).Single().BitRateKbps == 320, "Smart playlists evaluate the retained bitrate for locally imported tracks");
     var foreignXml = Path.Combine(root, "foreign.xml"); File.WriteAllText(foreignXml, "<plist><dict><key>other</key><string>keep</string></dict></plist>");
     try { xmlStore.ExportXml(foreignXml); throw new Exception("Foreign XML was overwritten"); }
     catch (IOException) { Check(File.ReadAllText(foreignXml).Contains("keep"), "Publisher refuses to overwrite an unrelated XML file"); }

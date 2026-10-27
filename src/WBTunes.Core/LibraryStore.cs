@@ -35,6 +35,8 @@ public sealed partial class LibraryStore
         ["FileSizeBytes"] = "file_size_bytes",
         ["Location"] = "location",
         ["Kind"] = "kind",
+        ["BitRate"] = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Bit Rate\"') AS INTEGER),0) ELSE 0 END",
+        ["SampleRate"] = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Sample Rate\"') AS INTEGER),0) ELSE 0 END",
         ["DateAdded"] = "date_added",
         ["LastPlayed"] = "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))"
     };
@@ -222,6 +224,16 @@ public sealed partial class LibraryStore
     private static string S(SqliteDataReader r, string name) => r[name] is DBNull ? "" : Convert.ToString(r[name], CultureInfo.InvariantCulture) ?? "";
     private static long N(SqliteDataReader r, string name) => r[name] is DBNull ? 0 : Convert.ToInt64(r[name]);
     private static string CollationFor(string value) => value.All(char.IsAscii) ? "NOCASE" : "WBTUNES_NOCASE";
+    private static int RawAudioNumber(SqliteDataReader reader, string key)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(S(reader, "raw_metadata"));
+            if (json.RootElement.TryGetProperty(key, out var value) && int.TryParse(value.ToString(), out var number)) return Math.Max(0, number);
+        }
+        catch (JsonException) { }
+        return 0;
+    }
     private static Track ReadTrack(SqliteDataReader r) => new()
     {
         Id = N(r, "id"),
@@ -251,6 +263,8 @@ public sealed partial class LibraryStore
         Location = S(r, "location"),
         SourceLocation = S(r, "source_location"),
         Kind = S(r, "kind"),
+        BitRateKbps = RawAudioNumber(r, "Bit Rate"),
+        SampleRate = RawAudioNumber(r, "Sample Rate"),
         Comments = S(r, "comments"),
         DateAdded = ParseDate(S(r, "date_added")),
         LastPlayed = ParseDate(string.CompareOrdinal(S(r, "last_played"), S(r, "local_last_played")) >= 0 ? S(r, "last_played") : S(r, "local_last_played")),
@@ -743,9 +757,9 @@ public sealed partial class LibraryStore
         cmd.Parameters.Clear();
         cmd.CommandText = """
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited)
+        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,raw_metadata)
         VALUES('local',$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
-        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1);SELECT last_insert_rowid();
+        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$raw);SELECT last_insert_rowid();
         """;
         t.Location = Path.GetFullPath(t.Location);
         TrackParameters(cmd, t);
@@ -755,6 +769,7 @@ public sealed partial class LibraryStore
         if (t.FileSizeBytes <= 0 && File.Exists(t.Location)) t.FileSizeBytes = new FileInfo(t.Location).Length;
         cmd.Parameters.AddWithValue("$fileSize", t.FileSizeBytes);
         cmd.Parameters.AddWithValue("$kind", t.Kind);
+        cmd.Parameters.AddWithValue("$raw", JsonSerializer.Serialize(new Dictionary<string, int> { ["Bit Rate"] = Math.Max(0, t.BitRateKbps), ["Sample Rate"] = Math.Max(0, t.SampleRate) }));
         cmd.Parameters.AddWithValue("$added", D(t.DateAdded ?? DateTime.UtcNow));
         cmd.Parameters.AddWithValue("$plays", t.PlayCount);
         return (long)cmd.ExecuteScalar()!;

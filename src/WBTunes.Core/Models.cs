@@ -20,6 +20,8 @@ public sealed class Track
     public string SortAlbumArtist { get; set; } = "";
     public string SortComposer { get; set; } = "";
     public string Kind { get; set; } = "";
+    public int BitRateKbps { get; set; }
+    public int SampleRate { get; set; }
     public string Location { get; set; } = "";
     public string SourceLocation { get; set; } = "";
     public string Comments { get; set; } = "";
