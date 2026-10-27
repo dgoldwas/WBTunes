@@ -1,50 +1,68 @@
+using System.Text.Json;
 using WBTunes.Core;
 
 namespace WBTunes.Audio;
 
 public sealed record ManagedConversionResult(long TrackId, string Location, string? RetainedStagingPath);
 
-/// <summary>Creates a converted copy in the configured managed folder and registers it once.</summary>
+/// <summary>Creates converted copies directly in the organized managed folder and registers each once.</summary>
 public sealed class ManagedConversionService(LibraryStore store, string mediaRoot, string stagingRoot, string journalDirectory)
 {
+    private readonly object destinationLock = new();
+    private readonly HashSet<string> reservedDestinations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim registrationGate = new(1, 1);
+
     public async Task<ManagedConversionResult> ConvertAsync(Track source, string format, ConversionOptions options, CancellationToken cancellationToken = default)
     {
+        _ = stagingRoot; // Kept in the constructor for settings/call-site compatibility; outputs no longer stage there.
         if (string.IsNullOrWhiteSpace(mediaRoot)) throw new InvalidOperationException("Choose a managed music folder in Preferences.");
-        var staging = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(staging);
-        var completed = false;
-        string? destination = null;
+        var extension = format.ToLowerInvariant() switch { "aac" or "alac" => ".m4a", "mp3" => ".mp3", "flac" => ".flac", "wav" => ".wav", "aiff" => ".aiff", _ => throw new ArgumentException("Unsupported conversion format.", nameof(format)) };
+        var planTrack = new OrganizeTrack(source.Id, source.Location, source.Title, source.Artist, source.Album,
+            source.AlbumArtist, source.TrackNumber, source.DiscNumber, source.Compilation);
+        string destination;
+        lock (destinationLock)
+        {
+            destination = FileOrganizer.BuildManagedPath(planTrack, mediaRoot, extension, reservedDestinations.Contains);
+            reservedDestinations.Add(destination);
+        }
+
+        var journal = Path.Combine(journalDirectory, $"conversion-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.jsonl");
+        var plan = JsonSerializer.Serialize(new { action = "plan", utc = DateTime.UtcNow, source = Path.GetFullPath(source.Location), destination, format });
         try
         {
-            var output = await new ConversionService().ConvertAsync(source.Location, staging, format, options, cancellationToken).ConfigureAwait(false);
-            var metadata = await AudioMetadata.ReadAsync(output, cancellationToken).ConfigureAwait(false);
-            var copy = new Track { Title = source.Title, Artist = source.Artist, AlbumArtist = source.AlbumArtist, Album = source.Album,
-                Genre = source.Genre, Composer = source.Composer, Grouping = source.Grouping, TrackNumber = source.TrackNumber, TrackCount = source.TrackCount,
-                DiscNumber = source.DiscNumber, DiscCount = source.DiscCount, Year = source.Year, Rating = source.Rating,
-                SortTitle = source.SortTitle, SortArtist = source.SortArtist, SortAlbum = source.SortAlbum, SortAlbumArtist = source.SortAlbumArtist,
-                SortComposer = source.SortComposer, Compilation = source.Compilation, Comments = source.Comments, DurationMs = metadata.DurationMs, BitRateKbps = metadata.BitRateKbps, SampleRate = metadata.SampleRate, Kind = metadata.DescribeKind(output),
-                Location = output, DateAdded = DateTime.UtcNow };
-            var organizer = new FileOrganizer();
-            var plan = organizer.Preview(new[] { new OrganizeTrack(-1, output, copy.Title, copy.Artist, copy.Album, copy.AlbumArtist, copy.TrackNumber, copy.DiscNumber, copy.Compilation) }, mediaRoot);
-            destination = (await organizer.ApplyAsync(plan, journalDirectory, cancellationToken).ConfigureAwait(false))[-1];
-            // Once the verified file exists, register it even if cancellation was requested.
-            copy.Location = destination; copy.SourceLocation = destination;
-            var id = store.AddTrack(copy); completed = true;
-            string? retained = null;
-            try { File.Delete(output); }
-            catch (IOException) { retained = output; }
-            catch (UnauthorizedAccessException) { retained = output; }
-            if (retained == null)
-                try { Directory.Delete(staging); } catch (IOException) { retained = staging; } catch (UnauthorizedAccessException) { retained = staging; }
-            return new(id, destination, retained);
+            Directory.CreateDirectory(journalDirectory);
+            await File.WriteAllTextAsync(journal, plan + "\n", cancellationToken).ConfigureAwait(false);
+            var encoded = await new ConversionService().ConvertToPathWithMetadataAsync(source.Location, destination, format, options, cancellationToken).ConfigureAwait(false);
+            var metadata = encoded.Metadata;
+            var copy = new Track
+            {
+                Title = source.Title, Artist = source.Artist, AlbumArtist = source.AlbumArtist, Album = source.Album,
+                Genre = source.Genre, Composer = source.Composer, Grouping = source.Grouping, TrackNumber = source.TrackNumber,
+                TrackCount = source.TrackCount, DiscNumber = source.DiscNumber, DiscCount = source.DiscCount, Year = source.Year,
+                Rating = source.Rating, SortTitle = source.SortTitle, SortArtist = source.SortArtist, SortAlbum = source.SortAlbum,
+                SortAlbumArtist = source.SortAlbumArtist, SortComposer = source.SortComposer, Compilation = source.Compilation,
+                Comments = source.Comments, DurationMs = metadata.DurationMs, BitRateKbps = metadata.BitRateKbps,
+                SampleRate = metadata.SampleRate, Kind = metadata.DescribeKind(destination), Location = destination,
+                SourceLocation = destination, DateAdded = DateTime.UtcNow
+            };
+
+            // Serialize the short SQLite write; the expensive decode/encode and disk I/O remain parallel.
+            await registrationGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            long id;
+            try { id = store.AddTrack(copy); }
+            finally { registrationGate.Release(); }
+            await File.AppendAllTextAsync(journal, JsonSerializer.Serialize(new { action = "complete", utc = DateTime.UtcNow, trackId = id, output = destination }) + "\n", CancellationToken.None).ConfigureAwait(false);
+            return new(id, destination, null);
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { throw new IOException($"Conversion could not be completed. Any recoverable staging files are in {staging}." + (destination == null ? "" : $" A verified managed copy may remain at {destination}.") + $" {ex.Message}", ex); }
+        catch (Exception ex)
+        {
+            var recovery = File.Exists(destination) ? $" The verified converted file remains at {destination}." : "";
+            throw new IOException($"Conversion could not be completed. {recovery} {ex.Message}", ex);
+        }
         finally
         {
-            // Failed conversions may leave a complete staging file for recovery; only empty folders are removed.
-            if (!completed && Directory.Exists(staging))
-                try { if (!Directory.EnumerateFileSystemEntries(staging).Any()) Directory.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            lock (destinationLock) reservedDestinations.Remove(destination);
         }
     }
 }

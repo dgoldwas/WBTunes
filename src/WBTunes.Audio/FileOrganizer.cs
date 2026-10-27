@@ -12,6 +12,21 @@ public sealed record OrganizeItem(long TrackId, string Source, string Destinatio
 /// <summary>Copies a library into an organized root. Sources are never moved or deleted.</summary>
 public sealed class FileOrganizer
 {
+    public static string BuildManagedPath(OrganizeTrack track, string root, string outputExtension, Func<string, bool>? isReserved = null)
+    {
+        root = Path.GetFullPath(root);
+        if (string.IsNullOrWhiteSpace(outputExtension) || outputExtension[0] != '.') throw new ArgumentException("An output extension is required.", nameof(outputExtension));
+        var artist = track.Compilation ? "Various Artists" : string.IsNullOrWhiteSpace(track.AlbumArtist) ? track.Artist : track.AlbumArtist;
+        var prefix = (track.DiscNumber > 0 ? track.DiscNumber + "-" : "") + (track.TrackNumber > 0 ? track.TrackNumber.ToString("D2") + " " : "");
+        var directory = Path.Combine(root, SafeName(artist, "Unknown Artist"), SafeName(track.Album, "Unknown Album"));
+        var filename = SafeName(prefix + track.Title, Path.GetFileNameWithoutExtension(track.Location));
+        var destination = Path.Combine(directory, filename + outputExtension);
+        for (var suffix = 2; File.Exists(destination) || isReserved?.Invoke(destination) == true; suffix++)
+            destination = Path.Combine(directory, $"{filename} ({suffix}){outputExtension}");
+        ValidateTarget(root, destination);
+        return destination;
+    }
+
     public IReadOnlyList<OrganizeItem> Preview(IEnumerable<OrganizeTrack> tracks, string root)
     {
         root = Path.GetFullPath(root);

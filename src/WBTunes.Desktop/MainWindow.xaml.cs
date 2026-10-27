@@ -86,7 +86,6 @@ public partial class MainWindow : Window
         ThemePalette.Apply(settings.DarkMode);
         InitializeComponent();
         DarkModeMenu.IsChecked = settings.DarkMode;
-        SeekBar.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new System.Windows.Controls.Primitives.DragCompletedEventHandler(Seek_DragCompleted), true);
         LibraryRootButton.Content = $"♫   {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName)}";
         ViewTitle.Text = settings.LibraryName;
         VersionLabel.Text = $"WBTunes {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
@@ -1310,25 +1309,34 @@ public partial class MainWindow : Window
         await RunJob("Converting audio…", async () =>
         {
             var service = new ManagedConversionService(store, jobMediaRoot, Path.Combine(App.DataDirectory, "Conversion Staging"), Path.Combine(App.DataDirectory, "journals"));
-            var converted = 0; var failedCount = 0; var failed = new List<string>(); var stagingLeft = new List<string>();
-            foreach (var track in selection)
+            var converted = 0; var failedCount = 0; var completed = 0; var failed = new List<string>(); var failureLock = new object();
+            var workerCount = Math.Min(2, Math.Max(1, Environment.ProcessorCount / 2));
+            using var parallel = new SemaphoreSlim(workerCount, workerCount);
+            async Task ConvertOneAsync(Track track, int index)
             {
-                JobToken.ThrowIfCancellationRequested(); Status.Text = $"Converting {converted + failedCount + 1:N0} of {selection.Count:N0}: {track.Title}";
-                SetJobProgress("Convert audio", Status.Text, converted + failedCount, selection.Count);
+                await parallel.WaitAsync(JobToken);
                 try
                 {
+                    JobToken.ThrowIfCancellationRequested();
+                    Status.Text = $"Converting {index + 1:N0} of {selection.Count:N0}: {track.Title}";
+                    SetJobProgress("Convert audio", Status.Text, Volatile.Read(ref completed), selection.Count);
                     var tags = new Dictionary<string, string> { { "title", track.Title }, { "artist", track.Artist }, { "album_artist", track.AlbumArtist }, { "album", track.Album }, { "genre", track.Genre }, { "composer", track.Composer }, { "grouping", track.Grouping }, { "comment", track.Comments }, { "date", track.Year == 0 ? "" : track.Year.ToString(CultureInfo.InvariantCulture) }, { "sort_name", track.SortTitle }, { "sort_artist", track.SortArtist }, { "sort_album", track.SortAlbum } };
                     var token = JobToken;
                     var result = await Task.Run(() => service.ConvertAsync(track, format, conversionOptions with { MetadataTags = tags }, token), token);
-                    if (result.RetainedStagingPath != null) stagingLeft.Add(result.RetainedStagingPath);
-                    converted++;
+                    Interlocked.Increment(ref converted);
                 }
-                catch (OperationCanceledException) { ShowNotice($"Conversion cancelled. Originals and completed files are retained. {converted:N0} converted and added; {failedCount:N0} failed.", failedCount > 0); throw; }
-                catch (Exception ex) { failedCount++; if (failed.Count < 10) failed.Add($"{track.Title}: {ex.Message}"); }
-                SetJobProgress("Convert audio", Status.Text, converted + failedCount, selection.Count);
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { Interlocked.Increment(ref failedCount); lock (failureLock) if (failed.Count < 10) failed.Add($"{track.Title}: {ex.Message}"); }
+                finally
+                {
+                    var done = Interlocked.Increment(ref completed);
+                    SetJobProgress("Convert audio", Status.Text, done, selection.Count);
+                    parallel.Release();
+                }
             }
-            var details = failed.Count == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failed);
-            if (stagingLeft.Count > 0) details += $"\n\n{stagingLeft.Count:N0} temporary copies could not be removed from Conversion Staging.";
+            try { await Task.WhenAll(selection.Select((track, index) => ConvertOneAsync(track, index))); }
+            catch (OperationCanceledException) { ShowNotice($"Conversion cancelled. Originals and completed files are retained. {converted:N0} converted and added; {failedCount:N0} failed.", failedCount > 0); throw; }
+            var details = failed.Count == 0 ? "" : " First errors: " + string.Join("; ", failed);
             ShowNotice($"Conversion finished. Originals are retained. {converted:N0} converted and added to WBTunes; {failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}.{details}", failedCount > 0);
         });
     }
@@ -1617,21 +1625,33 @@ public partial class MainWindow : Window
         NowArtist.Text = "Select a track to start listening";
     }
     bool isSeeking;
-    void Seek_Pressed(object sender, MouseButtonEventArgs e) { isSeeking = true; }
+    void Seek_Pressed(object sender, MouseButtonEventArgs e)
+    {
+        if (FindParent<System.Windows.Controls.Primitives.Thumb>(e.OriginalSource as DependencyObject) != null)
+        {
+            isSeeking = true;
+            return;
+        }
+        // The custom slider template uses RepeatButtons; IsMoveToPointEnabled does
+        // not reliably move the thumb to the pointer with this template.
+        e.Handled = true;
+        var width = Math.Max(1, SeekBar.ActualWidth - 14);
+        var position = Math.Clamp((e.GetPosition(SeekBar).X - 7) / width, 0, 1);
+        SeekBar.Value = SeekBar.Minimum + position * (SeekBar.Maximum - SeekBar.Minimum);
+        if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value));
+        isSeeking = false;
+    }
     void Seek_Released(object sender, MouseButtonEventArgs e)
     {
-        Dispatcher.BeginInvoke(() => { if (!isSeeking) return; if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value)); isSeeking = false; });
+        if (!isSeeking) return;
+        if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value));
+        isSeeking = false;
     }
     void Seek_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!isSeeking || ElapsedText == null || RemainingText == null) return;
         var position = TimeSpan.FromSeconds(e.NewValue); var remaining = player.Duration - position;
         ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-    }
-    void Seek_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
-    {
-        if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value));
-        isSeeking = false;
     }
     void Seek_KeyUp(object sender, KeyEventArgs e)
     {

@@ -1,5 +1,7 @@
 namespace WBTunes.Audio;
 
+public sealed record ConversionOutput(string Path, AudioMetadata Metadata);
+
 public sealed record ConversionOptions
 {
     /// <summary>"bitrate" uses a target average rate; "vbr" uses the native AAC encoder's quality-based variable bitrate mode.</summary>
@@ -39,6 +41,9 @@ public sealed class ConversionService
         => ConvertAsync(input, outputDirectory, format, new ConversionOptions(), cancellationToken);
 
     public async Task<string> ConvertAsync(string input, string outputDirectory, string format, ConversionOptions settings, CancellationToken cancellationToken = default)
+        => (await ConvertWithMetadataAsync(input, outputDirectory, format, settings, cancellationToken).ConfigureAwait(false)).Path;
+
+    public async Task<ConversionOutput> ConvertWithMetadataAsync(string input, string outputDirectory, string format, ConversionOptions settings, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
         input = Path.GetFullPath(input);
@@ -46,25 +51,41 @@ public sealed class ConversionService
             throw new FileNotFoundException("The source audio file could not be found.", input);
         format = format.ToLowerInvariant();
         ValidateOptions(format, settings);
-        var pcmBits = settings.PcmBits ?? 24;
-        var (extension, codec, options) = format switch
-        {
-            "mp3" => (".mp3", "libmp3lame", new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }),
-            // AAC quality-based VBR varies bitrate with content. BitRateKbps is not used in this mode.
-            "aac" => (".m4a", "aac", settings.RateMode == "vbr"
-                ? new[] { "-q:a", (settings.VbrQuality ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture) }
-                : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
-            "flac" => (".flac", "flac", Array.Empty<string>()),
-            "wav" => (".wav", $"pcm_s{pcmBits}le", Array.Empty<string>()),
-            "alac" => (".m4a", "alac", Array.Empty<string>()),
-            "aiff" => (".aiff", $"pcm_s{pcmBits}be", new[] { "-write_id3v2", "1" }),
-            _ => throw new ArgumentException("Choose MP3, AAC, FLAC, WAV, ALAC or AIFF.", nameof(format))
-        };
+        var extension = format switch { "mp3" => ".mp3", "aac" or "alac" => ".m4a", "flac" => ".flac", "wav" => ".wav", "aiff" => ".aiff", _ => throw new ArgumentException("Choose MP3, AAC, FLAC, WAV, ALAC or AIFF.", nameof(format)) };
         Directory.CreateDirectory(outputDirectory);
         var basename = Path.GetFileNameWithoutExtension(input);
         var target = Path.Combine(Path.GetFullPath(outputDirectory), basename + extension);
         for (var i = 2; File.Exists(target) || string.Equals(target, input, StringComparison.OrdinalIgnoreCase); i++)
             target = Path.Combine(Path.GetFullPath(outputDirectory), $"{basename} ({i}){extension}");
+        return await ConvertToPathWithMetadataAsync(input, target, format, settings, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Encodes to a temporary file beside the requested destination, validates it, then atomically places it there.</summary>
+    public async Task<ConversionOutput> ConvertToPathWithMetadataAsync(string input, string outputPath, string format, ConversionOptions settings, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        input = Path.GetFullPath(input);
+        if (!File.Exists(input)) throw new FileNotFoundException("The source audio file could not be found.", input);
+        format = format.ToLowerInvariant();
+        ValidateOptions(format, settings);
+        var target = Path.GetFullPath(outputPath);
+        if (File.Exists(target)) throw new IOException($"Destination already exists: {target}");
+        var outputDirectory = Path.GetDirectoryName(target)!;
+        Directory.CreateDirectory(outputDirectory);
+        var extension = Path.GetExtension(target);
+        if (!string.Equals(extension, format switch { "aac" or "alac" => ".m4a", _ => "." + format }, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Destination extension does not match the selected conversion format.", nameof(outputPath));
+        var pcmBits = settings.PcmBits ?? 24;
+        var (codec, options) = format switch
+        {
+            "mp3" => ("libmp3lame", new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }),
+            "aac" => ("aac", settings.RateMode == "vbr" ? new[] { "-q:a", (settings.VbrQuality ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture) } : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
+            "flac" => ("flac", Array.Empty<string>()),
+            "wav" => ($"pcm_s{pcmBits}le", Array.Empty<string>()),
+            "alac" => ("alac", Array.Empty<string>()),
+            "aiff" => ($"pcm_s{pcmBits}be", new[] { "-write_id3v2", "1" }),
+            _ => throw new ArgumentException("Choose MP3, AAC, FLAC, WAV, ALAC or AIFF.", nameof(format))
+        };
         var temporary = Path.Combine(outputDirectory, $".wbtunes-{Guid.NewGuid():N}{extension}");
         try
         {
@@ -114,7 +135,7 @@ public sealed class ConversionService
                 throw new InvalidDataException("The encoder did not produce the requested bit depth.");
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, target, overwrite: false);
-            return target;
+            return new ConversionOutput(target, result);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

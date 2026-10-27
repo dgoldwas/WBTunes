@@ -97,7 +97,7 @@ try
     var storedConversion = convertedLibrary.GetTrack(conversionResult.TrackId)!;
     Check(storedConversion.BitRateKbps > 0 && storedConversion.SampleRate > 0, "Managed conversion stores audio bitrate and sample rate");
     Check(storedConversion.Location.StartsWith(conversionRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(storedConversion.Location) && storedConversion.Rating == 80, "Conversion is imported directly into the managed library with metadata");
-    Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source) && conversionResult.RetainedStagingPath == null && !Directory.EnumerateFiles(conversionStaging, "*", SearchOption.AllDirectories).Any(), "Managed conversion organizes the output, preserves its source and removes staging copies");
+    Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source) && conversionResult.RetainedStagingPath == null && !Directory.Exists(conversionStaging), "Managed conversion writes directly into organized media, preserves its source and avoids staging copies");
     foreach (var artworkFormat in new[] { "mp3", "flac", "wav", "aiff" })
     {
         var artworkOutput = await new ConversionService().ConvertAsync(source, Path.Combine(root, "artwork-" + artworkFormat), artworkFormat);
