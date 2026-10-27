@@ -286,6 +286,7 @@ try
     var regularId = xmlStore.CreatePlaylist("Ordered", folderPid);
     xmlStore.AddToPlaylist(regularId, new[] { xmlB.Id, xmlA.Id, xmlB.Id });
     xmlStore.CreateSmartPlaylist("Dynamic", new TrackQuery { RuleArtist = "Artist" });
+    xmlStore.CreateSmartPlaylist("Played twice", new TrackQuery { MinimumPlayCount = 2 });
     var xmlPath = Path.Combine(root, "WBTunes Library.xml");
     using (var monitor = new LibraryChangeMonitor(xmlStore.DatabasePath))
     {
@@ -295,6 +296,45 @@ try
     }
     xmlStore.ExportXml(xmlPath);
     var document = System.Xml.Linq.XDocument.Load(xmlPath);
+    static string PlistValue(System.Xml.Linq.XElement dict, string key)
+    {
+        var element = dict.Elements().First(x => x.Name.LocalName == "key" && x.Value == key);
+        return element.ElementsAfterSelf().First().Value;
+    }
+    var trackDict = document.Descendants("key").First(x => x.Value == "Tracks").ElementsAfterSelf().First();
+    var trackExportIds = trackDict.Elements("dict").Select(x => PlistValue(x, "Persistent ID")).ToArray();
+    var playlistArray = document.Descendants("key").First(x => x.Value == "Playlists").ElementsAfterSelf().First();
+    var playlistDicts = playlistArray.Elements("dict").ToArray();
+    var playlistExportIds = playlistDicts.Select(x => PlistValue(x, "Playlist Persistent ID")).ToArray();
+    Check(trackExportIds.All(x => System.Text.RegularExpressions.Regex.IsMatch(x, "^[0-9A-F]{16}$")) && trackExportIds.Distinct().Count() == trackExportIds.Length, "Track exports have unique phone-compatible IDs");
+    Check(playlistExportIds.All(x => System.Text.RegularExpressions.Regex.IsMatch(x, "^[0-9A-F]{16}$")) && playlistExportIds.Distinct().Count() == playlistExportIds.Length, "Playlist exports have unique phone-compatible IDs");
+    Check(!trackExportIds.Intersect(playlistExportIds).Any(), "Track and playlist export IDs do not collide");
+    var exportedFolder = playlistDicts.Single(x => PlistValue(x, "Name") == "Folder");
+    var exportedChild = playlistDicts.Single(x => PlistValue(x, "Name") == "Ordered");
+    Check(PlistValue(exportedChild, "Parent Persistent ID") == PlistValue(exportedFolder, "Playlist Persistent ID"), "Folder parent uses the persistent export mapping");
+    var libraryId = PlistValue(document.Root!.Element("dict")!, "Library Persistent ID");
+    var eventTrack = trackDict.Elements("dict").Single(x => PlistValue(x, "Name") == "A & café");
+    var listening = new RadioStudioEvent("device-1", "event-1", libraryId, PlistValue(eventTrack, "Persistent ID"), "completed_play", "2026-01-01T12:00:00Z");
+    var firstReceipt = xmlStore.ApplyRadioStudioEvent(xmlPath, listening);
+    Check(firstReceipt == xmlStore.ApplyRadioStudioEvent(xmlPath, listening) && xmlStore.QueryTracks(new TrackQuery { Search = "A & café" }).Single().PlayCount == 2, "RadioStudio event retry returns the same receipt without incrementing twice");
+    try { xmlStore.ApplyRadioStudioEvent(xmlPath, listening with { Kind = "skip" }); throw new Exception("Conflicting event accepted"); }
+    catch (InvalidDataException) { Check(true, "RadioStudio rejects conflicting event IDs"); }
+    try { xmlStore.ApplyRadioStudioEvent(Path.Combine(root, "unregistered.xml"), listening); throw new Exception("Unregistered XML accepted"); }
+    catch (InvalidDataException) { Check(true, "RadioStudio rejects an unregistered XML path"); }
+    var skip = listening with { EventId = "event-2", Kind = "skip", OccurredAt = "2025-01-01T12:00:00Z" };
+    await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => xmlStore.ApplyRadioStudioEvent(xmlPath, skip))));
+    var afterEvents = xmlStore.QueryTracks(new TrackQuery { Search = "A & café" }).Single();
+    Check(afterEvents.SkipCount == 1 && afterEvents.PlayCount == 2, "Concurrent retries commit one skip and preserve play counts");
+    Check(afterEvents.LastPlayed > new DateTime(2025, 1, 1), "An older listening event cannot move last played backwards");
+    var interrupted = listening with { EventId = "event-3", Kind = "skip" };
+    using (var lockedXml = new FileStream(xmlPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+    {
+        xmlStore.ApplyRadioStudioEvent(xmlPath, interrupted);
+        try { xmlStore.ExportXml(xmlPath); throw new Exception("Locked XML was unexpectedly replaced"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Check(true, "A committed receipt survives an interrupted XML publication"); }
+    }
+    xmlStore.ApplyRadioStudioEvent(xmlPath, interrupted);
+    Check(xmlStore.QueryTracks(new TrackQuery { Search = "A & café" }).Single().SkipCount == 2, "Retry after publication failure does not apply the event twice");
     var rootKeys = document.Root!.Element("dict")!.Elements().Where(e => e.Name.LocalName == "key").Select(e => e.Value).ToArray();
     Check(rootKeys.Contains("Tracks") && rootKeys.Contains("Playlists") && rootKeys.Contains("Library Persistent ID"), "XML export is an iTunes-style property list");
     var copy = new LibraryStore(Path.Combine(root, "xml-roundtrip.db"));
@@ -314,6 +354,13 @@ try
     try { xmlStore.ExportXml(foreignXml); throw new Exception("Foreign XML was overwritten"); }
     catch (IOException) { Check(File.ReadAllText(foreignXml).Contains("keep"), "Publisher refuses to overwrite an unrelated XML file"); }
     xmlStore.ExportXml(xmlPath);
+    var reexport = System.Xml.Linq.XDocument.Load(xmlPath);
+    var reexportTracks = reexport.Descendants("key").First(x => x.Value == "Tracks").ElementsAfterSelf().First();
+    Check(trackExportIds.SequenceEqual(reexportTracks.Elements("dict").Select(x => PlistValue(x, "Persistent ID"))), "Track export IDs remain stable across exports");
+    var reexportPlaylists = reexport.Descendants("key").First(x => x.Value == "Playlists").ElementsAfterSelf().First();
+    var playedTwice = reexportPlaylists.Elements("dict").Single(x => PlistValue(x,"Name") == "Played twice");
+    var playedItems = playedTwice.Elements("key").Single(x => x.Value == "Playlist Items").ElementsAfterSelf().First();
+    Check(playedItems.Elements("dict").Count() == 1, "A committed listening event changes the next evaluated smart-playlist export");
     var beforeXml = File.ReadAllBytes(xmlPath);
     using var stoppedExport = new CancellationTokenSource(); stoppedExport.Cancel();
     try { xmlStore.ExportXml(xmlPath, stoppedExport.Token); throw new Exception("Cancelled export unexpectedly succeeded"); }

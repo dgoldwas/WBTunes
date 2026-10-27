@@ -3,8 +3,20 @@ using WBTunes.Core;
 if (args.Length < 2) { Console.WriteLine("WBTunes library tool: stats DATABASE | import DATABASE XML | export DATABASE XML"); return 2; }
 try
 {
+    if (!File.Exists(args[1]) && args[0] == "radiostudio-event") throw new FileNotFoundException("WBTunes database not found.");
     var store = new LibraryStore(args[1]);
-    if (args[0] == "import" && args.Length == 3)
+    if (args[0] == "radiostudio-event" && args.Length == 3)
+    {
+        var input = Console.In.ReadToEnd();
+        var item = JsonSerializer.Deserialize<RadioStudioEvent>(input, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("Missing listening event.");
+        var result = store.ApplyRadioStudioEvent(args[2], item);
+        // A retry after a crash returns the committed receipt and republishes
+        // the evaluated smart playlists without applying the event twice.
+        store.ExportXml(args[2]);
+        Console.WriteLine(result);
+        return 0;
+    }
+    else if (args[0] == "import" && args.Length == 3)
     {
         var start = System.Diagnostics.Stopwatch.StartNew();
         if (store.CountTracks() > 0)
@@ -33,4 +45,16 @@ try
     }));
     return 0;
 }
-catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+catch (Exception e)
+{
+    if (args[0] == "radiostudio-event")
+    {
+        var code = e.Message.Contains("reused with a different payload", StringComparison.OrdinalIgnoreCase) ? "event_id_conflict"
+            : e.Message.Contains("track is no longer", StringComparison.OrdinalIgnoreCase) ? "track_unresolved"
+            : e.Message.Contains("registered", StringComparison.OrdinalIgnoreCase) || e.Message.Contains("no longer an export", StringComparison.OrdinalIgnoreCase) ? "identity_mismatch"
+            : e is Microsoft.Data.Sqlite.SqliteException sqlite && (sqlite.SqliteErrorCode == 5 || sqlite.SqliteErrorCode == 6) ? "database_locked"
+            : e is FileNotFoundException ? "database_unavailable" : "write_or_export_unconfirmed";
+        Console.WriteLine(JsonSerializer.Serialize(new { code }));
+    }
+    Console.Error.WriteLine(e.Message); return 1;
+}

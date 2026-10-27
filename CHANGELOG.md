@@ -1,5 +1,10 @@
 # Update log
 
+## 0.3.45 — 2026-10-27
+
+- Added stable phone-compatible track and playlist identities to the library XML export.
+- Added a versioned RadioStudio integration contract with idempotent listening receipts and refreshed smart-playlist exports.
+
 ## 0.3.44 — 2026-10-27
 
 - Made the sidebar resize grip consistently visible and easier to find in both themes.

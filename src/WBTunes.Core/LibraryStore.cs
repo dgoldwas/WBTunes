@@ -86,6 +86,24 @@ public sealed partial class LibraryStore
             CREATE TABLE IF NOT EXISTS deleted_tracks(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS deleted_playlists(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS export_track_ids(track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, export_id TEXT NOT NULL UNIQUE);
+            CREATE TABLE IF NOT EXISTS export_playlist_ids(playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, export_id TEXT NOT NULL UNIQUE);
+            CREATE TABLE IF NOT EXISTS export_retired_ids(kind TEXT NOT NULL,export_id TEXT NOT NULL,PRIMARY KEY(kind,export_id));
+            CREATE TRIGGER IF NOT EXISTS rs_retire_track BEFORE DELETE ON tracks BEGIN INSERT OR IGNORE INTO export_retired_ids SELECT 'track',export_id FROM export_track_ids WHERE track_id=old.id; END;
+            CREATE TRIGGER IF NOT EXISTS rs_retire_playlist BEFORE DELETE ON playlists BEGIN INSERT OR IGNORE INTO export_retired_ids SELECT 'playlist',export_id FROM export_playlist_ids WHERE playlist_id=old.id; END;
+            CREATE TABLE IF NOT EXISTS radiostudio_receipts(event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, result TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS radiostudio_exports(xml_path TEXT PRIMARY KEY COLLATE NOCASE, library_id TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS radiostudio_generation(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);
+            INSERT OR IGNORE INTO radiostudio_generation VALUES(1,0);
+            CREATE TRIGGER IF NOT EXISTS rs_track_insert AFTER INSERT ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_track_update AFTER UPDATE ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_track_delete AFTER DELETE ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_playlist_insert AFTER INSERT ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_playlist_update AFTER UPDATE ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_playlist_delete AFTER DELETE ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_item_insert AFTER INSERT ON playlist_items BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_item_update AFTER UPDATE ON playlist_items BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS rs_item_delete AFTER DELETE ON playlist_items BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
             """;
         cmd.ExecuteNonQuery();
         MigrateTrackCounts(c);
@@ -824,7 +842,7 @@ public sealed partial class LibraryStore
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE tracks SET local_plays=local_plays+1,local_last_played=$now WHERE id=$id";
+        cmd.CommandText = "UPDATE tracks SET local_plays=local_plays+1,local_last_played=CASE WHEN julianday(local_last_played) IS NULL OR julianday(local_last_played)<julianday($now) THEN $now ELSE local_last_played END WHERE id=$id";
         cmd.Parameters.AddWithValue("$now", D(DateTime.UtcNow));
         cmd.Parameters.AddWithValue("$id", trackId);
         cmd.ExecuteNonQuery();
