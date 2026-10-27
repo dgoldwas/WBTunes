@@ -206,11 +206,11 @@ try
     smartCriteria[139] = 0xff;
     Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(smartCriteria), out _, out var unsupportedReason) && unsupportedReason.Contains("0xFF"),
           "Unsupported iTunes rules fail closed with a specific reason");
-    var nestedCriteria = new byte[331 + 54 + 6]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(nestedCriteria, 0);
+    var nestedCriteria = new byte[331 + 53 + 6]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(nestedCriteria, 0);
     nestedCriteria[11] = 1; nestedCriteria[139] = 0; nestedCriteria[139 + 64] = 1; nestedCriteria[139 + 68] = 1;
     nestedCriteria[331] = 0x04; nestedCriteria[332] = 1; nestedCriteria[335] = 2;
-    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(nestedCriteria.AsSpan(381, 4), 6);
-    System.Text.Encoding.BigEndianUnicode.GetBytes("Été").CopyTo(nestedCriteria, 385);
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(nestedCriteria.AsSpan(380, 4), 6);
+    System.Text.Encoding.BigEndianUnicode.GetBytes("Été").CopyTo(nestedCriteria, 384);
     Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(nestedCriteria), out var decodedNested, out _) &&
           decodedNested?.RuleGroup?.Groups.Single() is { Match: "any" } nested && nested.Rules.Single() is { Field: "Artist", Operator: "contains", Value: "Été" },
           "iTunes nested string rules retain group logic and Unicode");

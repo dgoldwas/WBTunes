@@ -113,11 +113,11 @@ public static class ITunesSmartRules
             {
                 if (sign is not (1 or 3)) throw new InvalidDataException("Unsupported text rule sign.");
                 var operation = (op, sign) switch { (1, 1) => "is", (1, 3) => "isNot", (2, 1) => "contains", (2, 3) => "doesNotContain", (4, 1) => "startsWith", (8, 1) => "endsWith", _ => throw new InvalidDataException("Unsupported text rule operator.") };
-                var size = checked((int)ReadUInt(data, offset + 50));
-                if (size < 0 || size % 2 != 0 || offset + 54 + size > data.Length) throw new InvalidDataException("Invalid smart playlist text length.");
-                var value = new UnicodeEncoding(true, false, true).GetString(data, offset + 54, size).TrimEnd('\0');
+                var size = checked((int)ReadUInt(data, offset + 49));
+                if (size < 0 || size % 2 != 0 || offset + 53 + size > data.Length) throw new InvalidDataException("Invalid smart playlist text length.");
+                var value = new UnicodeEncoding(true, false, true).GetString(data, offset + 53, size).TrimEnd('\0');
                 group.Rules.Add(new SmartRule { Field = field, Operator = operation, Value = value });
-                offset += 54 + size;
+                offset += 56 + size;
             }
         }
         return group;
