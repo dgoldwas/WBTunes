@@ -1,10 +1,10 @@
-# WBTunes 0.3.42 — Windows development preview
+# WBTunes 0.3.43 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.42-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.43-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion use the FFmpeg and FFprobe programs bundled in `tools/`. WBTunes searches that folder first; `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` environment variables can override the bundled executables when explicitly set. The installer includes the LGPL license and build/source details for its pinned FFmpeg build.
 
@@ -15,7 +15,7 @@ The default database, settings, import backups, and organization journals are in
 - Import iTunes XML imports the exported audio tracks and playlist folders, retaining track persistent IDs, ratings, counts, dates, grouping, sort fields, and unknown metadata. It reads the XML and references existing audio files; it does not move them. Reimport preserves local edits and play increments.
 - Browse by genre, artist or album artist, album, composer, grouping, year, rating, play count, and media kind. Choose which browser fields to show; each “All” row reports the number of available nonblank values under that field. “Use album artists” groups by Album Artist and falls back to Track Artist where Album Artist is blank; “Group compilations” collects tracks marked as compilations under one Compilations entry. Select multiple values within one field (OR) and combine fields (AND). Drag the dividers between browser fields to adjust their widths; widths persist. Search combines with filters and has a field selector for title, artist, album, genre, composer, comments, location, and more. Click a column heading to sort and click it again to reverse the order; arrows show the active sort. Shift-click adds sort columns. Right-click a column header to toggle visible columns directly; right-click rows for track actions. Drag headings to rearrange them. Track and disc columns can display values such as `3 of 28` and `2 of 3`. Column order, widths, visibility, browser selections, search field/text, sort, grouping, window size, album-artist preference, and volume persist. The summary reports matching track count, catalog file size, total play length, and playlist count. Each track can show its file size. The table displays 500 tracks at a time; group headings include counts across the full matching result.
 - Create playlists/folders and drag selected tracks onto a regular playlist, or use the table context menu. Imported playlist order and repeated occurrences are retained. Context-menu removal and up/down movement target individual occurrences. The sidebar context menu renames or deletes the selected playlist/folder.
-- Create a smart playlist from the active browser/search filters plus rating/play-count ranges and exact-match title, artist, album artist, album, genre, composer, or grouping rules. Imported iTunes smart playlists show their last exported membership; original binary criteria are retained but are not evaluated.
+- Create a smart playlist from the active browser/search filters plus rating/play-count ranges and exact-match title, artist, album artist, album, genre, composer, or grouping rules. Supported imported iTunes smart playlists use editable, live rules; unsupported criteria retain their last exported membership.
 - Select tracks and use Edit details (Ctrl+I) to write common metadata tags to the selected audio files and update the WBTunes catalog. Batch edits apply changed fields only; “Part of a compilation” is a checkbox and supports mixed selections. Compilation flags are written to supported ID3, MP4, and Vorbis comment tags. Play count, skip count, rating, and playback dates remain WBTunes catalog values. Tag support depends on the container and file access permissions.
 - Artwork… opens the current cover image and accepts image files by drag-and-drop or file picker. Apply writes the front-cover image into every selected audio file; Remove artwork clears embedded pictures. The current track cover appears in the player bar.
 - Select a track and press Enter or Play. Player controls include seek, volume, previous/next, shuffle without immediate repeats, and repeat track. The track list uses compact rows. The core library name can be changed in Preferences and stays above playlists in the sidebar.
@@ -38,7 +38,7 @@ WBTunes remains the authority for its own generated XML. Changes made directly t
 
 This is a working first implementation, not yet an iTunes feature-parity release. See [the investigation](docs/ITUNES-RESEARCH.md) for evidence and remaining work. In particular:
 
-- Imported smart playlists are membership snapshots. Apple’s opaque binary criteria are preserved but not decoded or evaluated; full nested rules, time/size limits, and dependent playlists are not implemented.
+- Some iTunes smart rules and limits cannot be translated and remain membership snapshots; see the import log for details.
 - Automatic moves/renames after metadata edits, missing-file relocation, saved encoder presets, are not implemented.
 - Groups are still displayed within each 500-track page, although their headings report counts across the complete filtered result. Not all iTunes display/layout preferences are replicated.
 - Removing a track from a playlist leaves the library and audio intact. There is no destructive audio-delete workflow.
@@ -62,7 +62,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.38-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
+Run `artifacts/WBTunes-0.3.43-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 
@@ -75,7 +75,7 @@ Connections use TLS with a certificate fingerprint contained in the connection c
 
 ## Smart playlists and XML imports
 
-Smart playlists support nested all/any groups. iTunes XML imports support a subset of text, numeric, date, media-kind, and playlist-membership rules, including references to supported smart playlists. Music and Audiobooks categories use the exported iTunes category membership lists; newly added local audio is treated as Music. If a smart playlist uses unsupported fields, limits, or references, WBTunes retains its last exported membership instead of guessing. The import log in `Music/WBTunes/Import Logs` identifies unsupported rules and skipped entries. Importing the same library again preserves local edits, and tracks with matching source identities or file locations reuse existing tracks. These checks do not identify all duplicate audio files with different paths.
+Smart playlists support nested all/any groups. iTunes XML imports support a subset of text, numeric, date, media-kind, and playlist-membership rules, including references to supported smart playlists. Music and Audiobooks categories use the exported iTunes category membership lists; newly added local audio is treated as Music. If a smart playlist uses unsupported fields, limits, or references, WBTunes retains its last exported membership instead of guessing. The import log in `Music/WBTunes/Import Logs` identifies unsupported rules and skipped entries. Importing the same library again preserves local edits, and tracks with matching source identities or file locations reuse existing tracks. Differing regular playlists are kept as labeled imported duplicates; supported old smart snapshots upgrade to editable rules. These checks do not identify all duplicate audio files with different paths.
 
 ## Conversion presets
 

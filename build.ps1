@@ -1,7 +1,7 @@
 param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.42-win-x64'
+$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.43-win-x64'
 & dotnet publish (Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $publishRoot
 if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
 
@@ -43,11 +43,12 @@ $buildConfig = (& $ffmpegExe -buildconf 2>&1 | Out-String)
 ) | Set-Content -LiteralPath (Join-Path $toolsRoot 'FFmpeg-BUILD.txt') -Encoding utf8
 
 Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination $publishRoot
+Copy-Item -LiteralPath (Join-Path $projectRoot 'CHANGELOG.md') -Destination $publishRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md') -Destination $publishRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $publishRoot -Recurse -Force
 if ($Zip) {
   Add-Type -AssemblyName System.IO.Compression
-  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.42-win-x64.zip'
+  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.43-win-x64.zip'
   if (Test-Path -LiteralPath $zipPath) { throw 'Archive already exists; rename it before building another.' }
   $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
   try {

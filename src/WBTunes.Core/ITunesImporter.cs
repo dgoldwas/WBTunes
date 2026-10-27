@@ -296,6 +296,35 @@ public sealed partial class LibraryStore
             deleted.Parameters.AddWithValue("$library", libraryId); deleted.Parameters.AddWithValue("$persistent", pid);
             if (deleted.ExecuteScalar() is not null) { log.WriteLine($"Skipped previously deleted playlist: {Text(raw, "Name")}"); return; }
         }
+        // Keep an existing regular playlist intact when the imported version differs.
+        // A content-derived identity makes repeated imports of the same version idempotent.
+        if (!Bool(raw, "Folder") && !raw.ContainsKey("Smart Info") && !raw.ContainsKey("Smart Criteria"))
+        {
+            using var existing = c.CreateCommand(); existing.Transaction = tx;
+            existing.CommandText = "SELECT id,name,parent_persistent_id,is_folder,is_smart FROM playlists WHERE library_id=$lib AND persistent_id=$pid";
+            existing.Parameters.AddWithValue("$lib", libraryId); existing.Parameters.AddWithValue("$pid", pid);
+            long existingId = 0; string existingName = "", existingParent = ""; bool regular = false;
+            using (var r = existing.ExecuteReader()) if (r.Read()) { existingId = r.GetInt64(0); existingName = r.GetString(1); existingParent = r.GetString(2); regular = r.GetInt64(3) == 0 && r.GetInt64(4) == 0; }
+            if (existingId != 0 && regular)
+            {
+                var incoming = new List<long>();
+                using var lookup = c.CreateCommand(); lookup.Transaction = tx;
+                lookup.CommandText = "SELECT track_id FROM import_track_map WHERE source_id=$source"; lookup.Parameters.AddWithValue("$source", "");
+                if (raw.TryGetValue("Playlist Items", out var sourceItems) && sourceItems is List<object?> sourceList)
+                    foreach (var item in sourceList.OfType<Dictionary<string, object?>>()) { lookup.Parameters["$source"].Value = Text(item, "Track ID"); if (lookup.ExecuteScalar() is long trackId) incoming.Add(trackId); }
+                using var current = c.CreateCommand(); current.Transaction = tx;
+                current.CommandText = "SELECT track_id FROM playlist_items WHERE playlist_id=$id ORDER BY position"; current.Parameters.AddWithValue("$id", existingId);
+                var oldItems = new List<long>(); using (var r = current.ExecuteReader()) while (r.Read()) oldItems.Add(r.GetInt64(0));
+                if (existingName != Text(raw, "Name") || existingParent != Text(raw, "Parent Persistent ID") || !oldItems.SequenceEqual(incoming))
+                {
+                    var signature = JsonSerializer.Serialize(new { Name = Text(raw, "Name"), Parent = Text(raw, "Parent Persistent ID"), Items = incoming });
+                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(signature)));
+                    pid += ":duplicate:" + hash;
+                    raw = new Dictionary<string, object?>(raw) { ["Name"] = Text(raw, "Name") + " (Imported duplicate)" };
+                    log.WriteLine($"Imported differing playlist as duplicate: {Text(raw, "Name")}");
+                }
+            }
+        }
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -304,7 +333,7 @@ public sealed partial class LibraryStore
         ON CONFLICT(library_id,persistent_id) DO UPDATE SET
         name=CASE WHEN playlists.locally_edited=0 THEN excluded.name ELSE playlists.name END,
         parent_persistent_id=CASE WHEN playlists.locally_edited=0 THEN excluded.parent_persistent_id ELSE playlists.parent_persistent_id END,is_folder=excluded.is_folder,is_smart=excluded.is_smart,raw_metadata=excluded.raw_metadata,
-        smart_rules_json=CASE WHEN playlists.locally_edited=0 THEN excluded.smart_rules_json ELSE playlists.smart_rules_json END
+        smart_rules_json=CASE WHEN playlists.locally_edited=0 OR (playlists.is_smart=1 AND playlists.smart_rules_json='' AND excluded.smart_rules_json<>'') THEN excluded.smart_rules_json ELSE playlists.smart_rules_json END
         RETURNING id,locally_edited;
         """;
         cmd.Parameters.AddWithValue("$lib", libraryId);

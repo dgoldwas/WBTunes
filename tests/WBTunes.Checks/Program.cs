@@ -95,6 +95,16 @@ try
         cmd.CommandText = "SELECT raw_metadata FROM playlists WHERE persistent_id='S'";
         Check(((string)cmd.ExecuteScalar()!).Contains("BAUG"), "Apple smart criteria bytes retained unchanged");
     }
+    var duplicateStore = new LibraryStore(Path.Combine(folder, "duplicate.db"));
+    duplicateStore.ImportXml(path);
+    var changedXml = Xml().Replace("<key>Track ID</key><integer>11</integer></dict><dict><key>Track ID</key><integer>10</integer>", "<key>Track ID</key><integer>10</integer></dict><dict><key>Track ID</key><integer>11</integer>");
+    File.WriteAllText(path, changedXml);
+    var duplicateImport = duplicateStore.ImportXml(path);
+    duplicateStore.ImportXml(path);
+    var duplicatePlaylists = duplicateStore.GetPlaylists().Where(x => x.Name.StartsWith("Ordered")).ToList();
+    Check(duplicatePlaylists.Count == 2 && duplicatePlaylists.Any(x => x.Name == "Ordered (Imported duplicate)") && File.ReadAllText(duplicateImport.LogPath).Contains("differing playlist as duplicate"), "Changed playlist imports as a labeled, repeatable duplicate");
+    Check(duplicateStore.QueryTracks(new() { PlaylistId = duplicatePlaylists.Single(x => x.Name == "Ordered").Id, SortBy = "PlaylistOrder" }).Select(x => x.PersistentId).SequenceEqual(new[] { "B", "A", "B" }), "Changed reimport preserves original playlist order");
+    File.WriteAllText(path, Xml());
     var otherLibraryPath = Path.Combine(folder, "other-library.xml");
     File.WriteAllText(otherLibraryPath, Xml().Replace("LIB-A", "LIB-B").Replace("<string>A</string>", "<string>OTHER-A</string>"));
     store.ImportXml(otherLibraryPath);
@@ -158,6 +168,11 @@ try
     var liveImportPath = Path.Combine(folder, "live-smart.xml");
     File.WriteAllText(liveImportPath, Xml().Replace("<data>AQID</data><key>Smart Criteria</key><data>BAUG</data>",
         "<data>" + Convert.ToBase64String(smartInfo) + "</data><key>Smart Criteria</key><data>" + Convert.ToBase64String(smartCriteria) + "</data>"));
+    var upgradeStore = new LibraryStore(Path.Combine(folder, "upgrade-smart.db"));
+    upgradeStore.ImportXml(path);
+    var oldSmart = upgradeStore.GetPlaylists().Single(x => x.PersistentId == "S");
+    upgradeStore.ImportXml(liveImportPath);
+    Check(upgradeStore.GetPlaylists().Single(x => x.Id == oldSmart.Id).SmartRulesJson.Length > 0, "Reimport upgrades an old read-only smart snapshot in place");
     var liveStore = new LibraryStore(Path.Combine(folder, "live-smart.db")); liveStore.ImportXml(liveImportPath);
     var importedSmart = liveStore.GetPlaylists().Single(x => x.PersistentId == "S");
     Check(!string.IsNullOrWhiteSpace(importedSmart.SmartRulesJson) && liveStore.CountTracks(new() { PlaylistId = importedSmart.Id }) == 1,

@@ -1430,7 +1430,7 @@ public partial class MainWindow : Window
         settings.SidebarCollapsed = collapsed;
         SidebarColumn.MinWidth = collapsed ? 0 : 180;
         SidebarColumn.Width = collapsed ? new GridLength(0) : new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
-        SidebarSplitterColumn.Width = collapsed ? new GridLength(0) : new GridLength(5);
+        SidebarSplitterColumn.Width = collapsed ? new GridLength(0) : new GridLength(12);
         SidebarSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarRoot.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarMenu.IsChecked = !collapsed;
