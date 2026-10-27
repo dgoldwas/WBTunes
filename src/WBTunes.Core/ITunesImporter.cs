@@ -213,7 +213,7 @@ public sealed partial class LibraryStore
         static IEnumerable<SmartRule> References(SmartRuleGroup? group)
         {
             if (group == null) yield break;
-            foreach (var rule in group.Rules) if (rule.Field == "Playlist") yield return rule;
+            foreach (var rule in group.Rules) if (rule.Field is "Playlist" or "MediaKind") yield return rule;
             foreach (var child in group.Groups) foreach (var rule in References(child)) yield return rule;
         }
         bool Valid(string key, HashSet<string> path, out string reason)
@@ -226,7 +226,23 @@ public sealed partial class LibraryStore
             {
                 var query = JsonSerializer.Deserialize<TrackQuery>(entry.Json);
                 foreach (var reference in References(query?.RuleGroup))
-                    if (!Valid(reference.SourceLibraryId + "\0" + reference.Value, path, out reason)) return false;
+                {
+                    if (reference.Field == "MediaKind")
+                    {
+                        if (reference.Value == "ExcludedVideo") continue;
+                        var flag = reference.Value == "Music" ? "Music" : "Audiobooks";
+                        using var lookup = c.CreateCommand(); lookup.Transaction = tx;
+                        lookup.CommandText = "SELECT 1 FROM playlists WHERE library_id=$lib AND json_valid(raw_metadata) AND json_extract(raw_metadata,$.path)=1 AND json_extract(raw_metadata,'$.WBTunesHasPlaylistItems')=1 LIMIT 1".Replace("$.path", "'$." + flag + "'");
+                        lookup.Parameters.AddWithValue("$lib", reference.SourceLibraryId);
+                        if (lookup.ExecuteScalar() == null) { reason = "the iTunes media category membership list is missing"; return false; }
+                        if (reference.Operator == "isNot")
+                        {
+                            lookup.CommandText = lookup.CommandText.Replace("'$." + flag + "'", "'$." + (flag == "Music" ? "Audiobooks" : "Music") + "'");
+                            if (lookup.ExecuteScalar() == null) { reason = "the iTunes media category membership list is incomplete"; return false; }
+                        }
+                    }
+                    else if (!Valid(reference.SourceLibraryId + "\0" + reference.Value, path, out reason)) return false;
+                }
                 reason = ""; return true;
             }
             finally { path.Remove(key); }
@@ -294,7 +310,9 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$rules", smartJson);
         cmd.Parameters.AddWithValue("$smart", raw.ContainsKey("Smart Info") || raw.ContainsKey("Smart Criteria") ? 1 : 0);
         // Preserve opaque Apple smart data and all non-item metadata, without duplicating massive item arrays.
-        cmd.Parameters.AddWithValue("$raw", JsonSerializer.Serialize(raw.Where(kv => kv.Key != "Playlist Items").ToDictionary(kv => kv.Key, kv => kv.Value)));
+        var preserved = raw.Where(kv => kv.Key != "Playlist Items").ToDictionary(kv => kv.Key, kv => kv.Value);
+        preserved["WBTunesHasPlaylistItems"] = raw.ContainsKey("Playlist Items");
+        cmd.Parameters.AddWithValue("$raw", JsonSerializer.Serialize(preserved));
         long id;
         bool edited;
         using (var r = cmd.ExecuteReader())

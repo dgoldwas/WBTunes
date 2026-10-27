@@ -181,6 +181,28 @@ try
     var nestedTrack = nestedReferenceStore.QueryTracks(new() { SearchField = "Title", Search = "The Song" }).Single();
     nestedTrack.Rating = 10; nestedReferenceStore.SaveTrack(nestedTrack);
     Check(nestedReferenceStore.CountTracks(new() { PlaylistId = smartReference.Id }) == 0, "Referenced smart playlist membership updates dynamically");
+    var mediaCriteria = new byte[260]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(mediaCriteria, 0);
+    mediaCriteria[11] = 1; mediaCriteria[139] = 0x3c; mediaCriteria[143] = 1;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(mediaCriteria.AsSpan(196, 4), 1);
+    var categoryPlaylists = "<dict><key>Name</key><string>Music category</string><key>Playlist Persistent ID</key><string>MUSIC</string><key>Music</key><true/><key>Playlist Items</key><array><dict><key>Track ID</key><integer>10</integer></dict></array></dict>" +
+        "<dict><key>Name</key><string>Books category</string><key>Playlist Persistent ID</key><string>BOOKS</string><key>Audiobooks</key><true/><key>Playlist Items</key><array><dict><key>Track ID</key><integer>11</integer></dict></array></dict>";
+    var mediaXml = Xml().Replace("<data>AQID</data><key>Smart Criteria</key><data>BAUG</data>", "<data>" + Convert.ToBase64String(smartInfo) + "</data><key>Smart Criteria</key><data>" + Convert.ToBase64String(mediaCriteria) + "</data>").Replace("</array></dict></plist>", categoryPlaylists + "</array></dict></plist>");
+    var mediaPath = Path.Combine(folder, "media-categories.xml"); File.WriteAllText(mediaPath, mediaXml);
+    var mediaStore = new LibraryStore(Path.Combine(folder, "media-categories.db")); mediaStore.ImportXml(mediaPath);
+    var mediaSmart = mediaStore.GetPlaylists().Single(p => p.PersistentId == "S");
+    Check(!string.IsNullOrWhiteSpace(mediaSmart.SmartRulesJson) && mediaStore.CountTracks(new() { PlaylistId = mediaSmart.Id }) == 1 && mediaStore.QueryTracks(new() { PlaylistId = mediaSmart.Id }).Single().PersistentId == "A", "Imported media-kind rule uses iTunes category membership");
+    mediaStore.AddTrack(new Track { Title = "New local music", Location = Path.Combine(folder, "new-local.mp3") });
+    Check(mediaStore.CountTracks(new() { PlaylistId = mediaSmart.Id }) == 2, "New local music joins imported Music smart filters");
+    var notMusic = (byte[])mediaCriteria.Clone(); notMusic[140] = 2;
+    var notMusicXml = mediaXml.Replace(Convert.ToBase64String(mediaCriteria), Convert.ToBase64String(notMusic));
+    var notMusicPath = Path.Combine(folder, "not-music.xml"); File.WriteAllText(notMusicPath, notMusicXml);
+    var notMusicStore = new LibraryStore(Path.Combine(folder, "not-music.db")); notMusicStore.ImportXml(notMusicPath);
+    var notMusicSmart = notMusicStore.GetPlaylists().Single(p => p.PersistentId == "S");
+    Check(notMusicStore.QueryTracks(new() { PlaylistId = notMusicSmart.Id }).Single().PersistentId == "B", "Negative media-kind rule retains known audiobook membership");
+    var videoCriteria = (byte[])mediaCriteria.Clone();
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(videoCriteria.AsSpan(196, 4), 0x20);
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(videoCriteria), out var videoQuery, out _, "LIB-A") &&
+          videoQuery?.RuleGroup?.Rules.Single() is { Field: "MediaKind", Value: "ExcludedVideo" }, "iTunes video-kind filters are recognized as outside the audio-only catalog");
     smartCriteria[139] = 0xff;
     Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(smartCriteria), out _, out var unsupportedReason) && unsupportedReason.Contains("0xFF"),
           "Unsupported iTunes rules fail closed with a specific reason");

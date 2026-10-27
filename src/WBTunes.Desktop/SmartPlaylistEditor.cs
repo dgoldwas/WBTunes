@@ -6,7 +6,7 @@ namespace WBTunes.Desktop;
 
 internal sealed class SmartPlaylistEditor : Window
 {
-    private static readonly string[] Fields = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "Kind", "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation", "DateAdded", "LastPlayed", "Playlist" };
+    private static readonly string[] Fields = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "Kind", "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation", "DateAdded", "LastPlayed", "Playlist", "MediaKind" };
     private static readonly string[] Operators = { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith", "greaterThan", "lessThan", "atLeast", "atMost", "isAfter", "isBefore", "withinLast", "notWithinLast" };
     private readonly TextBox name = new();
     private readonly TrackQuery query;
@@ -38,7 +38,7 @@ internal sealed class SmartPlaylistEditor : Window
         {
             var isNumeric = numeric.Contains(rule.Field);
             var isDate = rule.Field is "DateAdded" or "LastPlayed";
-            var isPlaylist = rule.Field == "Playlist";
+            var isPlaylist = rule.Field is "Playlist" or "MediaKind";
             var validDate = rule.Operator is "isAfter" or "isBefore" ? DateTimeOffset.TryParse(rule.Value, out _) :
                 rule.Operator is "withinLast" or "notWithinLast" && long.TryParse(rule.Value, out var seconds) && seconds >= 0;
             if ((isPlaylist && (string.IsNullOrWhiteSpace(rule.SourceLibraryId) || string.IsNullOrWhiteSpace(rule.Value) || rule.Operator is not ("is" or "isNot"))) || (isDate && !validDate) || (isNumeric && (!long.TryParse(rule.Value, out _) || !new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" }.Contains(rule.Operator))) ||

@@ -52,6 +52,16 @@ public static class ITunesSmartRules
                 group.Groups.Add(ReadGroup(data, ref offset, childCount, childLogic, depth + 1, libraryId));
                 continue;
             }
+            if (id == 0x3c)
+            {
+                if (offset + 121 > data.Length || data[offset + 1] is not (0 or 2) || string.IsNullOrWhiteSpace(libraryId)) throw new InvalidDataException("Unsupported media-kind rule.");
+                var mediaKind = ReadUInt(data, offset + 57);
+                var action = data[offset + 4];
+                if (action != 1 && !(action == 0 && ReadUInt(data, offset + 81) == mediaKind)) throw new InvalidDataException("Unsupported media-kind operator.");
+                var kind = mediaKind switch { 1 => "Music", 8 => "Audiobooks", 2 or 0x20 or 0x40 or 0x400 => "ExcludedVideo", _ => throw new InvalidDataException($"Unsupported iTunes media kind 0x{mediaKind:X}.") };
+                group.Rules.Add(new SmartRule { Field = "MediaKind", Operator = data[offset + 1] == 0 ? "is" : "isNot", Value = kind, SourceLibraryId = libraryId });
+                offset += 124; continue;
+            }
             if (id == 0x28)
             {
                 if (offset + 121 > data.Length || data[offset + 4] != 1 || data[offset + 1] is not (0 or 2) || string.IsNullOrWhiteSpace(libraryId))

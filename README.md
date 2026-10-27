@@ -75,7 +75,7 @@ Connections use TLS with a certificate fingerprint contained in the connection c
 
 ## Smart playlists and XML imports
 
-Smart playlists support nested all/any groups. iTunes XML imports support a subset of text, numeric, date, and regular-playlist membership rules. If a smart playlist uses unsupported fields, limits, or references, WBTunes retains its last exported membership instead of guessing. The import log in `Music/WBTunes/Import Logs` identifies unsupported rules and skipped entries. Importing the same library again preserves local edits, and tracks with matching source identities or file locations reuse existing tracks. These checks do not identify all duplicate audio files with different paths.
+Smart playlists support nested all/any groups. iTunes XML imports support a subset of text, numeric, date, media-kind, and playlist-membership rules, including references to supported smart playlists. Music and Audiobooks categories use the exported iTunes category membership lists; newly added local audio is treated as Music. If a smart playlist uses unsupported fields, limits, or references, WBTunes retains its last exported membership instead of guessing. The import log in `Music/WBTunes/Import Logs` identifies unsupported rules and skipped entries. Importing the same library again preserves local edits, and tracks with matching source identities or file locations reuse existing tracks. These checks do not identify all duplicate audio files with different paths.
 
 ## Conversion presets
 

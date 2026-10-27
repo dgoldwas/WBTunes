@@ -349,6 +349,19 @@ public sealed partial class LibraryStore
         var terms = new List<string>();
         foreach (var rule in group.Rules)
         {
+            if (rule.Field == "MediaKind")
+            {
+                if (rule.Operator is not ("is" or "isNot") || rule.Value is not ("Music" or "Audiobooks" or "ExcludedVideo") || string.IsNullOrWhiteSpace(rule.SourceLibraryId)) throw new InvalidDataException("Invalid media-kind rule.");
+                if (rule.Value == "ExcludedVideo") { terms.Add(rule.Operator == "is" ? "1=0" : "1=1"); continue; }
+                var lib = "$" + prefix + index++; cmd.Parameters.AddWithValue(lib, rule.SourceLibraryId);
+                string Membership(string field) => $"EXISTS (SELECT 1 FROM playlists mp JOIN playlist_items mi ON mi.playlist_id=mp.id WHERE mp.library_id={lib} AND json_valid(mp.raw_metadata) AND json_extract(mp.raw_metadata,'$.{field}')=1 AND mi.track_id=t.id)";
+                var music = Membership("Music"); var books = Membership("Audiobooks");
+                // Newly added local audio is music unless a source category explicitly identifies it as an audiobook.
+                var isMusic = $"({music} OR (t.library_id='local' AND NOT {books}))";
+                var known = $"({isMusic} OR {books})";
+                var matches = rule.Value == "Music" ? isMusic : books;
+                terms.Add(rule.Operator == "isNot" ? $"({known} AND NOT ({matches}))" : matches); continue;
+            }
             if (rule.Field == "Playlist")
             {
                 if (rule.Operator is not ("is" or "isNot") || string.IsNullOrWhiteSpace(rule.SourceLibraryId) || string.IsNullOrWhiteSpace(rule.Value))
