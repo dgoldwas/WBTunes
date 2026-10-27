@@ -1078,7 +1078,7 @@ public partial class MainWindow : Window
             var copies = plan.Items.Count(i => !i.AlreadyOrganized);
             var examples = string.Join("\n", plan.Items.Where(i => !i.AlreadyOrganized).Take(5).Select(i => $"{Path.GetFileName(i.Source)} → {i.Destination}"));
             var missing = plan.Missing.Count == 0 ? "" : $"\n{plan.Missing.Count:N0} missing or inaccessible files will be skipped.";
-            if (MessageBox.Show(this, $"Consolidate the entire library into:\n{root}\n\n{copies:N0} files to move; {plan.Items.Count - copies:N0} already organized.{missing}\n\n{examples}\n\nWBTunes will verify each managed copy, update the library, then remove its old file. It will also remove matching old source files from earlier consolidations. Files still used by another library entry or changed since copying are kept. Continue?", "Consolidate Library", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            if (MessageBox.Show(this, $"Consolidate the entire library into:\n{root}\n\n{copies:N0} files to move; {plan.Items.Count - copies:N0} already organized.{missing}\n\n{examples}\n\nWBTunes will verify each managed copy, update the library, then remove its old file. Historical source paths are never removed. Files still used by another library entry or changed since copying are kept. Continue?", "Consolidate Library", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             settings.MediaRoot = root; SaveSettings();
             SetJobProgress("Consolidate", "Consolidating library…", 0, plan.Items.Count);
             var operation = jobSerial;

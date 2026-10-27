@@ -57,13 +57,13 @@ public sealed class ConsolidationService
                 var track = store.GetTrack(item.TrackId) ?? throw new IOException("Track is no longer in the library.");
                 if (!string.Equals(Path.GetFullPath(track.Location), Path.GetFullPath(item.Source), StringComparison.OrdinalIgnoreCase))
                     throw new IOException("The track location changed since the preview; run consolidation again.");
-                if (item.AlreadyOrganized) { Candidate(track.SourceLocation, track.Location); already++; continue; }
+                if (item.AlreadyOrganized) { already++; continue; }
                 await organizer.ApplyAsync(new[] { item }, journalDirectory, cancellationToken).ConfigureAwait(false);
                 // Commit the verified copy before considering deletion, even if cancellation was requested.
                 if (string.IsNullOrWhiteSpace(track.SourceLocation)) track.SourceLocation = track.Location;
                 track.Location = item.Destination;
                 store.SaveTrack(track);
-                Candidate(item.Source, item.Destination); Candidate(track.SourceLocation, item.Destination);
+                Candidate(item.Source, item.Destination);
                 copied++;
             }
             catch (OperationCanceledException) { cancelled = true; break; }

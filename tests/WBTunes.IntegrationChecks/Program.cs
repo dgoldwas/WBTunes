@@ -98,10 +98,10 @@ try
     legacyMoveTrack.Location = legacyMovePlanItem.Destination; legacyMoveTrack.SourceLocation = legacyMoveSource; legacyMoveStore.AddTrack(legacyMoveTrack);
     var legacyMoveService = new ConsolidationService(legacyMoveStore, Path.Combine(root, "legacy-journals"));
     var legacyMoveResult = await legacyMoveService.ApplyAsync(legacyMoveService.Plan(legacyMoveRoot));
-    Check(legacyMoveResult.RemovedOriginals == 1 && !File.Exists(legacyMoveSource) && File.Exists(legacyMoveTrack.Location), "Consolidation removes verified duplicates left by an earlier copy");
+    Check(legacyMoveResult.RemovedOriginals == 0 && File.Exists(legacyMoveSource) && File.Exists(legacyMoveTrack.Location), "Consolidation never removes a matching historical source outside the library");
     File.WriteAllText(legacyMoveSource, "modified original");
     var changedResult = await legacyMoveService.ApplyAsync(legacyMoveService.Plan(legacyMoveRoot));
-    Check(changedResult.RetainedOriginals == 1 && File.ReadAllText(legacyMoveSource) == "modified original", "Consolidation retains a source that differs from its managed copy");
+    Check(changedResult.RemovedOriginals == 0 && File.ReadAllText(legacyMoveSource) == "modified original", "Consolidation never touches a historical source even if it differs");
     File.Copy(source, legacyMoveSource, true);
     using (var connection = new SqliteConnection($"Data Source={Path.Combine(root, "legacy-consolidation.db")}"))
     {
@@ -111,7 +111,14 @@ try
     }
     var oneLegacyItem = legacyMoveService.Plan(legacyMoveRoot).Items.Single(x => x.TrackId == legacyMoveTrack.Id || x.AlreadyOrganized);
     var sharedOutcome = await legacyMoveService.ApplyAsync(new ConsolidationPlan(new[] { oneLegacyItem }, Array.Empty<string>()));
-    Check(sharedOutcome.RetainedOriginals == 1 && File.Exists(legacyMoveSource), "Consolidation keeps an original still used by another track");
+    Check(sharedOutcome.RemovedOriginals == 0 && File.Exists(legacyMoveSource), "Consolidation keeps a historical source used by another track");
+    var activeLocal = Path.Combine(root, "active-local.flac"); var unrelatedHistory = Path.Combine(root, "historical-share-copy.flac");
+    File.Copy(source, activeLocal); File.Copy(source, unrelatedHistory);
+    var historyStore = new LibraryStore(Path.Combine(root, "history-safety.db"));
+    historyStore.AddTrack(new Track { Title = "Local", Artist = "Artist", Album = "Album", Location = activeLocal, SourceLocation = unrelatedHistory });
+    var historyService = new ConsolidationService(historyStore, Path.Combine(root, "history-journals"));
+    var historyResult = await historyService.ApplyAsync(historyService.Plan(Path.Combine(root, "history-managed")));
+    Check(historyResult.RemovedOriginals == 1 && !File.Exists(activeLocal) && File.Exists(unrelatedHistory), "Moving a local library file never deletes its matching historical network-source copy");
     var cancelledResult = await consolidation.ApplyAsync(repeatPlan, cancellationToken: cancelled.Token);
     Check(cancelledResult.Cancelled && cancelledResult.Copied == 0, "Cancelled consolidation leaves completed library locations intact");
 
