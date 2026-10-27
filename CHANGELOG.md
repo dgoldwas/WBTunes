@@ -1,5 +1,10 @@
 # Update log
 
+## 0.3.44 — 2026-10-27
+
+- Made the sidebar resize grip consistently visible and easier to find in both themes.
+- Themed scrollbars, column-browser borders, selection highlights, and dropdown controls for light and dark modes.
+
 ## 0.3.43 — 2026-10-27
 
 - Fixed clicking the playback timeline during playback so one click seeks to the selected position.

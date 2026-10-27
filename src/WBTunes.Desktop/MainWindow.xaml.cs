@@ -525,15 +525,16 @@ public partial class MainWindow : Window
             var savedWidth = settings.FacetWidths.GetValueOrDefault(field);
             FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(savedWidth > 0 ? savedWidth : 1, GridUnitType.Star), MinWidth = 170 });
             var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label) }; list.SelectionChanged += Facet_Changed;
-            var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Margin = new Thickness(0, 0, 6, 0), BorderBrush = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#E3E3E3")!, Content = list };
+            var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Margin = new Thickness(0, 0, 6, 0), Content = list };
             Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list;
             if (i < fields.Count - 1)
             {
                 FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(9), MinWidth = 9, MaxWidth = 9 });
-                var splitter = new GridSplitter { Width = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ShowsPreview = false, Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#DADADA")!, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "Drag to resize browser columns" };
+                var splitter = new GridSplitter { Width = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ShowsPreview = false, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "Drag to resize browser columns" };
                 splitter.MouseEnter += (_, _) => splitter.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#909090")!;
                 splitter.MouseLeave += (_, _) => splitter.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#DADADA")!;
                 Grid.SetColumn(splitter, i * 2 + 1); FacetGrid.Children.Add(splitter);
+                splitter.SetResourceReference(Control.BackgroundProperty, "ToneDADADA");
                 splitter.DragCompleted += (_, _) =>
                 {
                     for (var j = 0; j < fields.Count; j++) settings.FacetWidths[fields[j]] = FacetGrid.ColumnDefinitions[j * 2].ActualWidth;

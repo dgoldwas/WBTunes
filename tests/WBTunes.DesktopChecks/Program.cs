@@ -55,9 +55,17 @@ internal static class Program
                 if (mute.ToolTip?.ToString() != "Unmute") throw new Exception("Mute button did not toggle");
                 mute.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Console.WriteLine("PASS Seek thumb moves and mute toggles without changing volume");
+                var sidebarGrip = (GridSplitter)window.FindName("SidebarSplitter");
+                sidebarGrip.ApplyTemplate();
+                var gripBackground = sidebarGrip.Template.FindName("GripBackground", sidebarGrip) as Border;
+                var gripMark = sidebarGrip.Template.FindName("GripMark", sidebarGrip) as Border;
+                if (sidebarGrip.ActualWidth < 12 || gripBackground?.Background is not SolidColorBrush || gripMark?.Background is not SolidColorBrush || gripMark.ActualHeight < 35)
+                    throw new Exception("Sidebar resize grip is not visible or lacks a full-width hit target");
+                Console.WriteLine("PASS Sidebar has a visible resize grip and full-width hit target");
                 var darkMenu = (MenuItem)window.FindName("DarkModeMenu");
                 darkMenu.IsChecked = true; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["ToneFFFFFF"] is not SolidColorBrush darkBrush || darkBrush.Color.R > 80) throw new Exception("Dark mode palette did not apply");
+                if (gripBackground.Background is not SolidColorBrush darkGrip || gripMark.Background is not SolidColorBrush darkMark || Math.Abs(darkGrip.Color.R - darkMark.Color.R) < 40) throw new Exception("Sidebar grip lacks contrast in dark mode");
                 darkMenu.IsChecked = false; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["ToneFFFFFF"] is not SolidColorBrush lightBrush || lightBrush.Color.R < 220) throw new Exception("Light mode palette did not restore");
                 Console.WriteLine("PASS Dark and light palettes switch at runtime");
@@ -182,7 +190,7 @@ internal static class Program
                 var presetSelector = (ComboBox)presetField.GetValue(conversion)!; presetSelector.SelectedIndex = 0;
                 var optionsMethod = conversionType.GetMethod("TryOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 object?[] conversionArgs = { null };
-                if (!(bool)optionsMethod.Invoke(conversion, conversionArgs)! || conversionArgs[0] is not ConversionOptions { RateMode: "vbr", BitRateKbps: 192, Channels: 2 }) throw new Exception("AAC VBR preset did not configure the encoder");
+                if (!(bool)optionsMethod.Invoke(conversion, conversionArgs)! || conversionArgs[0] is not ConversionOptions { RateMode: "vbr", VbrQuality: 2, BitRateKbps: null, SampleRate: 44100, Channels: 2 }) throw new Exception("AAC VBR preset did not configure the encoder");
                 var formatSelector = (ComboBox)conversionType.GetField("format", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(conversion)!;
                 var bitrateSelector = (ComboBox)conversionType.GetField("bitrate", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(conversion)!;
                 var depthSelector = (ComboBox)conversionType.GetField("depth", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(conversion)!;
@@ -190,7 +198,7 @@ internal static class Program
                 if (bitrateSelector.IsEnabled || !depthSelector.IsEnabled) throw new Exception("Conversion settings did not adapt to a lossless format");
                 var serialized = System.Text.Json.JsonSerializer.Serialize(new ConversionPreset { Name = "My VBR", Format = "aac", Options = (ConversionOptions)conversionArgs[0]! });
                 var savedPreset = System.Text.Json.JsonSerializer.Deserialize<ConversionPreset>(serialized)!;
-                if (savedPreset.Name != "My VBR" || savedPreset.Options.RateMode != "vbr" || savedPreset.Options.BitRateKbps != 192) throw new Exception("Conversion preset did not round-trip");
+                if (savedPreset.Name != "My VBR" || savedPreset.Options.RateMode != "vbr" || savedPreset.Options.VbrQuality != 2 || savedPreset.Options.BitRateKbps != null) throw new Exception("Conversion preset did not round-trip");
                 conversion.Close(); Console.WriteLine("PASS Conversion dialog adapts by format and preserves the AAC VBR preset");
                 var sharingType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.HomeSharingWindow")!;
                 var sharingStore = (LibraryStore)windowType.GetField("store", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
