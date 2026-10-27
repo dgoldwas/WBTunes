@@ -33,6 +33,17 @@ try
     Check(imported.Tracks == 2 && imported.Skipped == 2 && imported.Playlists == 3, "Audio-only XML migration excludes podcasts and video");
     var importLog = File.ReadAllText(imported.LogPath);
     Check(importLog.Contains("Skipped non-audio track 12") && importLog.Contains("track ID 12 was not imported") && importLog.Contains("Smart playlist rules not imported"), "Import log explains skipped tracks, playlist items and unavailable smart rules");
+    var removalStore = new LibraryStore(Path.Combine(folder, "removal.db")); removalStore.ImportXml(path);
+    var removedTrack = removalStore.QueryTracks(new() { SearchField = "Title", Search = "The Song" }).Single();
+    var removedId = removedTrack.Id;
+    removalStore.RemoveTracks(new[] { removedId });
+    Check(removalStore.CountTracks() == 1 && removalStore.GetPlaylists().Single(x => x.PersistentId == "P").Count == 2, "Removing a track removes its playlist occurrences without deleting other tracks");
+    var rerunRemoval = removalStore.ImportXml(path);
+    Check(removalStore.CountTracks() == 1 && File.ReadAllText(rerunRemoval.LogPath).Contains("Skipped previously removed track 10"), "XML reimport does not resurrect a removed track and logs the omission");
+    var keptFile = Path.Combine(folder, "keep-audio.mp3"); File.WriteAllText(keptFile, "audio placeholder");
+    var keptId = removalStore.AddTrack(new Track { Title = "Keep file", Location = keptFile });
+    removalStore.RemoveTracks(new[] { keptId });
+    Check(File.Exists(keptFile), "Removing from the library alone keeps the audio file");
     var track = store.QueryTracks(new()
     {
         Search = "The Song"

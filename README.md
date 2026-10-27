@@ -1,10 +1,10 @@
-# WBTunes 0.3.24 — Windows development preview
+# WBTunes 0.3.25 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.24-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.25-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
 
@@ -62,7 +62,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.24-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
+Run `artifacts/WBTunes-0.3.25-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 
@@ -86,3 +86,6 @@ Resize a song-list column by dragging the visible boundary in its header. Double
 ## Player and display
 
 Drag the playback-position handle to seek, or click the bar to jump to a position. The speaker button toggles mute without changing the volume slider. Choose **View > Dark mode** to switch themes; WBTunes remembers the setting. When the song list is grouped, click a group heading to collapse or expand it. Grouping applies to the currently loaded page of tracks.
+
+
+To remove music, right-click selected songs and choose **Remove from library**. You can keep their audio files or delete the current files after a warning. Local files are sent to the Recycle Bin when available; network files may be deleted permanently. Historical source paths and files still used by other library tracks are not deleted. Removing tracks also removes their playlist occurrences.

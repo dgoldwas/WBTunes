@@ -624,7 +624,7 @@ public partial class MainWindow : Window
         var d = new OpenFileDialog { Title = "Import external iTunes or WBTunes XML library", Filter = "Library XML|*.xml", InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "iTunes") };
         if (d.ShowDialog(this) != true)
             return;
-        await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); MessageBox.Show(this, $"Library imported.\n\n{result.Tracks:N0} audio entries processed\n{result.Playlists:N0} playlist/folder entries\n{result.Skipped:N0} non-audio entries excluded\n\nYour audio files have not been moved.\n\nImport log: {result.LogPath}", "Import complete"); });
+        await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); MessageBox.Show(this, $"Library imported.\n\n{result.Tracks:N0} audio entries processed\n{result.Playlists:N0} playlist/folder entries\n{result.Skipped:N0} entries excluded or previously removed\n\nYour audio files have not been moved.\n\nImport log: {result.LogPath}", "Import complete"); });
     }
     async void AddFiles_Click(object sender, RoutedEventArgs e)
     {
@@ -849,6 +849,46 @@ public partial class MainWindow : Window
             TracksGrid.SelectedItems.Clear();
             row.IsSelected = true;
         }
+    }
+    async void RemoveFromLibrary_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = Selection().GroupBy(t => t.Id).Select(g => g.First()).ToArray();
+        if (selected.Length == 0) return;
+        var choices = new[] { "Remove from library; keep audio files", "Remove from library and delete audio files" };
+        var choice = Dialogs.Choose(this, "Remove from library", $"Remove {selected.Length:N0} selected tracks from the library and all playlists?", choices);
+        if (choice == null) return;
+        var deleteFiles = choice == choices[1];
+        if (deleteFiles && MessageBox.Show(this, $"Remove {selected.Length:N0} tracks from the library AND delete their current audio files?\n\nFiles will be sent to the Recycle Bin when supported. Network files and files that cannot use the Recycle Bin may be permanently deleted. Historical source paths are never deleted.\n\nThis affects the actual audio files. Continue?", "Delete audio files", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        var ids = selected.Select(t => t.Id).ToArray();
+        if (current != null && ids.Contains(current.Id)) Stop_Click(this, new RoutedEventArgs());
+        var failures = new List<string>(); var removedFiles = 0;
+        if (deleteFiles)
+        {
+            foreach (var missing in selected.Where(t => string.IsNullOrWhiteSpace(t.Location))) failures.Add($"No audio location for: {missing.Title}");
+            foreach (var group in selected.Where(t => !string.IsNullOrWhiteSpace(t.Location)).GroupBy(t => t.Location, StringComparer.OrdinalIgnoreCase))
+            {
+                var path = group.Key;
+                try
+                {
+                    if (group.Any(t => store.GetTrack(t.Id) is not Track currentTrack || !string.Equals(currentTrack.Location, path, StringComparison.OrdinalIgnoreCase))) { failures.Add($"File kept because its library location changed: {path}"); continue; }
+                    if (store.HasOtherTrackAtLocation(path, ids)) { failures.Add($"File kept because another library track uses it: {path}"); continue; }
+                    if (!File.Exists(path)) { failures.Add($"File not found: {path}"); continue; }
+                    if (new Uri(Path.GetFullPath(path)).IsUnc || new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).DriveType == DriveType.Network)
+                    { File.Delete(path); removedFiles++; continue; }
+                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    removedFiles++;
+                }
+                catch (Exception ex) { failures.Add($"File kept or could not be recycled: {path}: {ex.Message}"); }
+            }
+        }
+        try
+        {
+            await Task.Run(() => store.RemoveTracks(ids));
+            await ReloadPlaylistsAsync(); await RefreshAsync();
+            var detail = failures.Count == 0 ? "" : "\n\nFiles not deleted:\n" + string.Join("\n", failures.Take(10)) + (failures.Count > 10 ? $"\n…and {failures.Count - 10:N0} more." : "");
+            MessageBox.Show(this, $"Removed {ids.Length:N0} tracks from the library." + (deleteFiles ? $"\n{removedFiles:N0} audio files deleted (local files were sent to the Recycle Bin where supported)." : "\nAudio files were kept.") + detail, "Remove from library", MessageBoxButton.OK, failures.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        catch (Exception ex) { MessageBox.Show(this, $"The library update failed. {removedFiles:N0} files may already be in the Recycle Bin.\n\n{ex.Message}", "Remove from library", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
     async void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
     {

@@ -71,6 +71,9 @@ public sealed partial class LibraryStore
             """;
         findExisting.Parameters.AddWithValue("$lib", ""); findExisting.Parameters.AddWithValue("$pid", ""); findExisting.Parameters.AddWithValue("$location", "");
         findExisting.Prepare();
+        using var tombstone = c.CreateCommand(); tombstone.Transaction = tx;
+        tombstone.CommandText = "SELECT 1 FROM deleted_tracks WHERE library_id=$lib AND persistent_id=$pid";
+        tombstone.Parameters.AddWithValue("$lib", ""); tombstone.Parameters.AddWithValue("$pid", ""); tombstone.Prepare();
         using var owner = c.CreateCommand(); owner.Transaction = tx;
         owner.CommandText = "SELECT 1 FROM tracks WHERE id=$id AND library_id=$lib AND persistent_id=$pid";
         owner.Parameters.AddWithValue("$id", 0L); owner.Parameters.AddWithValue("$lib", ""); owner.Parameters.AddWithValue("$pid", ""); owner.Prepare();
@@ -113,6 +116,8 @@ public sealed partial class LibraryStore
                         var track = FromMetadata(metadata);
                         if (string.IsNullOrEmpty(track.PersistentId))
                             track.PersistentId = "source:" + source;
+                        tombstone.Parameters["$lib"].Value = libraryId; tombstone.Parameters["$pid"].Value = track.PersistentId;
+                        if (tombstone.ExecuteScalar() != null) { skipped++; log.WriteLine($"Skipped previously removed track {source}: {track.Title}"); continue; }
                         findExisting.Parameters["$lib"].Value = libraryId; findExisting.Parameters["$pid"].Value = track.PersistentId; findExisting.Parameters["$location"].Value = track.Location;
                         var existing = findExisting.ExecuteScalar();
                         long id;

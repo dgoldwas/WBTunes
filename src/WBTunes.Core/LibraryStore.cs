@@ -81,6 +81,7 @@ public sealed partial class LibraryStore
             CREATE TABLE IF NOT EXISTS playlist_items(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
               position INTEGER NOT NULL,track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,PRIMARY KEY(playlist_id,position));
             CREATE INDEX IF NOT EXISTS playlist_track ON playlist_items(track_id);
+            CREATE TABLE IF NOT EXISTS deleted_tracks(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS deleted_playlists(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             """;
@@ -654,6 +655,29 @@ public sealed partial class LibraryStore
     {
         foreach (var (name, value) in new (string, object)[] { ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("trackCount", t.TrackCount), ("disc", t.DiscNumber), ("discCount", t.DiscCount), ("year", t.Year), ("rating", Math.Clamp(t.Rating, 0, 100)), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0) })
             cmd.Parameters.AddWithValue("$" + name, value ?? "");
+    }
+    public bool HasOtherTrackAtLocation(string path, IReadOnlyCollection<long> selectedIds)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id FROM tracks WHERE location=$path COLLATE NOCASE";
+        cmd.Parameters.AddWithValue("$path", Path.GetFullPath(path));
+        var selected = selectedIds.ToHashSet(); using var reader = cmd.ExecuteReader();
+        while (reader.Read()) if (!selected.Contains(reader.GetInt64(0))) return true;
+        return false;
+    }
+    public void RemoveTracks(IEnumerable<long> trackIds)
+    {
+        using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO deleted_tracks(library_id,persistent_id) SELECT library_id,persistent_id FROM tracks WHERE id=$id AND library_id<>'local';
+            INSERT OR IGNORE INTO deleted_tracks(library_id,persistent_id) SELECT library_id,persistent_id FROM import_track_aliases WHERE track_id=$id AND library_id NOT LIKE 'share:%';
+            DELETE FROM playlist_items WHERE track_id=$id;
+            DELETE FROM import_track_aliases WHERE track_id=$id;
+            DELETE FROM tracks WHERE id=$id;
+            """;
+        cmd.Parameters.AddWithValue("$id", 0L);
+        foreach (var id in trackIds.Distinct()) { cmd.Parameters["$id"].Value = id; cmd.ExecuteNonQuery(); }
+        tx.Commit();
     }
     public bool HasTrackAtLocation(string path)
     {

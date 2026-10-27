@@ -34,6 +34,8 @@ internal static class Program
                 var header = Descendants(grid).OfType<DataGridColumnHeader>().FirstOrDefault(h => h.Column != null);
                 if (header?.ContextMenu == null || ReferenceEquals(header.ContextMenu, grid.ContextMenu)) throw new Exception("Column header did not get its own context menu");
                 Console.WriteLine("PASS Column headers have a dedicated context menu separate from track actions");
+                if (grid.ContextMenu == null || !grid.ContextMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Remove from library…"))) throw new Exception("Remove from library action is missing");
+                Console.WriteLine("PASS Track menu exposes removal from the library");
                 header.ApplyTemplate();
                 var gripper = (Thumb?)header.Template.FindName("PART_RightHeaderGripper", header);
                 if (!grid.CanUserResizeColumns || gripper == null || gripper.Width < 8 || gripper.ToolTip == null) throw new Exception("Column resize grip is unavailable or not discoverable");
