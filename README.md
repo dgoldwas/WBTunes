@@ -1,12 +1,12 @@
-# WBTunes 0.3.38 — Windows development preview
+# WBTunes 0.3.39 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.38-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.39-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
 
-Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
+Playback, metadata reading, and conversion use the FFmpeg and FFprobe programs bundled in `tools/`. WBTunes searches that folder first; `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` environment variables can override the bundled executables when explicitly set. The installer includes the LGPL license and build/source details for its pinned FFmpeg build.
 
 The default database, settings, import backups, and organization journals are in your Windows Music folder under `WBTunes`. The default managed audio folder is `Music/WBTunes/Media`, and new installations copy added audio there by default. On first launch, an existing `%LOCALAPPDATA%/WBTunes` library is copied to the new location using a SQLite backup; the original is retained. Existing managed-folder preferences and audio locations stay unchanged. Preferences → Advanced provides controls to run the old per-user uninstaller and to move unchanged, verified old library data to the Recycle Bin; cleanup is blocked when the current library still references files there. If a library database already exists in the Music folder it is used without overwriting it. Use `WBTunes.exe --data C:/some/separate/folder` for an isolated library. Copy the database using Preferences → Advanced → Back up library database, not by copying a live WAL database file on its own.
 
@@ -79,7 +79,7 @@ Smart playlists support nested all/any groups. iTunes XML imports support a subs
 
 ## Conversion presets
 
-Select tracks and choose **Convert** to open the format-aware settings window. Choose a format, rate control, sample rate, channels, and any supported lossless bit depth; save named settings with **Save preset**. The built-in AAC/M4A 192 kbps (VBR) preset uses FFmpeg's Windows Media Foundation AAC encoder with a 192 kbps average target, allowing the rate to vary with the audio instead of using an unconstrained quality setting. Conversion retains the originals and imports the new files into WBTunes. FFmpeg and ffprobe are required.
+Select tracks and choose **Convert** to open the format-aware settings window. Choose a format, rate control, sample rate, channels, and any supported lossless bit depth; save named settings with **Save preset**. The built-in AAC/M4A 192 kbps (VBR) preset uses FFmpeg's native AAC encoder in average-bitrate VBR mode (`-aac_rc abr`) to target 192 kbps while varying bitrate with the audio. The bundled FFmpeg build supports this mode. If you explicitly override FFmpeg with an older build, WBTunes reports a clear compatibility error rather than silently writing CBR audio. Conversion retains the originals and imports the new files into WBTunes.
 
 Resize a song-list column by dragging the visible boundary in its header. Double-click the boundary to fit, or right-click the header and choose **Set Column Width** or **Auto Size Column**.
 

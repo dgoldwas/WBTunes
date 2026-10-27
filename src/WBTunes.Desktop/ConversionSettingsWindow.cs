@@ -45,7 +45,7 @@ internal sealed class ConversionSettingsWindow : Window
         var remove = new Button { Content = "Delete", Margin = new Thickness(6, 0, 0, 0) }; presetRow.Children.Add(remove);
         AddField(body, new TextBlock { Text = "Format" }, format); AddField(body, new TextBlock { Text = "Rate control" }, mode);
         AddField(body, rateLabel, bitrate); AddField(body, new TextBlock { Text = "Sample rate" }, sampleRate); AddField(body, new TextBlock { Text = "Channels" }, channels); AddField(body, depthLabel, depth); body.Children.Add(note);
-        format.ItemsSource = ConversionService.Formats; mode.ItemsSource = new[] { "Target bitrate", "VBR (approximately 192 kbps)" };
+        format.ItemsSource = ConversionService.Formats; mode.ItemsSource = new[] { "Target bitrate", "VBR (192 kbps average target)" };
         channels.ItemsSource = new[] { "Source", "Mono", "Stereo" };
         format.SelectionChanged += (_, _) => { if (!updating) RefreshFields(); }; mode.SelectionChanged += (_, _) => { if (!updating) RefreshFields(); };
         preset.SelectionChanged += (_, _) => { if (!updating && preset.SelectedItem is ConversionPreset selected) Apply(selected.Format, selected.Options); };
@@ -89,7 +89,7 @@ internal sealed class ConversionSettingsWindow : Window
         depth.ItemsSource = new[] { "Default / source", "16", "24" }.Concat(f is "wav" or "aiff" ? new[] { "32" } : Array.Empty<string>()).ToArray();
         depth.SelectedItem = depth.Items.Contains(priorDepth) ? priorDepth : "Default / source"; depth.IsEnabled = !lossy; depthLabel.IsEnabled = !lossy;
         if (channels.SelectedIndex < 0) channels.SelectedIndex = 0;
-        note.Text = vbr ? "AAC VBR with a 192 kbps average target, like the iTunes setting. The encoder varies bitrate with the audio; results can differ by track." : lossy ? "Target bitrate and optional sample rate/channel conversion." : "Lossless format: choose source/default or an output bit depth. Bitrate is determined by the audio.";
+        note.Text = vbr ? "AAC average-bitrate VBR targeting 192 kbps. The bundled FFmpeg supports this; an unsupported custom FFmpeg override will show an update message." : lossy ? "Target bitrate and optional sample rate/channel conversion." : "Lossless format: choose source/default or an output bit depth. Bitrate is determined by the audio.";
         updating = wasUpdating;
     }
     private bool TryOptions(out ConversionOptions result)
