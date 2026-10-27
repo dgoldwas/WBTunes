@@ -111,6 +111,23 @@ public sealed class AudioMetadata
         get; init;
     }
 
+    public string Codec { get; init; } = "";
+    public string DescribeKind(string path)
+    {
+        var format = Codec.ToLowerInvariant() switch
+        {
+            "flac" => "FLAC", "alac" => "Apple Lossless", "aac" => "AAC", "mp3" => "MP3",
+            "vorbis" => "Ogg Vorbis", "opus" => "Opus", "wma2" or "wmav1" => "WMA",
+            var c when c.StartsWith("pcm_") => Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),
+            _ => Path.GetExtension(path).TrimStart('.').ToUpperInvariant()
+        };
+        if (string.IsNullOrWhiteSpace(format)) format = "Audio";
+        var details = new List<string>();
+        if (BitRateKbps > 0) details.Add($"{BitRateKbps} kbps");
+        if (BitsPerSample > 0) details.Add($"{BitsPerSample}-bit");
+        if (SampleRate > 0) details.Add($"{(SampleRate / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} kHz");
+        return details.Count == 0 ? format : $"{format} · {string.Join(" / ", details)}";
+    }
     public static async Task<AudioMetadata> ReadAsync(string path, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(path))
@@ -153,7 +170,8 @@ public sealed class AudioMetadata
             SampleRate = StreamNumber("sample_rate"),
             Channels = StreamNumber("channels"),
             BitsPerSample = StreamNumber("bits_per_raw_sample") is > 0 and var rawBits ? rawBits : StreamNumber("bits_per_sample"),
-            BitRateKbps = StreamNumber("bit_rate") / 1000
+            Codec = audio.TryGetProperty("codec_name", out var codec) ? codec.GetString() ?? "" : "",
+            BitRateKbps = (StreamNumber("bit_rate") is > 0 and var bitrate ? bitrate : format.TryGetProperty("bit_rate", out var formatRate) && int.TryParse(formatRate.ToString(), out var b) ? b : 0) / 1000
         };
     }
 }

@@ -76,7 +76,7 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
                     else
                     {
                         var m = await AudioMetadata.ReadAsync(path, cancellationToken).ConfigureAwait(false);
-                        var track = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(path) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, Location = path, SourceLocation = path, DateAdded = DateTime.UtcNow };
+                        var track = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(path) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, Kind = m.DescribeKind(path), Location = path, SourceLocation = path, DateAdded = DateTime.UtcNow };
                         if (manageFiles)
                         {
                             if (string.IsNullOrWhiteSpace(mediaRoot)) throw new InvalidOperationException("Choose a managed music folder in Preferences.");

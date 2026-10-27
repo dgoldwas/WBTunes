@@ -158,6 +158,22 @@ public sealed partial class LibraryStore
         }
         tx.Commit();
     }
+    public IReadOnlyList<(long Id, string Location)> TracksNeedingKind(long afterId, int limit = 100)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id, location FROM tracks WHERE id > $id AND location <> '' AND kind NOT LIKE '%kHz%' ORDER BY id LIMIT $limit";
+        cmd.Parameters.AddWithValue("$id", afterId); cmd.Parameters.AddWithValue("$limit", limit);
+        using var reader = cmd.ExecuteReader(); var result = new List<(long, string)>();
+        while (reader.Read()) result.Add((reader.GetInt64(0), reader.GetString(1)));
+        return result;
+    }
+    public void UpdateProbedKind(long id, string location, string kind)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE tracks SET kind=$kind WHERE id=$id AND location=$location AND kind NOT LIKE '%kHz%'";
+        cmd.Parameters.AddWithValue("$kind", kind); cmd.Parameters.AddWithValue("$id", id); cmd.Parameters.AddWithValue("$location", location); cmd.ExecuteNonQuery();
+    }
+
     private SqliteConnection Open()
     {
         var c = new SqliteConnection(connectionString);

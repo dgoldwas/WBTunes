@@ -142,6 +142,34 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
         searchTimer.Stop(); changing = false;
         await RefreshAsync();
+        _ = FillMissingAudioKindsAsync();
+    }
+    async Task FillMissingAudioKindsAsync()
+    {
+        try
+        {
+            long after = 0; var updated = 0;
+            while (!lifetime.IsCancellationRequested)
+            {
+                var batch = await Task.Run(() => store.TracksNeedingKind(after), lifetime.Token);
+                if (batch.Count == 0) break;
+                foreach (var (id, location) in batch)
+                {
+                    after = id; lifetime.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var metadata = await Task.Run(() => AudioMetadata.ReadAsync(location, lifetime.Token), lifetime.Token);
+                        await Task.Run(() => store.UpdateProbedKind(id, location, metadata.DescribeKind(location)), lifetime.Token);
+                        updated++;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { }
+                }
+                if (updated > 0 && !closing) await RefreshAsync();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!closing) Status.Text = $"Could not update audio format details: {ex.Message}"; }
     }
     TrackQuery Query(bool paged = true)
     {
@@ -758,7 +786,7 @@ public partial class MainWindow : Window
     {
         JobToken.ThrowIfCancellationRequested(); Status.Text = $"Adding {Path.GetFileName(file)}";
         var m = await AudioMetadata.ReadAsync(file, JobToken);
-        var t = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(file) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, Location = Path.GetFullPath(file), SourceLocation = Path.GetFullPath(file), DateAdded = DateTime.UtcNow };
+        var t = new Track { Title = string.IsNullOrWhiteSpace(m.Title) ? Path.GetFileNameWithoutExtension(file) : m.Title, Artist = m.Artist, AlbumArtist = m.AlbumArtist, Album = m.Album, Genre = m.Genre, Composer = m.Composer, Grouping = m.Grouping, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, Year = m.Year, DurationMs = m.DurationMs, Kind = m.DescribeKind(file), Location = Path.GetFullPath(file), SourceLocation = Path.GetFullPath(file), DateAdded = DateTime.UtcNow };
         if (template != null)
         {
             t.Title = template.Title; t.Artist = template.Artist; t.AlbumArtist = template.AlbumArtist; t.Album = template.Album; t.Genre = template.Genre; t.Composer = template.Composer; t.Grouping = template.Grouping;
