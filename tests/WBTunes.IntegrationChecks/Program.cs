@@ -67,12 +67,16 @@ try
     var dropFolder = Path.Combine(root, "drop-source"); var nestedDrop = Path.Combine(dropFolder, "nested"); Directory.CreateDirectory(nestedDrop);
     var dropOne = Path.Combine(dropFolder, "one.flac"); var dropTwo = Path.Combine(nestedDrop, "two.flac");
     File.Copy(source, dropOne); File.Copy(source, dropTwo); File.WriteAllText(Path.Combine(dropFolder, "notes.txt"), "not audio");
+    var cover = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=");
+    AudioTagWriter.WriteArtwork(dropOne, cover);
     var dropStore = new LibraryStore(Path.Combine(root, "drop-library.db")); var dropPlaylist = dropStore.CreatePlaylist("Drop target");
     var dropMedia = Path.Combine(root, "drop-managed"); var dropService = new AudioDropImportService(dropStore, dropMedia, true, Path.Combine(root, "drop-journals"), Path.Combine(root, "drop-logs"));
     var dropUpdates = new List<AudioDropProgress>();
     var dropResult = await dropService.ImportAsync(new[] { dropFolder, dropOne }, dropPlaylist, new InlineProgress<AudioDropProgress>(dropUpdates.Add));
     Check(dropResult.Imported == 2 && dropResult.Existing == 0 && dropResult.AddedToPlaylist == 2 && dropResult.Unsupported == 1 && dropStore.CountTracks() == 2, "Dropping nested folders imports supported files once and adds them to the playlist");
     Check(dropStore.QueryTracks(new() { Limit = 10 }).All(t => t.Location.StartsWith(dropMedia, StringComparison.OrdinalIgnoreCase) && File.Exists(t.Location)) && File.Exists(dropOne) && File.Exists(dropTwo), "Managed folder drops copy into organized storage and retain original files");
+    var artworkTrack = dropStore.QueryTracks(new() { Limit = 10 }).Single(t => t.SourceLocation == dropOne);
+    Check(AudioTagWriter.ReadArtwork(artworkTrack.Location)!.SequenceEqual(cover), "FLAC artwork survives managed import and can be read from the library copy");
     Check(dropUpdates.Any(x => x.Phase == "Scan") && dropUpdates.Last().Completed == 2 && File.ReadAllText(dropResult.LogPath).Contains("Unsupported file"), "Dropped imports report progress and log skipped files");
     var repeatedDrop = await dropService.ImportAsync(new[] { dropOne, dropTwo }, dropPlaylist);
     Check(repeatedDrop.Imported == 0 && repeatedDrop.Existing == 2 && repeatedDrop.AddedToPlaylist == 2 && dropStore.CountTracks() == 2 && dropStore.CountTracks(new() { PlaylistId = dropPlaylist }) == 4, "Repeated drops reuse catalog tracks and add requested playlist occurrences");

@@ -7,6 +7,8 @@ using System.Windows;
 using System.Windows.Controls;
 using DataGridColumnHeader = System.Windows.Controls.Primitives.DataGridColumnHeader;
 using System.Windows.Data;
+using System.Windows.Documents;
+using System.Windows.Media;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -269,7 +271,24 @@ public partial class MainWindow : Window
         else sortTerms.Add(new SortTerm("Album"));
         sortBy = sortTerms[0].Field; desc = sortTerms[0].Desc;
     }
-    void Tracks_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSummary();
+    int artworkRequest;
+    async void Tracks_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateSummary(); var request = ++artworkRequest; var track = Selection().FirstOrDefault();
+        SelectedArtwork.Source = null; SelectedArtworkPanel.Visibility = Visibility.Collapsed;
+        if (track == null) return;
+        try
+        {
+            var bytes = await Task.Run(() => AudioTagWriter.ReadArtwork(track.Location));
+            if (request == artworkRequest && bytes != null)
+            {
+                var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes);
+                bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); SelectedArtwork.Source = bitmap; SelectedArtworkPanel.Visibility = Visibility.Visible;
+            }
+        }
+        catch { if (request == artworkRequest) SelectedArtwork.Source = null; }
+    }
     void UpdateSummary()
     {
         var selected = Selection();
@@ -995,9 +1014,28 @@ public partial class MainWindow : Window
             data.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
         using var preview = new TrackDragPreview(this, selected);
         try { DragDrop.DoDragDrop(TracksGrid, data, DragDropEffects.Copy | DragDropEffects.Move); }
-        finally { deferredTrackClick = false; trackDragRow = null; }
+        finally { ClearDropMarker(); deferredTrackClick = false; trackDragRow = null; }
     }
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
+    AdornerLayer? dropLayer; DropMarker? dropMarker;
+    void ClearDropMarker() { if (dropMarker != null) dropLayer?.Remove(dropMarker); dropMarker = null; dropLayer = null; }
+    void ShowDropMarker(UIElement target, bool insertion, bool after = false)
+    {
+        if (dropMarker != null && dropMarker.AdornedElement == target && dropMarker.Insertion == insertion && dropMarker.After == after) return;
+        ClearDropMarker(); dropLayer = AdornerLayer.GetAdornerLayer(target);
+        if (dropLayer != null) { dropMarker = new DropMarker(target, insertion, after) { IsHitTestVisible = false }; dropLayer.Add(dropMarker); }
+    }
+    void DropTarget_Leave(object sender, DragEventArgs e) => ClearDropMarker();
+    sealed class DropMarker(UIElement target, bool insertion, bool after) : Adorner(target)
+    {
+        public bool Insertion { get; } = insertion; public bool After { get; } = after;
+        protected override void OnRender(DrawingContext dc)
+        {
+            var rect = new Rect(AdornedElement.RenderSize); var pen = new Pen(Brushes.Black, Insertion ? 2 : 1);
+            if (Insertion) { var y = After ? Math.Max(1, rect.Height - 1.5) : 1.5; dc.DrawLine(new Pen(Brushes.White, 4), new Point(0, y), new Point(rect.Width, y)); dc.DrawLine(pen, new Point(0, y), new Point(rect.Width, y)); }
+            else dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(100, 255, 255, 255)), pen, new Rect(1, 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2)), 3, 3);
+        }
+    }
     void Tracks_DragOver(object sender, DragEventArgs e)
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop))
@@ -1008,10 +1046,13 @@ public partial class MainWindow : Window
         var regular = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
         var inOrder = sortBy == "PlaylistOrder" && !desc && sortTerms.Count <= 1;
         e.Effects = e.Data.GetData("WBTunesPlaylistOccurrences") is PlaylistDrag d && d.PlaylistId == playlistId && regular && inOrder && FindParent<DataGridRow>(e.OriginalSource as DependencyObject) != null ? DragDropEffects.Move : DragDropEffects.None;
+        var row = FindParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (e.Effects == DragDropEffects.Move && row != null) ShowDropMarker(row, true, e.GetPosition(row).Y > row.ActualHeight / 2); else ClearDropMarker();
         e.Handled = true;
     }
     async void Tracks_Drop(object sender, DragEventArgs e)
     {
+        ClearDropMarker();
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
             var targetPlaylistId = playlistId;
@@ -1045,10 +1086,12 @@ public partial class MainWindow : Window
         else if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
         else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else e.Effects = DragDropEffects.None;
+        if (e.Effects != DragDropEffects.None && node != null) ShowDropMarker(node, false); else ClearDropMarker();
         e.Handled = true;
     }
     async void Playlist_Drop(object sender, DragEventArgs e)
     {
+        ClearDropMarker();
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
         try
         {
@@ -1484,6 +1527,12 @@ public partial class MainWindow : Window
     }
     async void Tracks_KeyDown(object sender, KeyEventArgs e)
     {
+        if ((e.Key == Key.Delete || e.Key == Key.Back) && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            if (playlistId == null) RemoveFromLibrary_Click(sender, new RoutedEventArgs()); else RemoveFromPlaylist_Click(sender, new RoutedEventArgs());
+            return;
+        }
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
