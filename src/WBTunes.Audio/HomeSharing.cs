@@ -10,7 +10,7 @@ using WBTunes.Core;
 
 namespace WBTunes.Audio;
 
-public sealed record ShareTicket(string Address, int Port, string Secret, string Fingerprint, string LibraryId);
+public sealed record ShareTicket(string Address, int Port, string Secret, string Fingerprint, string LibraryId, string LibraryName = "");
 public static class HomeShareCode
 {
     public static ShareTicket Parse(string? code)
@@ -31,8 +31,8 @@ public static class HomeShareCode
     private static bool IsHex(string? text, int length) => text?.Length == length && text.All(Uri.IsHexDigit);
 }
 public sealed record SharedTrack(long Id, string Extension, Track Metadata);
-internal sealed record ShareRequest(string Secret, string Operation, long TrackId = 0, int Offset = 0, string Search = "");
-internal sealed record ShareResponse(bool Success, string Error = "", long Length = 0, List<SharedTrack>? Tracks = null);
+internal sealed record ShareRequest(string Secret, string Operation, long TrackId = 0, int Offset = 0, string Search = "", TrackQuery? Query = null, string Field = "");
+internal sealed record ShareResponse(bool Success, string Error = "", long Length = 0, List<SharedTrack>? Tracks = null, LibrarySummary? Summary = null, List<string>? Values = null, Dictionary<string, long>? Groups = null);
 
 /// <summary>Explicitly paired, certificate-pinned LAN sharing. No local paths are exposed to peers.</summary>
 public sealed class HomeShareServer : IDisposable
@@ -43,10 +43,11 @@ public sealed class HomeShareServer : IDisposable
     private readonly CancellationTokenSource stopped = new();
     private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string libraryId;
+    private readonly string libraryName;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
-    public HomeShareServer(LibraryStore library)
+    public HomeShareServer(LibraryStore library, string name = "")
     {
-        store = library;
+        store = library; libraryName = name;
         libraryId = library.GetSetting("home-share-id") ?? Guid.NewGuid().ToString("N");
         library.SetSetting("home-share-id", libraryId);
         using var rsa = RSA.Create(2048);
@@ -57,7 +58,7 @@ public sealed class HomeShareServer : IDisposable
         listener = new TcpListener(IPAddress.Any, 0); listener.Start();
         _ = AcceptAsync();
     }
-    public ShareTicket Ticket(string address) => new(address, Port, secret, Convert.ToHexString(SHA256.HashData(certificate.RawData)), libraryId);
+    public ShareTicket Ticket(string address) => new(address, Port, secret, Convert.ToHexString(SHA256.HashData(certificate.RawData)), libraryId, libraryName);
     private async Task AcceptAsync()
     {
         while (!stopped.IsCancellationRequested)
@@ -86,6 +87,20 @@ public sealed class HomeShareServer : IDisposable
                     var tracks = store.QueryTracks(new TrackQuery { Offset = Math.Max(0, request.Offset), Limit = 500, Search = request.Search ?? "" });
                     var results = tracks.Select(t => { var ext = Path.GetExtension(t.Location); t.Location = ""; t.SourceLocation = ""; return new SharedTrack(t.Id, ext, t); }).ToList();
                     await ShareWire.WriteAsync(tls, new ShareResponse(true, Tracks: results), timeout.Token);
+                }
+                else if (request.Operation == "browse")
+                {
+                    var query = request.Query ?? new TrackQuery();
+                    query.Offset = Math.Max(0, query.Offset); query.Limit = Math.Clamp(query.Limit, 1, 500);
+                    var summary = store.GetSummary(query);
+                    var results = store.QueryTracks(query).Select(t => { var ext = Path.GetExtension(t.Location); t.Location = ""; t.SourceLocation = ""; return new SharedTrack(t.Id, ext, t); }).ToList();
+                    await ShareWire.WriteAsync(tls, new ShareResponse(true, Tracks: results, Summary: summary), timeout.Token);
+                }
+                else if (request.Operation == "facet" || request.Operation == "groups")
+                {
+                    var query = request.Query ?? new TrackQuery();
+                    if (request.Operation == "facet") await ShareWire.WriteAsync(tls, new ShareResponse(true, Values: store.GetFacets(request.Field, query).ToList()), timeout.Token);
+                    else await ShareWire.WriteAsync(tls, new ShareResponse(true, Groups: store.GetGroupCounts(request.Field, query).ToDictionary(x => x.Key, x => x.Value)), timeout.Token);
                 }
                 else if (request.Operation == "get")
                 {
@@ -133,6 +148,28 @@ public sealed class HomeShareClient
             return response.Tracks ?? throw new IOException("Invalid library response.");
         }
     }
+    public async Task<(IReadOnlyList<SharedTrack> Tracks, LibrarySummary Summary)> BrowseAsync(TrackQuery query, CancellationToken cancellationToken = default)
+    {
+        var (client, tls) = await ConnectAsync(cancellationToken); using (client) using (tls)
+        {
+            await ShareWire.WriteAsync(tls, new ShareRequest(ticket.Secret, "browse", Query: query), cancellationToken);
+            var response = await ShareWire.ReadAsync<ShareResponse>(tls, cancellationToken) ?? throw new IOException("Invalid library response.");
+            if (!response.Success) throw new IOException(response.Error);
+            return (response.Tracks ?? throw new IOException("Missing shared tracks."), response.Summary ?? throw new IOException("Missing shared library summary."));
+        }
+    }
+    private async Task<ShareResponse> ReadViewAsync(string operation, string field, TrackQuery query, CancellationToken token)
+    {
+        var (client, tls) = await ConnectAsync(token); using (client) using (tls)
+        {
+            await ShareWire.WriteAsync(tls, new ShareRequest(ticket.Secret, operation, Query: query, Field: field), token);
+            var response = await ShareWire.ReadAsync<ShareResponse>(tls, token) ?? throw new IOException("Invalid shared view response.");
+            if (!response.Success) throw new IOException(response.Error);
+            return response;
+        }
+    }
+    public async Task<IReadOnlyList<string>> GetFacetsAsync(string field, TrackQuery query, CancellationToken token = default) => (await ReadViewAsync("facet", field, query, token)).Values ?? throw new IOException("Missing shared filter values.");
+    public async Task<IReadOnlyDictionary<string, long>> GetGroupsAsync(string field, TrackQuery query, CancellationToken token = default) => (await ReadViewAsync("groups", field, query, token)).Groups ?? throw new IOException("Missing shared group values.");
     public async Task<IReadOnlyList<SharedTrack>> ListAsync(CancellationToken cancellationToken = default)
     {
         var result = new List<SharedTrack>();

@@ -49,6 +49,16 @@ public partial class MainWindow : Window
     Dictionary<string, List<string>> pendingFacetSelections = new(StringComparer.Ordinal);
     static readonly (string Field, string Label)[] FacetOptions = { ("Genre", "Genre"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("Year", "Year"), ("TrackNumber", "Track number"), ("DiscNumber", "Disc number"), ("Rating", "Rating"), ("PlayCount", "Play count"), ("SkipCount", "Skip count"), ("Compilation", "Compilation"), ("Enabled", "Enabled"), ("Kind", "Media kind"), ("DateAdded", "Date added"), ("LastPlayed", "Last played") };
     Settings settings = new();
+    readonly HomeSharingSession sharingSession = new();
+    ShareTicket? remoteTicket; HomeShareClient? remoteClient;
+    readonly Dictionary<long, SharedTrack> remoteRows = new();
+    readonly Dictionary<string, ShareTicket> mountedShares = new(StringComparer.Ordinal);
+    bool RemoteView => remoteClient != null && remoteTicket != null;
+    string? sharedPlaybackPath;
+    long sharedPlaybackId; HomeShareClient? sharedPlaybackClient; TrackQuery? sharedPlaybackQuery;
+    IReadOnlyList<SharedTrack> sharedPlaybackPage = Array.Empty<SharedTrack>(); int sharedPlaybackIndex, sharedPlaybackOffset;
+    sealed record RemoteDrag(ShareTicket Ticket, SharedTrack[] Tracks);
+
     List<Track> page = new(); IReadOnlyList<QueueEntry> queue = Array.Empty<QueueEntry>(); IReadOnlyList<Playlist> playlists = Array.Empty<Playlist>();
     readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
@@ -93,6 +103,7 @@ public partial class MainWindow : Window
             {
                 var counted = playbackTracks.Remove(completion.PlaybackId, out var playbackTrack) && completion.ShouldCountPlay;
                 if (counted) { await Task.Run(() => store.RecordPlay(playbackTrack.TrackId)); await RefreshAsync(); }
+                if (completion.PlaybackId == sharedPlaybackId && sharedPlaybackClient != null) { await AdvanceSharedAsync(1, true); return; }
                 if (player.CurrentPlaybackId == completion.PlaybackId) await AdvanceAsync(1, true);
             }
             catch (Exception e) { Report(e); }
@@ -186,12 +197,15 @@ public partial class MainWindow : Window
         {
             if (version != refreshVersion)
                 return;
-            var data = await Task.Run(() =>
+            var selectedClient = remoteClient;
+        var data = await Task.Run(async () =>
             {
-                var summary = store.GetSummary(q);
-                var tracks = store.QueryTracks(q).ToList();
+                var remotePage = selectedClient == null ? default : await selectedClient.BrowseAsync(q, lifetime.Token);
+                var summary = selectedClient == null ? store.GetSummary(q) : remotePage.Summary;
+                var tracks = selectedClient == null ? store.QueryTracks(q).ToList() : remotePage.Tracks.Select(x => x.Metadata).ToList();
+                var sharedTracks = selectedClient == null ? Array.Empty<SharedTrack>() : remotePage.Tracks.ToArray();
                 var groupColumn = groupField == "Artist" && useAlbumArtists ? "AlbumArtist" : groupField;
-                var groups = groupColumn == "None" ? new Dictionary<string, long>() : store.GetGroupCounts(groupColumn, q);
+                var groups = groupColumn == "None" ? new Dictionary<string, long>() : selectedClient == null ? store.GetGroupCounts(groupColumn, q) : await selectedClient.GetGroupsAsync(groupColumn, q, lifetime.Token);
                 var facets = new Dictionary<string, IReadOnlyList<string>>();
                 var compilationBucketAvailable = false;
                 foreach (var f in facetFields)
@@ -207,16 +221,17 @@ public partial class MainWindow : Window
                         fq.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 0 };
                         var compilationQuery = CopyQuery(fq);
                         compilationQuery.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 1 };
-                        compilationBucketAvailable = store.GetSummary(compilationQuery).Tracks > 0;
+                        compilationBucketAvailable = selectedClient == null ? store.GetSummary(compilationQuery).Tracks > 0 : (await selectedClient.BrowseAsync(compilationQuery, lifetime.Token)).Summary.Tracks > 0;
                     }
-                    facets[f] = store.GetFacets(filterName, fq);
+                    facets[f] = selectedClient == null ? store.GetFacets(filterName, fq) : await selectedClient.GetFacetsAsync(filterName, fq, lifetime.Token);
                 }
-                return (summary, tracks, facets, groups, groupColumn, compilationBucketAvailable);
+                return (summary, tracks, facets, groups, groupColumn, compilationBucketAvailable, sharedTracks);
             });
             if (version != refreshVersion || closing)
                 return;
             total = data.summary.Tracks;
             page = data.tracks;
+            remoteRows.Clear(); foreach (var shared in data.sharedTracks) remoteRows[shared.Id] = shared;
             changing = true;
             try
             {
@@ -248,7 +263,7 @@ public partial class MainWindow : Window
             UpdateSummary();
             PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
-            Notice.Text = p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : p is { IsSmart: false, IsFolder: false } ? "Click Playlist Order to sort, then drag tracks to rearrange this playlist. Click any header to sort." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist.";
+            Notice.Text = RemoteView ? "Shared library is read-only. Drag tracks to your local library or a local playlist to copy them." : p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : p is { IsSmart: false, IsFolder: false } ? "Click Playlist Order to sort, then drag tracks to rearrange this playlist. Click any header to sort." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist.";
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
         }
@@ -257,7 +272,7 @@ public partial class MainWindow : Window
         if (restorePendingSelections) await RefreshAsync();
     }
     static TrackQuery CopyQuery(TrackQuery q) => JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(q))!;
-    string SortViewKey => playlistId.HasValue ? "playlist:" + playlistId.Value.ToString(CultureInfo.InvariantCulture) : "library";
+    string SortViewKey => RemoteView ? "shared:" + remoteTicket!.LibraryId : playlistId.HasValue ? "playlist:" + playlistId.Value.ToString(CultureInfo.InvariantCulture) : "library";
     void RememberViewSort()
     {
         settings.ViewSorts ??= new();
@@ -347,7 +362,7 @@ public partial class MainWindow : Window
     async void AllAudio_Click(object sender, RoutedEventArgs e)
     {
         RememberViewSort();
-        playlistId = null;
+        playlistId = null; remoteTicket = null; remoteClient = null; remoteRows.Clear();
         changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem selectedNode) selectedNode.IsSelected = false; changing = false;
         ViewTitle.Text = settings.LibraryName;
         offset = 0;
@@ -364,7 +379,7 @@ public partial class MainWindow : Window
             if (p.IsFolder)
                 return;
             RememberViewSort();
-            playlistId = p.Id;
+            playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear();
             ViewTitle.Text = p.Name;
             offset = 0;
             RestoreViewSort();
@@ -657,9 +672,22 @@ public partial class MainWindow : Window
     }
     void HomeSharing_Click(object sender, RoutedEventArgs e)
     {
-        var window = new HomeSharingWindow(this, store, settings.MediaRoot);
+        sharingSession.LibraryName = settings.LibraryName;
+        var window = new HomeSharingWindow(this, store, settings.MediaRoot, sharingSession);
+        window.Connected += MountSharedLibrary;
         window.Closed += async (_, _) => { if (window.Imported && !closing) { await ReloadPlaylistsAsync(); await RefreshAsync(); } };
         window.Show();
+    }
+    void MountSharedLibrary(ShareTicket ticket)
+    {
+            mountedShares[ticket.LibraryId] = ticket;
+            SharedLibrariesPanel.Children.Clear();
+            foreach (var entry in mountedShares.Values)
+            {
+                var button = new Button { Content = $"⌂  {(string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName)}", HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "Browse shared library (read-only)" };
+                button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
+                SharedLibrariesPanel.Children.Add(button);
+            }
     }
     async void ImportXml_Click(object sender, RoutedEventArgs e)
     {
@@ -873,6 +901,7 @@ public partial class MainWindow : Window
     }
     async void AddToPlaylist_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var selection = Selection();
         if (selection.Count == 0)
             return;
@@ -898,6 +927,7 @@ public partial class MainWindow : Window
     }
     async void RemoveFromLibrary_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var selected = Selection().GroupBy(t => t.Id).Select(g => g.First()).ToArray();
         if (selected.Length == 0) return;
         var choices = new[] { "Remove from library; keep audio files", "Remove from library and delete audio files" };
@@ -938,6 +968,7 @@ public partial class MainWindow : Window
     }
     async void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         if (playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
             return;
         var positions = Selection().Where(t => t.PlaylistPosition.HasValue).Select(t => t.PlaylistPosition!.Value).ToArray();
@@ -1013,7 +1044,9 @@ public partial class MainWindow : Window
         if (Math.Abs(point.X - trackDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - trackDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         var selected = Selection(); trackDragRow = null; deferredTrackClick = false;
         if (selected.Count == 0) return;
-        var data = new DataObject(); data.SetData("WBTunesTracks", selected.Select(t => t.Id).ToArray());
+        var data = new DataObject();
+        if (RemoteView) { var items = selected.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray(); if (items.Length == 0) return; data.SetData("WBTunesRemoteTracks", new RemoteDrag(remoteTicket!, items)); }
+        else data.SetData("WBTunesTracks", selected.Select(t => t.Id).ToArray());
         if (playlistId.HasValue && selected.All(t => t.PlaylistPosition.HasValue))
             data.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
         using var preview = new TrackDragPreview(this, selected);
@@ -1044,7 +1077,7 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop))
         {
-            e.Effects = !busy && (!playlistId.HasValue || playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart)) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Effects = !busy && !RemoteView && (!playlistId.HasValue || playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart)) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true; return;
         }
         var regular = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
@@ -1059,6 +1092,7 @@ public partial class MainWindow : Window
         ClearDropMarker();
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
+            if (RemoteView) { e.Handled = true; return; }
             var targetPlaylistId = playlistId;
             e.Handled = true;
             if (!targetPlaylistId.HasValue || playlists.Any(p => p.Id == targetPlaylistId && !p.IsFolder && !p.IsSmart)) await ImportDroppedAudioAsync(paths, targetPlaylistId);
@@ -1088,6 +1122,7 @@ public partial class MainWindow : Window
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
         if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
+        else if (e.Data.GetDataPresent("WBTunesRemoteTracks")) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else e.Effects = DragDropEffects.None;
         if (e.Effects != DragDropEffects.None && node != null) ShowDropMarker(node, false); else ClearDropMarker();
@@ -1108,6 +1143,8 @@ public partial class MainWindow : Window
                 var folderId = (node?.Tag as Playlist)?.Id;
                 await Task.Run(() => store.MovePlaylistToFolder(movedId, folderId)); await ReloadPlaylistsAsync(); e.Handled = true;
             }
+            else if (e.Data.GetData("WBTunesRemoteTracks") is RemoteDrag remote && node?.Tag is Playlist { IsFolder: false, IsSmart: false } destination)
+            { e.Handled = true; await ImportRemoteAsync(remote, destination.Id); }
             else if (e.Data.GetData("WBTunesTracks") is long[] ids && node?.Tag is Playlist p && !p.IsFolder && !p.IsSmart)
             {
                 await Task.Run(() => store.AddToPlaylist(p.Id, ids)); await ReloadPlaylistsAsync(); e.Handled = true;
@@ -1117,13 +1154,31 @@ public partial class MainWindow : Window
     }
     void Library_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !busy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = !busy && (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent("WBTunesRemoteTracks")) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
     async void Library_Drop(object sender, DragEventArgs e)
     {
+        if (e.Data.GetData("WBTunesRemoteTracks") is RemoteDrag remote) { e.Handled = true; await ImportRemoteAsync(remote, null); return; }
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
         e.Handled = true; await ImportDroppedAudioAsync(paths, null);
+    }
+    async Task ImportRemoteAsync(RemoteDrag drag, long? playlist)
+    {
+        await RunJob("Copying shared audio…", async () =>
+        {
+            var service = new HomeShareImportService(store, new HomeShareClient(drag.Ticket), drag.Ticket, jobMediaRoot, Path.Combine(App.DataDirectory, "Share Staging"), Path.Combine(App.DataDirectory, "journals"));
+            int copied = 0, existing = 0, failed = 0; var errors = new List<string>(); var token = JobToken;
+            foreach (var item in drag.Tracks)
+            {
+                token.ThrowIfCancellationRequested(); SetJobProgress("Copy shared audio", $"Copying {item.Metadata.Title}", copied + existing + failed, drag.Tracks.Length);
+                try { var result = await Task.Run(() => service.ImportAsync(item, playlist, token), token); if (result.AlreadyImported) existing++; else copied++; }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { failed++; errors.Add($"{item.Metadata.Title}: {ex.Message}"); }
+            }
+            if (failed > 0) { var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir); var log = Path.Combine(dir, $"share-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, errors); MessageBox.Show(this, $"Copied {copied:N0}, reused {existing:N0}, failed {failed:N0}.\n\nFailure log: {log}", "Home Sharing"); }
+            else Status.Text = $"Copied {copied:N0} tracks; reused {existing:N0}.";
+        });
     }
     async Task ImportDroppedAudioAsync(string[] paths, long? targetPlaylist)
     {
@@ -1152,6 +1207,7 @@ public partial class MainWindow : Window
     }
     async void Edit_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var tracks = Selection();
         if (tracks.Count == 0)
             return;
@@ -1201,6 +1257,7 @@ public partial class MainWindow : Window
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
     async void Artwork_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var tracks = Selection();
         if (tracks.Count == 0) return;
         byte[]? existing = null;
@@ -1219,6 +1276,7 @@ public partial class MainWindow : Window
     }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var selection = Selection();
         if (selection.Count == 0)
         {
@@ -1268,6 +1326,7 @@ public partial class MainWindow : Window
     static OrganizeTrack ToOrganize(Track t) => new(t.Id, t.Location, t.Title, t.Artist, t.Album, t.AlbumArtist, t.TrackNumber, t.DiscNumber, t.Compilation);
     async void Organize_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var tracks = Selection();
         if (tracks.Count == 0)
         {
@@ -1326,7 +1385,7 @@ public partial class MainWindow : Window
         var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory);
         if (dialog.ShowDialog() != true) return;
         LibraryRootButton.Content = $"♫   {settings.LibraryName}";
-        if (playlistId == null) ViewTitle.Text = settings.LibraryName;
+        if (playlistId == null && !RemoteView) ViewTitle.Text = settings.LibraryName;
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
         VolumeBar.Value = settings.Volume; UpdateMute();
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
@@ -1352,6 +1411,7 @@ public partial class MainWindow : Window
     }
     void Reveal_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var t = Selection().FirstOrDefault();
         if (t != null && File.Exists(t.Location))
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
@@ -1364,6 +1424,16 @@ public partial class MainWindow : Window
     }
     async Task PlaySelectionAsync()
     {
+        if (RemoteView)
+        {
+            var track = Selection().FirstOrDefault();
+            if (track == null || !remoteRows.ContainsKey(track.Id)) return;
+            sharedPlaybackClient = remoteClient; sharedPlaybackQuery = Query(); sharedPlaybackOffset = offset;
+            sharedPlaybackPage = page.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray();
+            sharedPlaybackIndex = Array.FindIndex(sharedPlaybackPage.ToArray(), item => item.Id == track.Id);
+            await PlaySharedTrackAsync(); return;
+        }
+        sharedPlaybackClient = null; sharedPlaybackId = 0;
         var selected = Selection().FirstOrDefault();
         if (selected == null)
             return;
@@ -1382,6 +1452,47 @@ public partial class MainWindow : Window
                 break;
             }
         await PlayAvailableFromCurrentAsync();
+    }
+    async Task PlaySharedTrackAsync()
+    {
+        if (sharedPlaybackClient == null || sharedPlaybackIndex < 0 || sharedPlaybackIndex >= sharedPlaybackPage.Count) return;
+        var remote = sharedPlaybackPage[sharedPlaybackIndex]; var track = remote.Metadata; var extension = remote.Extension.ToLowerInvariant();
+        if (!new[] { ".mp3", ".mp2", ".m4a", ".m4b", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus", ".wma", ".ape", ".wv", ".mpc", ".mka", ".ac3" }.Contains(extension)) { Status.Text = "Unsupported shared audio format."; return; }
+        var remoteRequest = ++playRequest; var client = sharedPlaybackClient;
+        var dir = Path.Combine(App.DataDirectory, "Share Playback"); Directory.CreateDirectory(dir);
+        var temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + extension);
+        try
+        {
+            Status.Text = "Loading shared audio for playback…";
+            await client.DownloadAsync(remote, temp, lifetime.Token);
+            if (remoteRequest != playRequest || closing) { File.Delete(temp); return; }
+            player.Stop(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } }
+            sharedPlaybackPath = temp; queue = Array.Empty<QueueEntry>(); queueIndex = -1; current = track;
+            NowTitle.Text = track.Title; NowArtist.Text = $"{track.Artist} · {track.Album}";
+            byte[]? artwork = null; try { artwork = await Task.Run(() => AudioTagWriter.ReadArtwork(temp)); } catch { }
+            if (remoteRequest != playRequest || closing) { try { File.Delete(temp); } catch (IOException) { } return; }
+            SetPlayerArtwork(artwork);
+            sharedPlaybackId = await player.PlayIdentifiedAsync(temp, lifetime.Token, track.DurationMs > 0 ? TimeSpan.FromMilliseconds(track.DurationMs) : null);
+            Status.Text = "Playing from shared library.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { } Status.Text = $"Could not play shared audio: {ex.Message}"; }
+    }
+    async Task AdvanceSharedAsync(int step, bool ended = false)
+    {
+        if (sharedPlaybackClient == null || sharedPlaybackQuery == null) return;
+        if (ended && Repeat.IsChecked == true) { await PlaySharedTrackAsync(); return; }
+        if (Shuffle.IsChecked == true && sharedPlaybackPage.Count > 1) sharedPlaybackIndex = (sharedPlaybackIndex + Random.Shared.Next(1, sharedPlaybackPage.Count)) % sharedPlaybackPage.Count;
+        else sharedPlaybackIndex += step;
+        if (sharedPlaybackIndex < 0 || sharedPlaybackIndex >= sharedPlaybackPage.Count)
+        {
+            var nextOffset = sharedPlaybackOffset + (step > 0 ? PageSize : -PageSize);
+            if (nextOffset < 0 || step > 0 && sharedPlaybackPage.Count < PageSize) { current = null; player.Stop(); Status.Text = "Shared playback finished."; return; }
+            var q = CopyQuery(sharedPlaybackQuery); q.Offset = nextOffset; q.Limit = PageSize;
+            var result = await sharedPlaybackClient.BrowseAsync(q, lifetime.Token);
+            if (result.Tracks.Count == 0) { current = null; player.Stop(); Status.Text = "Shared playback finished."; return; }
+            sharedPlaybackPage = result.Tracks; sharedPlaybackOffset = nextOffset; sharedPlaybackIndex = step > 0 ? 0 : sharedPlaybackPage.Count - 1;
+        }
+        await PlaySharedTrackAsync();
     }
     async Task PlayCurrentAsync()
     {
@@ -1475,9 +1586,9 @@ public partial class MainWindow : Window
         if (player.Position.TotalSeconds > 3)
             player.Seek(TimeSpan.Zero);
         else
-            await AdvanceAsync(-1);
+            if (sharedPlaybackClient != null) await AdvanceSharedAsync(-1); else await AdvanceAsync(-1);
     }
-    async void NextTrack_Click(object sender, RoutedEventArgs e) => await AdvanceAsync(1);
+    async void NextTrack_Click(object sender, RoutedEventArgs e) { if (sharedPlaybackClient != null) await AdvanceSharedAsync(1); else await AdvanceAsync(1); }
     async void Pause_Click(object sender, RoutedEventArgs e)
     {
         if (player.WantsPlayback)
@@ -1491,7 +1602,7 @@ public partial class MainWindow : Window
     void Stop_Click(object sender, RoutedEventArgs e)
     {
         playRequest++;
-        current = null;
+        sharedPlaybackClient = null; sharedPlaybackId = 0; current = null;
         player.Stop(); PauseButton.Content = "▶"; SetPlayerArtwork(null);
         NowTitle.Text = "Nothing playing";
         NowArtist.Text = "Select a track to start listening";
@@ -1603,7 +1714,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { MessageBox.Show(this, $"The library database was saved, but its XML could not be updated:\n{ex.Message}", "Library XML", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally
         {
-            xmlMonitor?.Dispose(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); SaveViewSettings(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); sharingSession.Dispose(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");

@@ -60,6 +60,11 @@ try
         var remote = new HomeShareClient(ticket);
         var shared = await remote.ListAsync();
         Check(shared.Count == 1 && shared[0].Metadata.Location == "" && shared[0].Metadata.Title == track.Title, "Home Sharing lists metadata without exposing source paths");
+        var browsed = await remote.BrowseAsync(new TrackQuery { Search = "Integration", SortBy = "Album", Limit = 500 });
+        Check(browsed.Summary.Tracks == 1 && browsed.Tracks.Count == 1 && browsed.Tracks[0].Metadata.Location == "", "Read-only shared browsing returns matching metadata without exposing paths");
+        var genres = await remote.GetFacetsAsync("Artist", new TrackQuery());
+        var groups = await remote.GetGroupsAsync("Album", new TrackQuery());
+        Check(genres.Contains("Integration Artist") && groups.ContainsKey("Integration Album"), "Shared library exposes browser facets and group counts");
         var received = Path.Combine(root, "received.m4a");
         await remote.DownloadAsync(shared[0], received);
         Check(SHA256.HashData(await File.ReadAllBytesAsync(received)).SequenceEqual(SHA256.HashData(await File.ReadAllBytesAsync(output))), "Home Sharing transfers and verifies audio over pinned TLS");
@@ -69,6 +74,15 @@ try
         var receivedTrack = shared[0].Metadata; receivedTrack.Location = received;
         receiver.AddSharedTrack(ticket.LibraryId, shared[0].Id, receivedTrack);
         Check(receiver.HasSharedTrack(ticket.LibraryId, shared[0].Id) && receiver.CountTracks() == 1, "Home Sharing remembers copied track identity");
+        var localPlaylist = receiver.CreatePlaylist("Shared imports");
+        var shareImport = new HomeShareImportService(receiver, remote, ticket, Path.Combine(root, "share-managed"), Path.Combine(root, "share-staging"), Path.Combine(root, "share-journals"));
+        var reusedShare = await shareImport.ImportAsync(shared[0], localPlaylist);
+        Check(reusedShare.AlreadyImported && reusedShare.LocalTrackId == receiver.FindSharedTrackId(ticket.LibraryId, shared[0].Id) && receiver.CountTracks(new() { PlaylistId = localPlaylist }) == 1, "Shared imports reuse the existing local track and add it to a playlist");
+        var newReceiver = new LibraryStore(Path.Combine(root, "receiver-new.db")); var newPlaylist = newReceiver.CreatePlaylist("Incoming");
+        var newImport = new HomeShareImportService(newReceiver, remote, ticket, Path.Combine(root, "share-managed-new"), Path.Combine(root, "share-staging-new"), Path.Combine(root, "share-journals-new"));
+        var copiedShare = await newImport.ImportAsync(shared[0], newPlaylist);
+        Check(!copiedShare.AlreadyImported && newReceiver.CountTracks() == 1 && newReceiver.CountTracks(new() { PlaylistId = newPlaylist }) == 1 && File.Exists(newReceiver.GetTrack(copiedShare.LocalTrackId)!.Location) && File.Exists(output), "Shared audio imports into a local playlist without altering the remote file");
+
         try { await new HomeShareClient(ticket with { Secret = "wrong" }).ListAsync(); throw new Exception("Bad secret accepted"); }
         catch (IOException) { Check(true, "Home Sharing rejects incorrect pairing secrets"); }
         try { await new HomeShareClient(ticket with { Fingerprint = new string('0', 64) }).ListAsync(); throw new Exception("Bad certificate accepted"); }

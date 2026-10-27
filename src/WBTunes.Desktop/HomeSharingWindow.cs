@@ -27,13 +27,19 @@ internal sealed class HomeSharingWindow : Window
     private readonly Button connect = new() { Content = "Connect", Margin = new Thickness(0, 8, 8, 0), Padding = new Thickness(10, 4, 10, 4) };
     private readonly Button copy = new() { Content = "Copy selected to library", Margin = new Thickness(0, 8, 8, 0), Padding = new Thickness(10, 4, 10, 4), IsEnabled = false };
     private readonly CancellationTokenSource closing = new();
-    private HomeShareServer? server;
+    private HomeSharingSession session;
+    private readonly bool ownsSession;
     private HomeShareClient? client;
     private ShareTicket? ticket;
     public bool Imported { get; private set; }
+    public event Action<ShareTicket>? Connected;
+    bool announced;
 
-    public HomeSharingWindow(Window owner, LibraryStore library, string managedRoot)
+    public HomeSharingWindow(Window owner, LibraryStore library, string managedRoot) : this(owner, library, managedRoot, new HomeSharingSession(), true) { }
+    public HomeSharingWindow(Window owner, LibraryStore library, string managedRoot, HomeSharingSession sharedSession) : this(owner, library, managedRoot, sharedSession, false) { }
+    private HomeSharingWindow(Window owner, LibraryStore library, string managedRoot, HomeSharingSession sharedSession, bool ownSession)
     {
+        session = sharedSession; ownsSession = ownSession;
         Owner = owner; Title = "Home Sharing"; Width = 850; Height = 620; MinWidth = 600; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         store = library; mediaRoot = managedRoot;
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
@@ -50,13 +56,12 @@ internal sealed class HomeSharingWindow : Window
                 if (addresses.Length == 0) throw new IOException("No local IPv4 network address was found.");
                 var address = addresses.Length == 1 ? addresses[0] : Dialogs.Choose(this, "Choose network", "Choose the address reachable by the other computer", addresses);
                 if (address == null) return;
-                server = new HomeShareServer(store); var bytes = JsonSerializer.SerializeToUtf8Bytes(server.Ticket(address));
-                code.Text = Convert.ToBase64String(bytes); start.IsEnabled = false; stop.IsEnabled = true;
+                session.Start(store, address); code.Text = session.Code; start.IsEnabled = false; stop.IsEnabled = true;
                 status.Text = "Sharing is on. Give the connection code only to someone you trust; allow WBTunes through Windows Firewall on private networks if prompted.";
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Home Sharing"); }
         };
-        stop.Click += (_, _) => { server?.Dispose(); server = null; start.IsEnabled = true; stop.IsEnabled = false; code.Clear(); status.Text = "Sharing stopped."; };
+        stop.Click += (_, _) => { session.Stop(); start.IsEnabled = true; stop.IsEnabled = false; code.Clear(); status.Text = "Sharing stopped."; };
         header.Children.Add(new TextBlock { Text = "Connection code — paste the code from the sharing computer here", Margin = new Thickness(0, 2, 0, 4) }); header.Children.Add(code);
         var copyCode = new Button { Content = "Copy connection code", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
         var codeButtons = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(codeButtons);
@@ -74,12 +79,13 @@ internal sealed class HomeSharingWindow : Window
         grid.Columns.Add(new GridViewColumn { Header = "Artist", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Artist"), Width = 190 });
         grid.Columns.Add(new GridViewColumn { Header = "Album", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Album"), Width = 200 }); tracks.View = grid; panel.Children.Add(tracks);
         connect.Click += Connect_Click; copy.Click += Copy_Click;
-        Closed += (_, _) => { closing.Cancel(); server?.Dispose(); };
+        if (session.IsSharing) { code.Text = session.Code; start.IsEnabled = false; stop.IsEnabled = true; status.Text = "Sharing is on; WBTunes can remain open while the other computer connects."; }
+        Closed += (_, _) => { closing.Cancel(); if (ownsSession) session.Dispose(); };
     }
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
         connect.IsEnabled = false; copy.IsEnabled = false; search.IsEnabled = false; find.IsEnabled = false;
-        client = null; ticket = null; tracks.ItemsSource = null; previous.IsEnabled = false; next.IsEnabled = false;
+        client = null; ticket = null; announced = false; tracks.ItemsSource = null; previous.IsEnabled = false; next.IsEnabled = false;
         try
         {
             ticket = HomeShareCode.Parse(code.Text);
@@ -96,6 +102,7 @@ internal sealed class HomeSharingWindow : Window
         {
             status.Text = "Loading shared library…";
             var result = await client.ListPageAsync(offset, search.Text.Trim(), closing.Token);
+            if (!announced && ticket != null) { announced = true; Connected?.Invoke(ticket); }
             tracks.ItemsSource = result; search.IsEnabled = true; find.IsEnabled = true; copy.IsEnabled = result.Count > 0; previous.IsEnabled = offset > 0; next.IsEnabled = result.Count == 500;
             status.Text = $"Connected: showing {offset + (result.Count > 0 ? 1 : 0):N0}–{offset + result.Count:N0}. Select tracks to copy.";
         }
@@ -155,3 +162,19 @@ internal sealed class HomeSharingWindow : Window
     }
 }
 
+
+internal sealed class HomeSharingSession : IDisposable
+{
+    private HomeShareServer? server;
+    public string Code { get; private set; } = "";
+    public string LibraryName { get; set; } = "";
+    public bool IsSharing => server != null;
+    public void Start(LibraryStore store, string address)
+    {
+        if (server != null) throw new InvalidOperationException("This library is already being shared.");
+        server = new HomeShareServer(store, LibraryName);
+        Code = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(server.Ticket(address)));
+    }
+    public void Stop() { server?.Dispose(); server = null; Code = ""; }
+    public void Dispose() => Stop();
+}

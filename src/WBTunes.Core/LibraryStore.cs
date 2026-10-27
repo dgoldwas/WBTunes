@@ -718,13 +718,14 @@ public sealed partial class LibraryStore
         cmd.CommandText = "SELECT 1 FROM tracks WHERE location=$path COLLATE NOCASE LIMIT 1";
         cmd.Parameters.AddWithValue("$path", Path.GetFullPath(path)); return cmd.ExecuteScalar() != null;
     }
-    public bool HasSharedTrack(string remoteLibraryId, long remoteTrackId)
+    public long? FindSharedTrackId(string remoteLibraryId, long remoteTrackId)
     {
         using var c = Open(); using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT 1 FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
+        cmd.CommandText = "SELECT track_id FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
         cmd.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); cmd.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture));
-        return cmd.ExecuteScalar() != null;
+        return cmd.ExecuteScalar() is long id ? id : null;
     }
+    public bool HasSharedTrack(string remoteLibraryId, long remoteTrackId) => FindSharedTrackId(remoteLibraryId, remoteTrackId).HasValue;
     public long AddSharedTrack(string remoteLibraryId, long remoteTrackId, Track track)
     {
         using var c = Open(); using var tx = c.BeginTransaction();

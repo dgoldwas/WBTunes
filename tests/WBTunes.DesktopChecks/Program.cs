@@ -199,6 +199,45 @@ internal static class Program
                 var sharingButtons = Descendants(sharing).OfType<Button>().ToArray();
                 if (!sharingButtons.Any(b => Equals(b.Content, "Paste connection code")) || sharingButtons.Single(b => Equals(b.Content, "Search")).IsEnabled) throw new Exception("Home Sharing paste button or initial search state is incorrect");
                 sharing.Close(); Console.WriteLine("PASS Home Sharing has a dedicated paste button and disables search until connected");
+                var sharedSession = windowType.GetField("sharingSession", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                var sessionType = sharedSession.GetType();
+                sessionType.GetMethod("Start")!.Invoke(sharedSession, new object[] { sharingStore, "127.0.0.1" });
+                var shareCode = (string)sessionType.GetProperty("Code")!.GetValue(sharedSession)!;
+                var shareDialog = (Window)Activator.CreateInstance(sharingType, window, sharingStore, currentSettings.MediaRoot, sharedSession)!;
+                shareDialog.ShowActivated = false; shareDialog.Opacity = 0; shareDialog.ShowInTaskbar = false; shareDialog.Show(); shareDialog.Close();
+                await new HomeShareClient(HomeShareCode.Parse(shareCode)).ListPageAsync(0);
+                sessionType.GetMethod("Stop")!.Invoke(sharedSession, null);
+                Console.WriteLine("PASS Sharing remains active after its setup window closes");
+                var sampleFile = System.IO.Path.Combine(App.DataDirectory, "shared-test.mp3"); System.IO.File.WriteAllText(sampleFile, "fixture");
+                var sampleId = sharingStore.AddTrack(new WBTunes.Core.Track { Title = "Remote fixture", Artist = "Remote artist", Album = "Remote album", Location = sampleFile });
+                using (var server = new HomeShareServer(sharingStore))
+                {
+                    var ticket = server.Ticket("127.0.0.1");
+                    windowType.GetMethod("MountSharedLibrary", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { ticket });
+                    var sharedPanel = (StackPanel)window.FindName("SharedLibrariesPanel");
+                    var sharedButton = sharedPanel.Children.OfType<Button>().Single();
+                    sharedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    for (var retry = 0; retry < 50 && !grid.Items.OfType<MainWindow.TrackRow>().Any(r => r.Title == "Remote fixture"); retry++) await Task.Delay(100);
+                    var remoteRow = grid.Items.OfType<MainWindow.TrackRow>().FirstOrDefault(r => r.Title == "Remote fixture") ?? throw new Exception("Shared track did not appear in the mounted library");
+                    grid.SelectedItems.Add(remoteRow);
+                    windowType.GetMethod("RemoveFromLibrary_Click", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, new RoutedEventArgs() });
+                    if (sharingStore.GetTrack(sampleId) == null) throw new Exception("Read-only shared view removed a local track with the same ID");
+                    var sharedRows = (Dictionary<long, SharedTrack>)windowType.GetField("remoteRows", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                    var remoteDragType = windowType.GetNestedType("RemoteDrag", BindingFlags.NonPublic)!;
+                    var drag = Activator.CreateInstance(remoteDragType, ticket, new[] { sharedRows[sampleId] })!;
+                    var dragPayload = new DataObject(); dragPayload.SetData("WBTunesRemoteTracks", drag);
+                    DragEventArgs RemoteDragArgs(DependencyObject target) { var arg = (DragEventArgs)dragConstructor.Invoke(new object[] { dragPayload, DragDropKeyStates.LeftMouseButton, DragDropEffects.Copy, target, new Point() }); arg.RoutedEvent = DragDrop.DragOverEvent; arg.Source = target; return arg; }
+                    var localTarget = (Button)window.FindName("LibraryRootButton"); var remoteLibraryDrop = RemoteDragArgs(localTarget);
+                    windowType.GetMethod("Library_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, remoteLibraryDrop });
+                    var remotePlaylistDrop = RemoteDragArgs(Node(playlistA)); windowType.GetMethod("Playlist_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { tree, remotePlaylistDrop });
+                    if (remoteLibraryDrop.Effects != DragDropEffects.Copy || remotePlaylistDrop.Effects != DragDropEffects.Copy) throw new Exception("Remote tracks cannot be dragged to local targets");
+                    var previousRoot = currentSettings.MediaRoot; currentSettings.MediaRoot = System.IO.Path.Combine(App.DataDirectory, "shared-test-managed");
+                    await (Task)windowType.GetMethod("ImportRemoteAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object?[] { drag, playlistA })!;
+                    if (!sharingStore.HasSharedTrack(ticket.LibraryId, sampleId) || sharingStore.CountTracks(new TrackQuery { PlaylistId = playlistA }) != 1 || !System.IO.File.Exists(sampleFile)) throw new Exception("Remote drop did not copy into local playlist or changed source");
+                    currentSettings.MediaRoot = previousRoot;
+                    Console.WriteLine("PASS Shared library mounts, blocks deletion, and copies remote tracks to a local playlist");
+                    var libraryButton = (Button)window.FindName("LibraryRootButton"); libraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(300);
+                }
                 var type = typeof(MainWindow);
                 var job = type.GetMethod("RunJob", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 var report = type.GetMethod("SetJobProgress", BindingFlags.NonPublic | BindingFlags.Instance)!;

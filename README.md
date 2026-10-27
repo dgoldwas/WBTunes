@@ -1,10 +1,10 @@
-# WBTunes 0.3.36 — Windows development preview
+# WBTunes 0.3.37 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.36-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.37-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
 
@@ -62,14 +62,14 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.36-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
+Run `artifacts/WBTunes-0.3.37-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 
 
 ## Home Sharing (preview)
 
-Install and open WBTunes on both computers. On the computer with the music, choose **File > Home Sharing**, select **Start sharing this library**, and copy its connection code. Keep that window open while sharing. Give the code only to someone you trust. On the other computer, open **File > Home Sharing**, paste the code and select **Connect**. Select tracks in the shared library and choose **Copy selected to library**. Copies are verified and organized in your managed media folder; repeated copies from the same library are skipped. If Windows Firewall asks, allow access on private networks. Both computers must be reachable on the same local network; this preview uses a connection code rather than automatic discovery. The code is valid only while that sharing session remains open.
+Install this version of WBTunes on both computers. On the computer with the music, choose **File > Home Sharing**, select **Start sharing this library**, and copy its connection code. WBTunes must remain open while sharing, but the setup window can close. Give the code only to someone you trust. On the other computer, open **File > Home Sharing**, paste the code and select **Connect**. The shared library appears below the local library in the sidebar. Select it to browse, filter, sort, and play its tracks without changing the shared library. Drag tracks onto the local library or a regular local playlist to copy them into the managed music folder. Copies are verified; an already imported track is reused when added to another playlist. Shared playlist folders are not currently displayed in the sidebar. If Windows Firewall asks, allow access on private networks. Both computers must be reachable on the same local network. This preview uses a connection code rather than automatic discovery; the code is valid only while that sharing session remains active.
 
 Connections use TLS with a certificate fingerprint contained in the connection code. Treat the entire code as a password and share it through a trusted channel. The preview has been tested on one computer using a local network connection; separate-computer and firewall behavior still need verification.
 

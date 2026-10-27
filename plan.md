@@ -181,3 +181,7 @@ Acceptance: fast predictable interaction at full scale, correct cross-page group
 Begin with Milestone 1 acceptance and migration comparison, then implement the actual imported smart rules and recoverable ongoing folder management. Those two areas are the clearest blockers to retiring iTunes for this user's workflow. Use measured usability findings to choose the next browsing improvements.
 
 Do not delete iTunes, its library, or the original audio as part of the handoff. Do not start any further development after the requested push-and-hold checkpoint until the user responds.
+
+## Follow-up note: multiple-track artwork
+
+When editing multiple selected audio tracks, show their artwork in Edit Details if every selected track has the same embedded artwork. Preserve the mixed-artwork state when they differ, and do not change any files unless the user explicitly edits artwork.
