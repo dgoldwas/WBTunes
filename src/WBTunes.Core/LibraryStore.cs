@@ -869,6 +869,56 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$id", id);
         cmd.ExecuteNonQuery();
     }
+    public void MovePlaylistToFolder(long playlistId, long? folderId)
+    {
+        using var c = Open(); using var tx = c.BeginTransaction();
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "SELECT id,library_id,persistent_id,parent_persistent_id,is_folder FROM playlists";
+        var entries = new List<(long Id, string Library, string Persistent, string Parent, bool Folder)>();
+        using (var r = cmd.ExecuteReader()) while (r.Read()) entries.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4) != 0));
+        var moving = entries.FirstOrDefault(p => p.Id == playlistId);
+        if (moving.Id == 0) throw new ArgumentException("Playlist no longer exists.");
+        var target = folderId.HasValue ? entries.FirstOrDefault(p => p.Id == folderId.Value) : default;
+        if (folderId.HasValue && (target.Id == 0 || !target.Folder)) throw new InvalidOperationException("Choose a playlist folder.");
+        if (folderId.HasValue)
+        {
+            var matches = entries.Where(p => p.Folder && p.Persistent == target.Persistent && p.Id != moving.Id).ToArray();
+            var resolved = matches.FirstOrDefault(p => p.Library == moving.Library);
+            if (resolved.Id == 0 && matches.Length == 1) resolved = matches[0];
+            if (resolved.Id != target.Id) throw new InvalidOperationException("This folder has an ambiguous imported identity.");
+            var seen = new HashSet<long> { moving.Id };
+            var parent = target;
+            while (parent.Id != 0)
+            {
+                if (!seen.Add(parent.Id)) throw new InvalidOperationException("A folder cannot be moved inside itself or its descendants.");
+                var parents = entries.Where(p => p.Folder && p.Persistent == parent.Parent && p.Id != parent.Id).ToArray();
+                var next = parents.FirstOrDefault(p => p.Library == parent.Library);
+                parent = next.Id != 0 ? next : parents.Length == 1 ? parents[0] : default;
+            }
+        }
+        cmd.CommandText = "UPDATE playlists SET parent_persistent_id=$parent,locally_edited=1 WHERE id=$id";
+        cmd.Parameters.AddWithValue("$parent", folderId.HasValue ? target.Persistent : ""); cmd.Parameters.AddWithValue("$id", playlistId); cmd.ExecuteNonQuery(); tx.Commit();
+    }
+    public void ReorderPlaylistItems(long playlistId, IReadOnlyCollection<long> positions, long targetPosition, bool after)
+    {
+        if (positions.Count == 0) return;
+        using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "SELECT is_folder OR is_smart FROM playlists WHERE id=$p"; cmd.Parameters.AddWithValue("$p", playlistId);
+        if (cmd.ExecuteScalar() is not long valid || valid != 0) throw new InvalidOperationException("Choose a regular playlist.");
+        cmd.CommandText = "SELECT position,track_id FROM playlist_items WHERE playlist_id=$p ORDER BY position";
+        var all = new List<(long Position, long TrackId)>(); using (var reader = cmd.ExecuteReader()) while (reader.Read()) all.Add((reader.GetInt64(0), reader.GetInt64(1)));
+        var selected = positions.ToHashSet(); var moved = all.Where(x => selected.Contains(x.Position)).ToList();
+        if (moved.Count != selected.Count || !all.Any(x => x.Position == targetPosition)) throw new InvalidOperationException("Playlist order changed; refresh and try again.");
+        if (selected.Contains(targetPosition)) { tx.Commit(); return; }
+        all.RemoveAll(x => selected.Contains(x.Position));
+        var insertion = all.FindIndex(x => x.Position == targetPosition) + (after ? 1 : 0);
+        all.InsertRange(insertion, moved);
+        cmd.CommandText = "DELETE FROM playlist_items WHERE playlist_id=$p"; cmd.ExecuteNonQuery();
+        cmd.CommandText = "INSERT INTO playlist_items(playlist_id,position,track_id) VALUES($p,$position,$track)";
+        cmd.Parameters.AddWithValue("$position", 0L); cmd.Parameters.AddWithValue("$track", 0L); cmd.Prepare();
+        for (var index = 0; index < all.Count; index++) { cmd.Parameters["$position"].Value = index; cmd.Parameters["$track"].Value = all[index].TrackId; cmd.ExecuteNonQuery(); }
+        cmd.Parameters.Clear(); cmd.CommandText = "UPDATE playlists SET locally_edited=1 WHERE id=$p"; cmd.Parameters.AddWithValue("$p", playlistId); cmd.ExecuteNonQuery(); tx.Commit();
+    }
     public void AddToPlaylist(long playlistId, IEnumerable<long> trackIds)
     {
         using var c = Open();

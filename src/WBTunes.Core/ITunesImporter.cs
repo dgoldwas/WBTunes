@@ -303,7 +303,7 @@ public sealed partial class LibraryStore
         VALUES($lib,$pid,$name,$parent,$folder,$smart,$raw,$rules)
         ON CONFLICT(library_id,persistent_id) DO UPDATE SET
         name=CASE WHEN playlists.locally_edited=0 THEN excluded.name ELSE playlists.name END,
-        parent_persistent_id=excluded.parent_persistent_id,is_folder=excluded.is_folder,is_smart=excluded.is_smart,raw_metadata=excluded.raw_metadata,
+        parent_persistent_id=CASE WHEN playlists.locally_edited=0 THEN excluded.parent_persistent_id ELSE playlists.parent_persistent_id END,is_folder=excluded.is_folder,is_smart=excluded.is_smart,raw_metadata=excluded.raw_metadata,
         smart_rules_json=CASE WHEN playlists.locally_edited=0 THEN excluded.smart_rules_json ELSE playlists.smart_rules_json END
         RETURNING id,locally_edited;
         """;

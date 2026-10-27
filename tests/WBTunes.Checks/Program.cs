@@ -101,6 +101,17 @@ try
     Check(store.CountTracks() == 2, "Importing another library with the same file locations reuses existing tracks");
     store.ImportXml(otherLibraryPath);
     Check(store.CountTracks() == 2, "Reimporting a second library keeps stable track aliases");
+    var newFolder = store.CreateFolder("Moved playlists");
+    store.MovePlaylistToFolder(p.Id, newFolder);
+    var movedFolder = store.GetPlaylists().Single(x => x.Id == newFolder);
+    Check(store.GetPlaylists().Single(x => x.Id == p.Id).ParentPersistentId == movedFolder.PersistentId, "Imported playlist moves into a local folder");
+    store.ImportXml(path);
+    Check(store.GetPlaylists().Single(x => x.Id == p.Id).ParentPersistentId == movedFolder.PersistentId, "Playlist folder move survives XML reimport");
+    var innerFolder = store.CreateFolder("Inner", movedFolder.PersistentId);
+    try { store.MovePlaylistToFolder(newFolder, innerFolder); throw new Exception("Cyclic folder move was accepted"); }
+    catch (InvalidOperationException) { Check(true, "Playlist folders cannot move into descendants"); }
+    store.MovePlaylistToFolder(p.Id, null);
+    Check(store.GetPlaylists().Single(x => x.Id == p.Id).ParentPersistentId == "", "Playlist can be moved back to the root");
     store.RecordPlay(track.Id);
     track.Title = "Local edit";
     track.SortAlbumArtist = "Local album artist";
@@ -254,6 +265,13 @@ try
         PlaylistId = artistSmart,
         Search = "100%", SearchField = "Title"
     }) == 0, "Conflicting browser/search cannot broaden mandatory smart playlist rules");
+    var dragOrder = store.CreatePlaylist("Drag order");
+    var otherTrack = store.QueryTracks(new() { SearchField = "Title", Search = "100%" }).Single();
+    store.AddToPlaylist(dragOrder, new[] { track.Id, otherTrack.Id, track.Id, otherTrack.Id });
+    store.ReorderPlaylistItems(dragOrder, new long[] { 0, 2 }, 3, true);
+    Check(store.QueryTracks(new() { PlaylistId = dragOrder, SortBy = "PlaylistOrder" }).Select(x => x.Id).SequenceEqual(new[] { otherTrack.Id, otherTrack.Id, track.Id, track.Id }), "Drag reordering preserves selected duplicate occurrences and relative order");
+    store.ReorderPlaylistItems(dragOrder, new long[] { 2 }, 0, false);
+    Check(store.QueryTracks(new() { PlaylistId = dragOrder, SortBy = "PlaylistOrder" }).Select(x => x.Id).SequenceEqual(new[] { track.Id, otherTrack.Id, otherTrack.Id, track.Id }), "Playlist occurrences can be dropped before another occurrence");
     var reorder = store.CreatePlaylist("Reorder");
     store.AddToPlaylist(reorder, new[] { track.Id, items[0].Id, track.Id });
     store.MovePlaylistItem(reorder, 2, -1);

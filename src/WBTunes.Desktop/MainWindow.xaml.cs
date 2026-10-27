@@ -73,7 +73,7 @@ public partial class MainWindow : Window
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
         GroupCompilations.IsChecked = settings.GroupCompilations;
-        sortBy = string.IsNullOrWhiteSpace(settings.SortBy) ? "Title" : settings.SortBy; desc = settings.SortDescending; sortTerms.AddRange(settings.SortTerms ?? new());
+        RestoreViewSort();
         UpdateSortControls();
         if (SearchField.Items.Count > 0) SearchField.SelectedIndex = Math.Clamp(Array.FindIndex(SearchField.Items.Cast<ComboBoxItem>().ToArray(), item => (string?)item.Tag == settings.SearchField), 0, SearchField.Items.Count - 1);
         RebuildFacets();
@@ -130,7 +130,7 @@ public partial class MainWindow : Window
             column.Visibility = layout.Visible ? Visibility.Visible : Visibility.Collapsed;
         }
         if (TracksGrid.Columns.All(c => c.Visibility == Visibility.Collapsed))
-            TracksGrid.Columns[0].Visibility = Visibility.Visible;
+            (TracksGrid.Columns.FirstOrDefault(c => c.SortMemberPath == "Title") ?? TracksGrid.Columns[0]).Visibility = Visibility.Visible;
         await ReloadPlaylistsAsync();
         await RefreshAsync();
         changing = true;
@@ -245,7 +245,7 @@ public partial class MainWindow : Window
             UpdateSummary();
             PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
-            Notice.Text = p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist. Details and play history are saved locally.";
+            Notice.Text = p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : p is { IsSmart: false, IsFolder: false } ? "Click Playlist Order to sort, then drag tracks to rearrange this playlist. Click any header to sort." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist.";
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
         }
@@ -254,6 +254,21 @@ public partial class MainWindow : Window
         if (restorePendingSelections) await RefreshAsync();
     }
     static TrackQuery CopyQuery(TrackQuery q) => JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(q))!;
+    string SortViewKey => playlistId.HasValue ? "playlist:" + playlistId.Value.ToString(CultureInfo.InvariantCulture) : "library";
+    void RememberViewSort()
+    {
+        settings.ViewSorts ??= new();
+        settings.ViewSorts[SortViewKey] = sortTerms.Count > 0 ? sortTerms.ToList() : new List<SortTerm> { new(sortBy, desc) };
+    }
+    void RestoreViewSort()
+    {
+        settings.ViewSorts ??= new();
+        sortTerms.Clear();
+        if (settings.ViewSorts.TryGetValue(SortViewKey, out var saved) && saved is { Count: > 0 }) sortTerms.AddRange(saved);
+        else if (!playlistId.HasValue && settings.SortTerms is { Count: > 0 } && settings.SortTerms.All(term => term.Field != "PlaylistOrder")) sortTerms.AddRange(settings.SortTerms);
+        else sortTerms.Add(new SortTerm("Album"));
+        sortBy = sortTerms[0].Field; desc = sortTerms[0].Desc;
+    }
     void Tracks_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSummary();
     void UpdateSummary()
     {
@@ -311,10 +326,12 @@ public partial class MainWindow : Window
     }
     async void AllAudio_Click(object sender, RoutedEventArgs e)
     {
+        RememberViewSort();
         playlistId = null;
+        changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem selectedNode) selectedNode.IsSelected = false; changing = false;
         ViewTitle.Text = settings.LibraryName;
         offset = 0;
-        sortBy = "Title"; sortTerms.Clear(); desc = false; UpdateSortControls();
+        RestoreViewSort(); UpdateSortControls();
         ResetFilters();
         await RefreshAsync();
     }
@@ -326,12 +343,11 @@ public partial class MainWindow : Window
         {
             if (p.IsFolder)
                 return;
+            RememberViewSort();
             playlistId = p.Id;
             ViewTitle.Text = p.Name;
             offset = 0;
-            sortBy = "PlaylistOrder";
-            sortTerms.Clear();
-            desc = false;
+            RestoreViewSort();
             UpdateSortControls();
             ResetFilters();
             await RefreshAsync();
@@ -396,7 +412,7 @@ public partial class MainWindow : Window
         sortBy = sortTerms[0].Field;
         desc = sortTerms[0].Desc;
         UpdateSortControls();
-        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList(); SaveSettings();
+        RememberViewSort(); SaveSettings();
         offset = 0;
         await RefreshAsync();
     }
@@ -405,6 +421,12 @@ public partial class MainWindow : Window
         if (TracksGrid == null) return;
         foreach (var column in TracksGrid.Columns)
         {
+            if (column.SortMemberPath == "PlaylistOrder")
+            {
+                var regularPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
+                if (regularPlaylist && column.Visibility != Visibility.Visible) { column.Visibility = Visibility.Visible; column.DisplayIndex = 0; }
+                else if (!regularPlaylist) column.Visibility = Visibility.Collapsed;
+            }
             var term = sortTerms.FirstOrDefault(t => t.Field == column.SortMemberPath);
             if (term == null && sortTerms.Count == 0 && sortBy == column.SortMemberPath) term = new SortTerm(sortBy, desc);
             column.SortDirection = term == null ? null : term.Desc ? ListSortDirection.Descending : ListSortDirection.Ascending;
@@ -516,7 +538,8 @@ public partial class MainWindow : Window
     {
         if (parent == null) return;
         if (clear) parent.Items.Clear();
-        foreach (var column in TracksGrid.Columns.OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
+        var regularPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
+        foreach (var column in TracksGrid.Columns.Where(c => c.SortMemberPath != "PlaylistOrder" || regularPlaylist).OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
         {
             var item = new MenuItem { Header = column.Header, IsCheckable = true, IsChecked = column.Visibility == Visibility.Visible, Tag = column, StaysOpenOnClick = true, Style = (Style)FindResource("ColumnChecklistItem") };
             item.Click += (_, _) => { var col = (DataGridColumn)item.Tag; if (item.IsChecked || TracksGrid.Columns.Count(c => c.Visibility == Visibility.Visible) > 1) { col.Visibility = item.IsChecked ? Visibility.Visible : Visibility.Collapsed; SaveSettings(); } else item.IsChecked = true; };
@@ -908,7 +931,7 @@ public partial class MainWindow : Window
         await Task.Run(() => store.MovePlaylistItem(playlistId.Value, position, delta));
         sortBy = "PlaylistOrder";
         sortTerms.Clear(); sortTerms.Add(new SortTerm("PlaylistOrder")); desc = false; UpdateSortControls();
-        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList(); SaveSettings();
+        RememberViewSort(); SaveSettings();
         await RefreshAsync();
     }
     async void MovePlaylistUp_Click(object sender, RoutedEventArgs e) => await MovePlaylistAsync(-1);
@@ -940,22 +963,78 @@ public partial class MainWindow : Window
         await ReloadPlaylistsAsync();
         await RefreshAsync();
     }
+    Point trackDragStart; DataGridRow? trackDragRow;
+    Point playlistDragStart; TreeViewItem? playlistDragNode;
+    void Tracks_Pressed(object sender, MouseButtonEventArgs e)
+    {
+        trackDragRow = FindParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        trackDragStart = e.GetPosition(TracksGrid);
+    }
     void Tracks_MouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed && Selection().Count > 0)
-            DragDrop.DoDragDrop(TracksGrid, new DataObject("WBTunesTracks", Selection().Select(t => t.Id).ToArray()), DragDropEffects.Copy);
+        if (e.LeftButton != MouseButtonState.Pressed || trackDragRow == null || !trackDragRow.IsSelected) return;
+        var point = e.GetPosition(TracksGrid);
+        if (Math.Abs(point.X - trackDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - trackDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        var selected = Selection(); trackDragRow = null;
+        if (selected.Count == 0) return;
+        var data = new DataObject(); data.SetData("WBTunesTracks", selected.Select(t => t.Id).ToArray());
+        if (playlistId.HasValue && selected.All(t => t.PlaylistPosition.HasValue))
+            data.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
+        DragDrop.DoDragDrop(TracksGrid, data, DragDropEffects.Copy | DragDropEffects.Move);
+    }
+    sealed record PlaylistDrag(long PlaylistId, long[] Positions);
+    void Tracks_DragOver(object sender, DragEventArgs e)
+    {
+        var regular = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
+        var inOrder = sortBy == "PlaylistOrder" && !desc && sortTerms.Count <= 1;
+        e.Effects = e.Data.GetData("WBTunesPlaylistOccurrences") is PlaylistDrag d && d.PlaylistId == playlistId && regular && inOrder && FindParent<DataGridRow>(e.OriginalSource as DependencyObject) != null ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+    async void Tracks_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData("WBTunesPlaylistOccurrences") is not PlaylistDrag drag || drag.PlaylistId != playlistId || sortBy != "PlaylistOrder" || desc || sortTerms.Count > 1) return;
+        if (FindParent<DataGridRow>(e.OriginalSource as DependencyObject) is not DataGridRow row || row.Item is not TrackRow target || target.Track.PlaylistPosition is not long position) return;
+        var after = e.GetPosition(row).Y > row.ActualHeight / 2;
+        try { await Task.Run(() => store.ReorderPlaylistItems(drag.PlaylistId, drag.Positions, position, after)); await RefreshAsync(); }
+        catch (Exception ex) { Report(ex); }
+        e.Handled = true;
+    }
+    void PlaylistTree_Pressed(object sender, MouseButtonEventArgs e)
+    {
+        playlistDragNode = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
+        playlistDragStart = e.GetPosition(PlaylistsTree);
+    }
+    void PlaylistTree_Move(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || playlistDragNode?.Tag is not Playlist p) return;
+        var point = e.GetPosition(PlaylistsTree);
+        if (Math.Abs(point.X - playlistDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - playlistDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        playlistDragNode = null; DragDrop.DoDragDrop(PlaylistsTree, new DataObject("WBTunesPlaylist", p.Id), DragDropEffects.Move);
+    }
+    void Playlist_DragOver(object sender, DragEventArgs e)
+    {
+        var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
+        if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
+        else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        else e.Effects = DragDropEffects.None;
+        e.Handled = true;
     }
     async void Playlist_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData("WBTunesTracks") is not long[] ids)
-            return;
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
-        if (node?.Tag is Playlist p && !p.IsFolder && !p.IsSmart)
+        try
         {
-            await Task.Run(() => store.AddToPlaylist(p.Id, ids));
-            await ReloadPlaylistsAsync();
-            e.Handled = true;
+            if (e.Data.GetData("WBTunesPlaylist") is long movedId && (node == null || node.Tag is Playlist { IsFolder: true }))
+            {
+                var folderId = (node?.Tag as Playlist)?.Id;
+                await Task.Run(() => store.MovePlaylistToFolder(movedId, folderId)); await ReloadPlaylistsAsync(); e.Handled = true;
+            }
+            else if (e.Data.GetData("WBTunesTracks") is long[] ids && node?.Tag is Playlist p && !p.IsFolder && !p.IsSmart)
+            {
+                await Task.Run(() => store.AddToPlaylist(p.Id, ids)); await ReloadPlaylistsAsync(); e.Handled = true;
+            }
         }
+        catch (Exception ex) { Report(ex); e.Handled = true; }
     }
     static T? FindParent<T>(DependencyObject? source) where T : DependencyObject
     {
@@ -1161,7 +1240,7 @@ public partial class MainWindow : Window
         settings.SearchText = SearchBox.Text;
         settings.BrowserSelections ??= new();
         foreach (var pair in facetLists) settings.BrowserSelections[pair.Key] = SelectedValues(pair.Value);
-        settings.SortBy = sortBy; settings.SortDescending = desc; settings.SortTerms = sortTerms.ToList();
+        RememberViewSort();
         SaveSettings();
     }
     void Reveal_Click(object sender, RoutedEventArgs e)
@@ -1314,7 +1393,13 @@ public partial class MainWindow : Window
     void Seek_Pressed(object sender, MouseButtonEventArgs e) { isSeeking = true; }
     void Seek_Released(object sender, MouseButtonEventArgs e)
     {
-        Dispatcher.BeginInvoke(() => { if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value)); isSeeking = false; });
+        Dispatcher.BeginInvoke(() => { if (!isSeeking) return; if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value)); isSeeking = false; });
+    }
+    void Seek_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!isSeeking || ElapsedText == null || RemainingText == null) return;
+        var position = TimeSpan.FromSeconds(e.NewValue); var remaining = player.Duration - position;
+        ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
     }
     void Seek_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
@@ -1431,7 +1516,8 @@ public partial class MainWindow : Window
         public string SearchField { get; set; } = "All";
         public string? SearchText { get; set; }
         public Dictionary<string, List<string>> BrowserSelections { get; set; } = new();
-        public string SortBy { get; set; } = "Title";
+        public string SortBy { get; set; } = "Album";
+        public Dictionary<string, List<SortTerm>> ViewSorts { get; set; } = new();
         public bool SortDescending { get; set; }
         public List<SortTerm> SortTerms { get; set; } = new();
         public string GroupBy { get; set; } = "None";
@@ -1469,6 +1555,7 @@ public partial class MainWindow : Window
         {
             get;
         }
+        public string PlaylistOrderText => Track.PlaylistPosition.HasValue ? (Track.PlaylistPosition.Value + 1).ToString(CultureInfo.InvariantCulture) : "";
         public string GroupLabel { get { var key = groupField switch { "Album" => Track.Album, "Artist" => Track.Artist, "AlbumArtist" => Track.AlbumArtist, "Genre" => Track.Genre, "Composer" => Track.Composer, "Grouping" => Track.Grouping, "Year" => Track.Year.ToString(CultureInfo.InvariantCulture), "Rating" => Track.Rating.ToString(CultureInfo.InvariantCulture), "PlayCount" => Track.PlayCount.ToString(CultureInfo.InvariantCulture), "SkipCount" => Track.SkipCount.ToString(CultureInfo.InvariantCulture), "Compilation" => Track.Compilation ? "Yes" : "No", "Enabled" => Track.Enabled ? "Yes" : "No", "Kind" => Track.Kind, "DateAdded" => Track.DateAdded?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", _ => "" }; var name = groupField switch { "Year" when Track.Year == 0 => "Unknown", "DateAdded" when key == "" => "Unknown", "Rating" => key + "/100", "PlayCount" => key + " plays", "SkipCount" => key + " skips", _ => string.IsNullOrWhiteSpace(key) ? "Unknown" : key }; var count = groups.GetValueOrDefault(key); return count > 0 ? $"{name} · {count:N0} tracks" : name; } }
         public string Title => Track.Title; public string Artist => Track.Artist; public string Album => Track.Album; public string AlbumArtist => Track.AlbumArtist; public string Genre => Track.Genre; public string Composer => Track.Composer; public string Grouping => Track.Grouping; public string Kind => Track.Kind; public string Comments => Track.Comments; public string SortTitle => Track.SortTitle; public string SortArtist => Track.SortArtist; public string SortAlbum => Track.SortAlbum; public string SortAlbumArtist => Track.SortAlbumArtist; public string SortComposer => Track.SortComposer; public string TrackNumberText => PositionText(Track.TrackNumber, Track.TrackCount); public string DiscNumberText => PositionText(Track.DiscNumber, Track.DiscCount); public string YearText => EmptyZero(Track.Year); public string RatingText => EmptyZero(Track.Rating); public string PlayCountText => EmptyZero(Track.PlayCount); public string SkipCountText => EmptyZero(Track.SkipCount); public int TrackNumber => Track.TrackNumber; public int DiscNumber => Track.DiscNumber; public int Year => Track.Year; public int Rating => Track.Rating; public long PlayCount => Track.PlayCount; public long SkipCount => Track.SkipCount; public bool Compilation => Track.Compilation; public bool Enabled => Track.Enabled; public long DurationMs => Track.DurationMs; public string DurationText => Track.DurationMs <= 0 ? "" : FormatTime(TimeSpan.FromMilliseconds(Track.DurationMs)); public long FileSizeBytes => Track.FileSizeBytes; public string FileSizeText => Track.FileSizeBytes <= 0 ? "" : FormatBytes(Track.FileSizeBytes); public string Location => Track.Location; public DateTime? DateAdded => Track.DateAdded; public DateTime? LastPlayed => Track.LastPlayed;
     }

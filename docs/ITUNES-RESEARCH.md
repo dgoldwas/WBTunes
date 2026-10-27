@@ -85,3 +85,8 @@ The exact iTunes threshold for incrementing play count was not established by th
 | Built-in player/play count | API contract established; exact iTunes count threshold unresolved | Playback/seek/queue controls, completion rule, no double counting, persistent local history, missing/unsupported-file errors. |
 
 Build output and automated test success establish only the scenarios actually checked. Physical listening, device-specific output, large-library interactive latency, uncommon containers/tags, and full iTunes behavioral parity require acceptance testing. The initial application should be presented as a working foundation with named gaps, rather than a completed drop-in replacement.
+
+
+## Playlist hierarchy and order follow-up
+
+REA `inspect_pe_resources` reconfirmed the installed iTunes executable identity and resource inventory (`ev_14a0da616733a2f894c9ada6546de44a8b5cd4f1eb9f64578f17753680b9d560`). This static inventory does not establish drag behavior. Prior Windows UI observation showed nested playlist folders, and the documented iTunes folder model distinguishes containers from their playlists. WBTunes supports dragging a playlist or folder into another folder and dragging track occurrences to reorder a regular playlist when sorted by Playlist Order. Exact iTunes drag indicators and every edge case were not independently observed.
