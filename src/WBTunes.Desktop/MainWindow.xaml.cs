@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     Task? xmlTask;
     long xmlVersion = -1;
     DateTime xmlRetryAfter = DateTime.MinValue;
+    int xmlBusyFailures;
     bool allowClose;
     string xmlError = "";
     string XmlLibraryPath => Path.Combine(App.DataDirectory, "WBTunes Library.xml");
@@ -86,6 +87,8 @@ public partial class MainWindow : Window
         ThemePalette.Apply(settings.DarkMode);
         InitializeComponent();
         DarkModeMenu.IsChecked = settings.DarkMode;
+        SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
+        SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
         LibraryRootButton.Content = $"♫   {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName)}";
         ViewTitle.Text = settings.LibraryName;
         VersionLabel.Text = $"WBTunes {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
@@ -135,6 +138,7 @@ public partial class MainWindow : Window
         centeredText.Setters.Add(new Setter(TextBlock.MarginProperty, new Thickness(8, 0, 8, 0)));
         centeredText.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
         foreach (var column in TracksGrid.Columns.OfType<DataGridTextColumn>()) column.ElementStyle = centeredText;
+        UpdateSidebarArtworkSize();
         if (settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth)
             Width = settings.WindowWidth;
         if (settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight)
@@ -701,6 +705,8 @@ public partial class MainWindow : Window
         var d = new OpenFileDialog { Title = "Import external iTunes or WBTunes XML library", Filter = "Library XML|*.xml", InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "iTunes") };
         if (d.ShowDialog(this) != true)
             return;
+        // Let any auto-export finish before the import opens its long write transaction.
+        if (xmlTask is { IsCompleted: false }) await xmlTask;
         await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); ShowNotice($"Library import complete: {result.Tracks:N0} audio entries, {result.Playlists:N0} playlist/folder entries, {result.Skipped:N0} excluded or previously removed. Audio files were not moved. Log: {result.LogPath}"); });
     }
     async void AddFiles_Click(object sender, RoutedEventArgs e)
@@ -1411,12 +1417,41 @@ public partial class MainWindow : Window
     void SaveSettings()
     {
         settings.Volume = (float)VolumeBar.Value;
+        if (SidebarColumn.ActualWidth >= 180) settings.SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 420);
         settings.WindowWidth = WindowState == WindowState.Normal ? Width : RestoreBounds.Width;
         settings.WindowHeight = WindowState == WindowState.Normal ? Height : RestoreBounds.Height;
         settings.Columns = TracksGrid.Columns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
         var temp = SettingsPath + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temp, SettingsPath, true);
+    }
+    void SetSidebarCollapsed(bool collapsed, bool save = true)
+    {
+        settings.SidebarCollapsed = collapsed;
+        SidebarColumn.MinWidth = collapsed ? 0 : 180;
+        SidebarColumn.Width = collapsed ? new GridLength(0) : new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
+        SidebarSplitterColumn.Width = collapsed ? new GridLength(0) : new GridLength(5);
+        SidebarSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        SidebarRoot.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        SidebarMenu.IsChecked = !collapsed;
+        SidebarToggleButton.Content = collapsed ? "☰" : "◂";
+        SidebarToggleButton.ToolTip = collapsed ? "Show sidebar" : "Collapse sidebar";
+        SidebarToggleButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, collapsed ? "Show sidebar" : "Collapse sidebar");
+        MainContentGrid.Margin = collapsed ? new Thickness(16, 25, 28, 14) : new Thickness(28, 25, 28, 14);
+        if (save) SaveSettings();
+    }
+    void SidebarToggle_Click(object sender, RoutedEventArgs e) => SetSidebarCollapsed(!settings.SidebarCollapsed);
+    void SidebarMenu_Click(object sender, RoutedEventArgs e) => SetSidebarCollapsed(SidebarMenu.IsChecked != true);
+    void SidebarSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        settings.SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 420);
+        SaveSettings();
+    }
+    void SidebarRoot_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSidebarArtworkSize();
+    void UpdateSidebarArtworkSize()
+    {
+        if (SelectedArtworkPanel != null && SidebarRoot != null && SidebarRoot.ActualWidth > 0)
+            SelectedArtworkPanel.Height = Math.Min(260, Math.Max(0, SidebarRoot.ActualWidth - 32));
     }
     void SaveViewSettings()
     {
@@ -1627,7 +1662,8 @@ public partial class MainWindow : Window
     bool isSeeking;
     void Seek_Pressed(object sender, MouseButtonEventArgs e)
     {
-        if (FindParent<System.Windows.Controls.Primitives.Thumb>(e.OriginalSource as DependencyObject) != null)
+        var source = e.OriginalSource as DependencyObject;
+        if (FindParent<System.Windows.Controls.Primitives.Thumb>(source) != null)
         {
             isSeeking = true;
             return;
@@ -1635,9 +1671,15 @@ public partial class MainWindow : Window
         // The custom slider template uses RepeatButtons; IsMoveToPointEnabled does
         // not reliably move the thumb to the pointer with this template.
         e.Handled = true;
-        var width = Math.Max(1, SeekBar.ActualWidth - 14);
-        var position = Math.Clamp((e.GetPosition(SeekBar).X - 7) / width, 0, 1);
-        SeekBar.Value = SeekBar.Minimum + position * (SeekBar.Maximum - SeekBar.Minimum);
+        var track = FindParent<System.Windows.Controls.Primitives.Track>(source);
+        if (track != null)
+            SeekBar.Value = track.ValueFromPoint(e.GetPosition(track));
+        else
+        {
+            var width = Math.Max(1, SeekBar.ActualWidth - 14);
+            var position = Math.Clamp((e.GetPosition(SeekBar).X - 7) / width, 0, 1);
+            SeekBar.Value = SeekBar.Minimum + position * (SeekBar.Maximum - SeekBar.Minimum);
+        }
         if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value));
         isSeeking = false;
     }
@@ -1704,25 +1746,50 @@ public partial class MainWindow : Window
     }
     void CheckXmlExport()
     {
-        if (closing || xmlMonitor == null || xmlTask is { IsCompleted: false } || DateTime.UtcNow < xmlRetryAfter) return;
+        if (closing || busy || xmlMonitor == null || xmlTask is { IsCompleted: false } || DateTime.UtcNow < xmlRetryAfter) return;
         try
         {
             var version = xmlMonitor.Version;
             if (version == xmlVersion && File.Exists(XmlLibraryPath)) return;
             xmlTask = PublishXmlAsync(version);
         }
-        catch (Exception ex) { xmlRetryAfter = DateTime.UtcNow.AddSeconds(30); xmlError = $"Library XML update failed: {ex.Message}"; Status.Text = xmlError; }
+        catch (Exception ex) { RecordXmlExportFailure(ex); }
     }
     async Task PublishXmlAsync(long version)
     {
         try
         {
             await Task.Run(() => store.ExportXml(XmlLibraryPath));
-            xmlVersion = version; xmlRetryAfter = DateTime.MinValue;
+            xmlVersion = version; xmlRetryAfter = DateTime.MinValue; xmlBusyFailures = 0;
             var recovered = !string.IsNullOrEmpty(xmlError); xmlError = "";
-            if (recovered && !busy && !closing) Status.Text = "Ready";
+            if (recovered && !busy && !closing)
+            {
+                Status.Text = "Ready";
+                if (Notice.Text.StartsWith("Library XML update failed:", StringComparison.Ordinal)) NoticeBox.Visibility = Visibility.Collapsed;
+            }
         }
-        catch (Exception ex) { xmlRetryAfter = DateTime.UtcNow.AddSeconds(30); xmlError = $"Library XML update failed: {ex.Message}"; if (!closing) Status.Text = xmlError; }
+        catch (Exception ex) { RecordXmlExportFailure(ex); }
+    }
+    void RecordXmlExportFailure(Exception ex)
+    {
+        var locked = ex.ToString().Contains("database is locked", StringComparison.OrdinalIgnoreCase)
+            || ex.ToString().Contains("SQLite Error 5", StringComparison.OrdinalIgnoreCase)
+            || ex.ToString().Contains("database is busy", StringComparison.OrdinalIgnoreCase);
+        xmlRetryAfter = DateTime.UtcNow.AddSeconds(locked ? 5 : 30);
+        xmlError = $"Library XML update failed: {ex.Message}";
+        if (closing) return;
+        if (locked)
+        {
+            xmlBusyFailures++;
+            Status.Text = "Library XML export is waiting for the database to become available; it will retry automatically.";
+            if (xmlBusyFailures == 3) ShowNotice(xmlError + " WBTunes will keep retrying in the background.", warning: true);
+        }
+        else
+        {
+            xmlBusyFailures = 0;
+            Status.Text = xmlError;
+            ShowNotice(xmlError, warning: true);
+        }
     }
     async void Window_Closing(object? sender, CancelEventArgs e)
     {
@@ -1763,6 +1830,8 @@ public partial class MainWindow : Window
         public bool DarkMode { get; set; }
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
+        public double SidebarWidth { get; set; } = 248;
+        public bool SidebarCollapsed { get; set; }
         public List<ColumnLayout> Columns { get; set; } = new();
         public List<string> VisibleFacetFields { get; set; } = new() { "Genre", "Artist", "Album", "Composer", "Grouping" };
         public Dictionary<string, double> FacetWidths { get; set; } = new(StringComparer.Ordinal);
