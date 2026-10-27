@@ -920,9 +920,9 @@ public partial class MainWindow : Window
                     if (store.HasOtherTrackAtLocation(path, ids)) { failures.Add($"File kept because another library track uses it: {path}"); continue; }
                     if (!File.Exists(path)) { failures.Add($"File not found: {path}"); continue; }
                     if (new Uri(Path.GetFullPath(path)).IsUnc || new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).DriveType == DriveType.Network)
-                    { File.Delete(path); removedFiles++; continue; }
+                    { File.Delete(path); removedFiles++; EmptyManagedFolders.RemoveForDeletedFile(settings.MediaRoot, path); continue; }
                     Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                    removedFiles++;
+                    removedFiles++; EmptyManagedFolders.RemoveForDeletedFile(settings.MediaRoot, path);
                 }
                 catch (Exception ex) { failures.Add($"File kept or could not be recycled: {path}: {ex.Message}"); }
             }

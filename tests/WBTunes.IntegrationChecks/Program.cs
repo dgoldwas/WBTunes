@@ -23,6 +23,16 @@ async Task Generate(string file, double seconds)
 try
 {
     var store = new LibraryStore(Path.Combine(root, "library.db"));
+    var cleanupRoot = Path.Combine(root, "cleanup-managed"); var cleanupAlbum = Path.Combine(cleanupRoot, "Artist", "Album"); Directory.CreateDirectory(cleanupAlbum);
+    var deletedPath = Path.Combine(cleanupAlbum, "track.flac"); File.WriteAllText(deletedPath, "x"); File.Delete(deletedPath);
+    EmptyManagedFolders.RemoveForDeletedFile(cleanupRoot, deletedPath);
+    Check(Directory.Exists(cleanupRoot) && !Directory.Exists(Path.Combine(cleanupRoot, "Artist")), "Empty artist and album folders are removed without removing the managed root");
+    var keptFolder = Path.Combine(cleanupRoot, "Keep", "Album"); Directory.CreateDirectory(keptFolder); File.WriteAllText(Path.Combine(keptFolder, "cover.jpg"), "keep");
+    EmptyManagedFolders.RemoveForDeletedFile(cleanupRoot, Path.Combine(keptFolder, "gone.flac"));
+    Check(File.Exists(Path.Combine(keptFolder, "cover.jpg")), "Folders containing other files are retained");
+    var outsideFolder = Path.Combine(root, "outside", "album"); Directory.CreateDirectory(outsideFolder);
+    EmptyManagedFolders.RemoveForDeletedFile(cleanupRoot, Path.Combine(outsideFolder, "gone.flac"));
+    Check(Directory.Exists(outsideFolder), "Empty folders outside the managed root are never removed");
     var source = Path.Combine(root, "original.flac");
     await Generate(source, 1.2);
     var conversionCover = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=");
