@@ -2,8 +2,10 @@ namespace WBTunes.Audio;
 
 public sealed record ConversionOptions
 {
-    /// <summary>"bitrate" uses a target average rate; "vbr" uses the native AAC encoder's average-bitrate VBR mode.</summary>
+    /// <summary>"bitrate" uses a target average rate; "vbr" uses the native AAC encoder's quality-based variable bitrate mode.</summary>
     public string RateMode { get; init; } = "bitrate";
+    /// <summary>AAC native encoder quality scale, from 1 (higher quality) to 5 (smaller files).</summary>
+    public int? VbrQuality { get; init; }
     public int? BitRateKbps
     {
         get; init;
@@ -48,10 +50,9 @@ public sealed class ConversionService
         var (extension, codec, options) = format switch
         {
             "mp3" => (".mp3", "libmp3lame", new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }),
-            // AAC ABR retains the requested long-term target while allowing the rate to follow content.
-            // The unconstrained -q:a quality mode is deliberately not used for the 192 kbps preset.
+            // AAC quality-based VBR varies bitrate with content. BitRateKbps is not used in this mode.
             "aac" => (".m4a", "aac", settings.RateMode == "vbr"
-                ? new[] { "-b:a", $"{settings.BitRateKbps ?? 192}k", "-aac_rc", "abr" }
+                ? new[] { "-q:a", (settings.VbrQuality ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture) }
                 : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
             "flac" => (".flac", "flac", Array.Empty<string>()),
             "wav" => (".wav", $"pcm_s{pcmBits}le", Array.Empty<string>()),
@@ -82,11 +83,8 @@ public sealed class ConversionService
                     arguments.AddRange(new[] { "-metadata", key + "=" + value });
             arguments.Add(temporary);
             try { await MediaTools.RunAsync("ffmpeg", arguments, cancellationToken); }
-            catch (IOException ex) when (format == "aac" && settings.RateMode == "vbr" &&
-                (ex.Message.Contains("aac_rc", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("unrecognized option", StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new NotSupportedException("This FFmpeg build does not support bitrate-targeted AAC VBR (-aac_rc abr). Update FFmpeg to a build with AAC ABR support, then try again. WBTunes did not create a CBR substitute.", ex);
-            }
+            catch (IOException ex) when (format == "aac" && settings.RateMode == "vbr" && ex.Message.Contains("q:a", StringComparison.OrdinalIgnoreCase))
+            { throw new NotSupportedException("This FFmpeg build does not support quality-based AAC VBR. Update FFmpeg, then try again.", ex); }
             cancellationToken.ThrowIfCancellationRequested();
             // FFmpeg maps only the audio stream above, so preserve embedded artwork explicitly.
             byte[]? artwork;
@@ -132,8 +130,10 @@ public sealed class ConversionService
             throw new ArgumentException("Choose source channels, mono (1) or stereo (2).", nameof(settings));
         if (settings.PcmBits is { } bits && (format is "mp3" or "aac" || bits is not (16 or 24 or 32) || bits == 32 && format is not ("wav" or "aiff")))
             throw new ArgumentException("Lossless bit depth must be 16 or 24 bits; WAV and AIFF also support 32 bits. Leave bit depth unset for MP3/AAC.", nameof(settings));
-        if (settings.RateMode is not ("bitrate" or "vbr") || settings.RateMode == "vbr" && (format != "aac" || settings.BitRateKbps != 192))
-            throw new ArgumentException("Quality-based VBR is available for the AAC approximately 192 kbps preset.", nameof(settings));
+        if (settings.RateMode is not ("bitrate" or "vbr") || settings.RateMode == "vbr" && format != "aac")
+            throw new ArgumentException("Variable bitrate mode is available for AAC.", nameof(settings));
+        if (settings.VbrQuality is < 1 or > 5)
+            throw new ArgumentException("Choose an AAC VBR quality level from 1 (higher quality) to 5 (lower file size).", nameof(settings));
         if (settings.BitRateKbps is { } rate && (format == "mp3" ? !Mp3BitRates.Contains(rate) : format != "aac" || rate is < 16 or > 512))
             throw new ArgumentException("Choose a standard MP3 bitrate from 32 to 320 kbps, or AAC from 16 to 512 kbps. Lossless formats do not use a target bitrate.", nameof(settings));
         if (settings.MetadataTags is { } tags)

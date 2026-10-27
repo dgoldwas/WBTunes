@@ -1,11 +1,11 @@
 param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.39-win-x64'
+$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.40-win-x64'
 & dotnet publish (Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $publishRoot
 if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
 
-# Pinned LGPL shared Windows FFmpeg build with AAC ABR support (-aac_rc abr).
+# Pinned LGPL shared Windows FFmpeg build used by WBTunes audio conversion.
 $ffmpegRelease = 'autobuild-2026-10-27-18-38'
 $ffmpegArchiveName = 'ffmpeg-N-128121-g86444dd368-win64-lgpl-shared.zip'
 $ffmpegSha256 = '73df3df691df61cdfc5cd3ae14f20da8d7aa2016c959df98ddb9bacfbe0fe7af'
@@ -25,8 +25,6 @@ if (!(Test-Path -LiteralPath (Join-Path $ffmpegRoot 'bin\ffmpeg.exe'))) {
 }
 $ffmpegExe = Join-Path $ffmpegRoot 'bin\ffmpeg.exe'
 $ffprobeExe = Join-Path $ffmpegRoot 'bin\ffprobe.exe'
-$encoderOptions = (& $ffmpegExe -hide_banner -h encoder=aac 2>&1 | Out-String)
-if ($encoderOptions -notmatch '(?m)^\s+-aac_rc\s+') { throw 'The pinned FFmpeg build does not provide AAC ABR mode.' }
 $toolsRoot = Join-Path $publishRoot 'tools'
 New-Item -ItemType Directory -Path $toolsRoot -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $ffmpegRoot 'bin') -File | Where-Object { $_.Extension -eq '.dll' -or $_.Name -in @('ffmpeg.exe', 'ffprobe.exe') } | ForEach-Object {
@@ -49,7 +47,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md') -Destin
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $publishRoot -Recurse -Force
 if ($Zip) {
   Add-Type -AssemblyName System.IO.Compression
-  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.39-win-x64.zip'
+  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.40-win-x64.zip'
   if (Test-Path -LiteralPath $zipPath) { throw 'Archive already exists; rename it before building another.' }
   $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
   try {

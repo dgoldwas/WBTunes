@@ -18,11 +18,13 @@ internal sealed class ConversionSettingsWindow : Window
     private readonly ComboBox preset = new() { MinWidth = 240 };
     private readonly ComboBox format = new() { MinWidth = 180 };
     private readonly ComboBox mode = new() { MinWidth = 180 };
+    private readonly ComboBox vbrQuality = new() { MinWidth = 180 };
     private readonly ComboBox bitrate = new() { MinWidth = 180 };
     private readonly ComboBox sampleRate = new() { MinWidth = 180 };
     private readonly ComboBox channels = new() { MinWidth = 180 };
     private readonly ComboBox depth = new() { MinWidth = 180 };
     private readonly TextBlock rateLabel = new() { Text = "Bit rate" };
+    private readonly TextBlock qualityLabel = new() { Text = "VBR quality" };
     private readonly TextBlock depthLabel = new() { Text = "Bit depth" };
     private readonly TextBlock note = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
     private bool updating;
@@ -43,9 +45,10 @@ internal sealed class ConversionSettingsWindow : Window
         var presetRow = new StackPanel { Orientation = Orientation.Horizontal }; body.Children.Add(presetRow); presetRow.Children.Add(preset);
         var save = new Button { Content = "Save preset…", Margin = new Thickness(6, 0, 0, 0) }; presetRow.Children.Add(save);
         var remove = new Button { Content = "Delete", Margin = new Thickness(6, 0, 0, 0) }; presetRow.Children.Add(remove);
-        AddField(body, new TextBlock { Text = "Format" }, format); AddField(body, new TextBlock { Text = "Rate control" }, mode);
+        AddField(body, new TextBlock { Text = "Format" }, format); AddField(body, new TextBlock { Text = "Rate control" }, mode); AddField(body, qualityLabel, vbrQuality);
         AddField(body, rateLabel, bitrate); AddField(body, new TextBlock { Text = "Sample rate" }, sampleRate); AddField(body, new TextBlock { Text = "Channels" }, channels); AddField(body, depthLabel, depth); body.Children.Add(note);
-        format.ItemsSource = ConversionService.Formats; mode.ItemsSource = new[] { "Target bitrate", "VBR (192 kbps average target)" };
+        format.ItemsSource = ConversionService.Formats; mode.ItemsSource = new[] { "Target bitrate", "Variable bitrate (quality based)" };
+        vbrQuality.ItemsSource = new[] { "1 · Higher quality / larger files", "2 · High quality", "3 · Balanced", "4 · Smaller files", "5 · Smallest files" };
         channels.ItemsSource = new[] { "Source", "Mono", "Stereo" };
         format.SelectionChanged += (_, _) => { if (!updating) RefreshFields(); }; mode.SelectionChanged += (_, _) => { if (!updating) RefreshFields(); };
         preset.SelectionChanged += (_, _) => { if (!updating && preset.SelectedItem is ConversionPreset selected) Apply(selected.Format, selected.Options); };
@@ -62,7 +65,7 @@ internal sealed class ConversionSettingsWindow : Window
     private void RefreshPresets()
     {
         updating = true;
-        var builtIn = new ConversionPreset { Name = "AAC / M4A · 192 kbps (VBR)", Format = "aac", Options = new ConversionOptions { BitRateKbps = 192, RateMode = "vbr", Channels = 2 } };
+        var builtIn = new ConversionPreset { Name = "AAC / M4A · VBR quality 2 · 44.1 kHz", Format = "aac", Options = new ConversionOptions { RateMode = "vbr", VbrQuality = 2, SampleRate = 44100, Channels = 2 } };
         preset.ItemsSource = new[] { builtIn }.Concat(presets).ToArray(); preset.SelectedIndex = -1; updating = false;
     }
     private void Apply(string selectedFormat, ConversionOptions options)
@@ -70,6 +73,7 @@ internal sealed class ConversionSettingsWindow : Window
         updating = true; format.SelectedItem = selectedFormat; mode.SelectedIndex = options.RateMode == "vbr" ? 1 : 0;
         RefreshFields();
         bitrate.SelectedItem = options.BitRateKbps?.ToString() ?? "Default";
+        vbrQuality.SelectedIndex = Math.Clamp((options.VbrQuality ?? 2) - 1, 0, 4);
         sampleRate.SelectedItem = options.SampleRate?.ToString() ?? "Source";
         channels.SelectedItem = options.Channels switch { 1 => "Mono", 2 => "Stereo", _ => "Source" };
         depth.SelectedItem = options.PcmBits?.ToString() ?? "Default / source";
@@ -83,19 +87,20 @@ internal sealed class ConversionSettingsWindow : Window
         mode.IsEnabled = f == "aac"; if (f != "aac") mode.SelectedIndex = 0; else if (mode.SelectedIndex < 0) mode.SelectedIndex = 0;
         var vbr = f == "aac" && mode.SelectedIndex == 1;
         bitrate.ItemsSource = new[] { "Default" }.Concat((f == "mp3" ? ConversionService.Mp3BitRates : new[] { 64, 96, 128, 160, 192, 224, 256, 320, 384, 512 }).Select(x => x.ToString())).ToArray();
-        bitrate.SelectedItem = vbr ? "192" : (bitrate.Items.Contains(priorRate) ? priorRate : "Default"); bitrate.IsEnabled = lossy && !vbr; rateLabel.IsEnabled = bitrate.IsEnabled;
+        bitrate.SelectedItem = bitrate.Items.Contains(priorRate) ? priorRate : "Default"; bitrate.IsEnabled = lossy && !vbr; rateLabel.IsEnabled = bitrate.IsEnabled;
+        vbrQuality.IsEnabled = vbr; qualityLabel.IsEnabled = vbr;
         sampleRate.ItemsSource = new[] { "Source" }.Concat(ConversionService.SampleRates.Where(x => f != "mp3" || x <= 48000).Where(x => f != "aac" || x <= 96000).Select(x => x.ToString())).ToArray();
         sampleRate.SelectedItem = sampleRate.Items.Contains(priorSample) ? priorSample : "Source";
         depth.ItemsSource = new[] { "Default / source", "16", "24" }.Concat(f is "wav" or "aiff" ? new[] { "32" } : Array.Empty<string>()).ToArray();
         depth.SelectedItem = depth.Items.Contains(priorDepth) ? priorDepth : "Default / source"; depth.IsEnabled = !lossy; depthLabel.IsEnabled = !lossy;
         if (channels.SelectedIndex < 0) channels.SelectedIndex = 0;
-        note.Text = vbr ? "AAC average-bitrate VBR targeting 192 kbps. The bundled FFmpeg supports this; an unsupported custom FFmpeg override will show an update message." : lossy ? "Target bitrate and optional sample rate/channel conversion." : "Lossless format: choose source/default or an output bit depth. Bitrate is determined by the audio.";
+        note.Text = vbr ? "AAC quality-based VBR lets bitrate rise or fall with the audio. It does not guarantee a 192 kbps average or cap; complex audio may average above 192 kbps. AAC bit depth is handled by the codec; choose the output sample rate below." : lossy ? "Choose a target bitrate, sample rate and channel count. AAC bit depth is handled by the codec." : "Lossless format: choose output sample rate, channels and bit depth. Source keeps the original value.";
         updating = wasUpdating;
     }
     private bool TryOptions(out ConversionOptions result)
     {
         static int? Number(object? value) => int.TryParse(value as string, out var n) ? n : null;
-        result = new ConversionOptions { RateMode = mode.SelectedIndex == 1 && Format == "aac" ? "vbr" : "bitrate", BitRateKbps = bitrate.IsEnabled || mode.SelectedIndex == 1 ? Number(bitrate.SelectedItem) : null,
+        result = new ConversionOptions { RateMode = mode.SelectedIndex == 1 && Format == "aac" ? "vbr" : "bitrate", VbrQuality = mode.SelectedIndex == 1 && Format == "aac" ? vbrQuality.SelectedIndex + 1 : null, BitRateKbps = bitrate.IsEnabled ? Number(bitrate.SelectedItem) : null,
             SampleRate = Number(sampleRate.SelectedItem), Channels = channels.SelectedIndex switch { 1 => 1, 2 => 2, _ => null }, PcmBits = depth.IsEnabled ? Number(depth.SelectedItem) : null };
         try { ConversionService.ValidateOptions(Format, result); return true; }
         catch (ArgumentException ex) { MessageBox.Show(this, ex.Message, "Conversion settings"); return false; }

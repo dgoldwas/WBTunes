@@ -63,6 +63,14 @@ public partial class MainWindow : Window
     readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
     string viewSummary = "Your library starts here";
+    void ShowNotice(string message, bool warning = false)
+    {
+        Notice.Text = message;
+        NoticeBox.BorderBrush = (Brush)FindResource(warning ? "Tone909090" : "ToneE1E1E1");
+        NoticeBox.Background = (Brush)FindResource(warning ? "ToneEAEAEA" : "ToneF1F1F1");
+        NoticeBox.Visibility = Visibility.Visible;
+    }
+    void DismissNotice_Click(object sender, RoutedEventArgs e) => NoticeBox.Visibility = Visibility.Collapsed;
     const int PageSize = 500;
     const string CompilationFacetValue = "\u0001WBTunesCompilations";
     string SettingsPath => Path.Combine(App.DataDirectory, "settings.json");
@@ -118,7 +126,7 @@ public partial class MainWindow : Window
                 if (failedQueueTracks.Count < queue.Select(item => item.TrackId).Distinct().Count()) await AdvanceAsync(1);
                 else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; await RefreshAsync(); }
             }
-            else { Status.Text = $"Playback failed: {e.Exception.Message}"; MessageBox.Show(this, e.Exception.Message, "Playback error", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            else { Status.Text = $"Playback failed: {e.Exception.Message}"; ShowNotice($"Playback error: {e.Exception.Message}", warning: true); }
         });
     }
     async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -668,7 +676,7 @@ public partial class MainWindow : Window
     {
         Status.Text = e.Message;
         var details = e.Data["ImportLogPath"] is string logPath ? $"{e.Message}\n\nImport log: {logPath}" : e.Message;
-        MessageBox.Show(this, details, "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning);
+        ShowNotice(details, warning: true);
     }
     void HomeSharing_Click(object sender, RoutedEventArgs e)
     {
@@ -694,7 +702,7 @@ public partial class MainWindow : Window
         var d = new OpenFileDialog { Title = "Import external iTunes or WBTunes XML library", Filter = "Library XML|*.xml", InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "iTunes") };
         if (d.ShowDialog(this) != true)
             return;
-        await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); MessageBox.Show(this, $"Library imported.\n\n{result.Tracks:N0} audio entries processed\n{result.Playlists:N0} playlist/folder entries\n{result.Skipped:N0} entries excluded or previously removed\n\nYour audio files have not been moved.\n\nImport log: {result.LogPath}", "Import complete"); });
+        await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); ShowNotice($"Library import complete: {result.Tracks:N0} audio entries, {result.Playlists:N0} playlist/folder entries, {result.Skipped:N0} excluded or previously removed. Audio files were not moved. Log: {result.LogPath}"); });
     }
     async void AddFiles_Click(object sender, RoutedEventArgs e)
     {
@@ -756,9 +764,9 @@ public partial class MainWindow : Window
                 if (pendingTracks.Count > 0) { await Task.Run(() => store.UpsertLocalTracks(pendingTracks)); added += pendingTracks.Count; }
             }
         }
-        catch (OperationCanceledException) { MessageBox.Show(this, $"Folder import cancelled. Completed work is retained.\n\n{added:N0} added\n{duplicates:N0} duplicates skipped\n{failureCount:N0} failed", "Folder import", MessageBoxButton.OK, MessageBoxImage.Information); throw; }
+        catch (OperationCanceledException) { ShowNotice($"Folder import cancelled; completed work was retained. {added:N0} added, {duplicates:N0} duplicates skipped, {failureCount:N0} failed.", failureCount > 0); throw; }
         var detail = failureCount == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failures);
-        MessageBox.Show(this, $"Folder import finished.\n\n{scanned:N0} audio files scanned\n{added:N0} added\n{duplicates:N0} already in the library\n{failureCount:N0} failed{detail}", "Folder import", MessageBoxButton.OK, failureCount == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        ShowNotice($"Folder import finished: {scanned:N0} scanned, {added:N0} added, {duplicates:N0} already in the library, {failureCount:N0} failed.{detail}", failureCount > 0);
     }
     async Task AddAudioAsync(IEnumerable<string> files, Track? template = null)
     {
@@ -889,7 +897,7 @@ public partial class MainWindow : Window
         if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist { IsSmart: true } playlist) return;
         if (string.IsNullOrWhiteSpace(playlist.SmartQueryJson))
         {
-            MessageBox.Show(this, "This imported iTunes smart playlist is a saved-membership snapshot. Its original rules are preserved, but cannot be edited as live WBTunes rules.");
+            ShowNotice("This imported iTunes smart playlist is a saved-membership snapshot. Its original rules are preserved, but cannot be edited as live WBTunes rules.");
             return;
         }
         var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.SmartQueryJson) ?? new();
@@ -962,9 +970,9 @@ public partial class MainWindow : Window
             await Task.Run(() => store.RemoveTracks(ids));
             await ReloadPlaylistsAsync(); await RefreshAsync();
             var detail = failures.Count == 0 ? "" : "\n\nFiles not deleted:\n" + string.Join("\n", failures.Take(10)) + (failures.Count > 10 ? $"\n…and {failures.Count - 10:N0} more." : "");
-            MessageBox.Show(this, $"Removed {ids.Length:N0} tracks from the library." + (deleteFiles ? $"\n{removedFiles:N0} audio files deleted (local files were sent to the Recycle Bin where supported)." : "\nAudio files were kept.") + detail, "Remove from library", MessageBoxButton.OK, failures.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            ShowNotice($"Removed {ids.Length:N0} tracks from the library." + (deleteFiles ? $" {removedFiles:N0} audio files deleted (local files were sent to the Recycle Bin where supported)." : " Audio files were kept.") + detail, failures.Count > 0);
         }
-        catch (Exception ex) { MessageBox.Show(this, $"The library update failed. {removedFiles:N0} files may already be in the Recycle Bin.\n\n{ex.Message}", "Remove from library", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { ShowNotice($"The library update failed. {removedFiles:N0} files may already be in the Recycle Bin. {ex.Message}", warning: true); }
     }
     async void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -1176,7 +1184,7 @@ public partial class MainWindow : Window
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { failed++; errors.Add($"{item.Metadata.Title}: {ex.Message}"); }
             }
-            if (failed > 0) { var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir); var log = Path.Combine(dir, $"share-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, errors); MessageBox.Show(this, $"Copied {copied:N0}, reused {existing:N0}, failed {failed:N0}.\n\nFailure log: {log}", "Home Sharing"); }
+            if (failed > 0) { var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir); var log = Path.Combine(dir, $"share-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, errors); ShowNotice($"Home Sharing copy: {copied:N0} copied, {existing:N0} reused, {failed:N0} failed. Log: {log}", warning: true); }
             else Status.Text = $"Copied {copied:N0} tracks; reused {existing:N0}.";
         });
     }
@@ -1192,7 +1200,7 @@ public partial class MainWindow : Window
             var heading = result.Cancelled ? "Import cancelled; completed work was retained." : "Import finished.";
             var playlist = targetPlaylist.HasValue ? $"\n{result.AddedToPlaylist:N0} tracks added to the playlist" : "";
             var issues = result.Failed > 0 || result.Unsupported > 0 ? $"\n\nDetails: {result.LogPath}" : "";
-            MessageBox.Show(this, $"{heading}\n\n{result.Imported:N0} imported\n{result.Existing:N0} already in the library{playlist}\n{result.Unsupported:N0} unsupported files\n{result.Failed:N0} failed{issues}", "Import dropped audio", MessageBoxButton.OK, result.Failed > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            ShowNotice($"{heading} {result.Imported:N0} imported, {result.Existing:N0} already in the library.{playlist} {result.Unsupported:N0} unsupported, {result.Failed:N0} failed.{issues}", result.Failed > 0 || result.Unsupported > 0);
         });
     }
     static T? FindParent<T>(DependencyObject? source) where T : DependencyObject
@@ -1252,7 +1260,7 @@ public partial class MainWindow : Window
         }
         var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return;
-        await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) MessageBox.Show(this, $"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written.\n\n" + string.Join("\n", failures.Take(8)), "Some tags could not be written"); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); });
+        await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); });
     }
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
     async void Artwork_Click(object sender, RoutedEventArgs e)
@@ -1262,10 +1270,10 @@ public partial class MainWindow : Window
         if (tracks.Count == 0) return;
         byte[]? existing = null;
         try { existing = await Task.Run(() => AudioTagWriter.ReadArtwork(tracks[0].Location)); }
-        catch (Exception ex) { MessageBox.Show(this, $"Could not read artwork from {tracks[0].Title}.\n{ex.Message}", "Artwork"); return; }
+        catch (Exception ex) { ShowNotice($"Could not read artwork from {tracks[0].Title}: {ex.Message}", warning: true); return; }
         var result = ArtworkEditor.Show(this, existing, tracks.Count == 1 ? $"Artwork — {tracks[0].Title}" : $"Artwork for {tracks.Count:N0} selected tracks");
         if (!result.Accepted) return;
-        await RunJob("Writing album artwork…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); try { AudioTagWriter.WriteArtwork(track.Location, result.Image); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) MessageBox.Show(this, $"Updated artwork in {tracks.Count - failures.Count:N0} files. {failures.Count:N0} files could not be updated.\n\n" + string.Join("\n", failures.Take(8)), "Some artwork could not be written"); });
+        await RunJob("Writing album artwork…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); try { AudioTagWriter.WriteArtwork(track.Location, result.Image); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Artwork updated in {tracks.Count - failures.Count:N0} files; {failures.Count:N0} failed. {string.Join("; ", failures.Take(5))}", warning: true); });
         if (current != null && tracks.Any(t => t.Id == current.Id)) SetPlayerArtwork(result.Image);
     }
     void SetPlayerArtwork(byte[]? bytes)
@@ -1284,7 +1292,7 @@ public partial class MainWindow : Window
             return;
         }
         static int? OptionalNumber(string? value) => int.TryParse(value, out var n) && n > 0 ? n : null;
-        var lastOptions = new ConversionOptions { RateMode = settings.LastConversionRateMode ?? "bitrate", BitRateKbps = OptionalNumber(settings.LastBitRate),
+        var lastOptions = new ConversionOptions { RateMode = settings.LastConversionRateMode ?? "bitrate", VbrQuality = OptionalNumber(settings.LastVbrQuality), BitRateKbps = OptionalNumber(settings.LastBitRate),
             SampleRate = OptionalNumber(settings.LastSampleRate), Channels = OptionalNumber(settings.LastChannels), PcmBits = OptionalNumber(settings.LastPcmBits) };
         var editor = new ConversionSettingsWindow(this, settings.ConversionPresets ?? new(), settings.LastConversionFormat, lastOptions);
         var accepted = editor.ShowDialog() == true;
@@ -1293,6 +1301,7 @@ public partial class MainWindow : Window
         var format = editor.Format; var conversionOptions = editor.Options;
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) { MessageBox.Show(this, "Choose a managed music folder in Preferences before converting audio.", "Convert audio"); return; }
         settings.LastConversionFormat = format; settings.LastConversionRateMode = conversionOptions.RateMode;
+        settings.LastVbrQuality = conversionOptions.VbrQuality?.ToString(CultureInfo.InvariantCulture);
         settings.LastBitRate = conversionOptions.BitRateKbps?.ToString(CultureInfo.InvariantCulture);
         settings.LastSampleRate = conversionOptions.SampleRate?.ToString(CultureInfo.InvariantCulture);
         settings.LastChannels = conversionOptions.Channels?.ToString(CultureInfo.InvariantCulture);
@@ -1314,13 +1323,13 @@ public partial class MainWindow : Window
                     if (result.RetainedStagingPath != null) stagingLeft.Add(result.RetainedStagingPath);
                     converted++;
                 }
-                catch (OperationCanceledException) { MessageBox.Show(this, $"Conversion cancelled. Originals are retained. Completed files are kept.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed", "Convert audio", MessageBoxButton.OK, MessageBoxImage.Information); throw; }
+                catch (OperationCanceledException) { ShowNotice($"Conversion cancelled. Originals and completed files are retained. {converted:N0} converted and added; {failedCount:N0} failed.", failedCount > 0); throw; }
                 catch (Exception ex) { failedCount++; if (failed.Count < 10) failed.Add($"{track.Title}: {ex.Message}"); }
                 SetJobProgress("Convert audio", Status.Text, converted + failedCount, selection.Count);
             }
             var details = failed.Count == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failed);
             if (stagingLeft.Count > 0) details += $"\n\n{stagingLeft.Count:N0} temporary copies could not be removed from Conversion Staging.";
-            MessageBox.Show(this, $"Conversion finished. Originals are retained.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}{details}", "Convert audio", MessageBoxButton.OK, failedCount == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            ShowNotice($"Conversion finished. Originals are retained. {converted:N0} converted and added to WBTunes; {failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}.{details}", failedCount > 0);
         });
     }
     static OrganizeTrack ToOrganize(Track t) => new(t.Id, t.Location, t.Title, t.Artist, t.Album, t.AlbumArtist, t.TrackNumber, t.DiscNumber, t.Compilation);
@@ -1371,7 +1380,7 @@ public partial class MainWindow : Window
             var result = await service.ApplyAsync(plan, cancellationToken: JobToken, itemProgress: progress);
             var issues = plan.Missing.Select(x => "Missing: " + x).Concat(result.Errors).Take(10).ToArray();
             var details = issues.Length == 0 ? "" : "\n\nFirst problems:\n" + string.Join("\n", issues);
-            MessageBox.Show(this, $"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}.\n\n{result.Copied:N0} moved and updated\n{result.RemovedOriginals:N0} verified old files removed\n{result.RetainedOriginals:N0} old files retained\n{result.AlreadyOrganized:N0} already organized\n{plan.Missing.Count:N0} missing or inaccessible\n{result.Failed:N0} failed{details}", "Consolidate Library", MessageBoxButton.OK, result.Failed > 0 || result.RetainedOriginals > 0 || plan.Missing.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            ShowNotice($"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}. {result.Copied:N0} moved and updated, {result.RemovedOriginals:N0} verified old files removed, {result.RetainedOriginals:N0} old files retained, {result.AlreadyOrganized:N0} already organized, {plan.Missing.Count:N0} missing/inaccessible, {result.Failed:N0} failed.{details}", result.Failed > 0 || result.RetainedOriginals > 0 || plan.Missing.Count > 0);
         });
     }
     void DarkMode_Click(object sender, RoutedEventArgs e)
@@ -1711,7 +1720,7 @@ public partial class MainWindow : Window
             if (xmlTask != null) await xmlTask;
             await Task.Run(() => store.ExportXml(XmlLibraryPath));
         }
-        catch (Exception ex) { MessageBox.Show(this, $"The library database was saved, but its XML could not be updated:\n{ex.Message}", "Library XML", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { ShowNotice($"The library database was saved, but its XML could not be updated: {ex.Message}", warning: true); }
         finally
         {
             xmlMonitor?.Dispose(); sharingSession.Dispose(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
@@ -1748,6 +1757,7 @@ public partial class MainWindow : Window
         public int OutputDeviceNumber { get; set; } = -1;
         public List<ConversionPreset> ConversionPresets { get; set; } = new();
         public string? LastConversionRateMode { get; set; }
+        public string? LastVbrQuality { get; set; }
         public string? LastConversionFormat { get; set; }
         public string? LastBitRate { get; set; }
         public string? LastSampleRate { get; set; }
