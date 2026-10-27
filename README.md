@@ -1,10 +1,10 @@
-# WBTunes 0.3.27 — Windows development preview
+# WBTunes 0.3.28 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.27-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.28-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
 
@@ -62,7 +62,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.27-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
+Run `artifacts/WBTunes-0.3.28-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 
@@ -92,3 +92,8 @@ To remove music, right-click selected songs and choose **Remove from library**. 
 
 
 Each library or playlist remembers its own sort order; new views default to album order. In a regular playlist, click **Playlist Order** and drag selected rows above or below another row to rearrange occurrences. Drag a playlist or folder onto a playlist folder to organize the sidebar, or onto empty sidebar space to move it to the root.
+
+
+Drag audio files or folders from Windows Explorer onto the library, the song list, or a regular playlist. Folders are scanned recursively; existing library tracks are reused and can still be added to the target playlist. New files follow the managed-music-folder preference, and the originals remain in place. Smart playlists cannot accept manual drops. Drop import details are recorded in `Music/WBTunes/Import Logs`.
+
+Converted audio is always organized in the configured managed music folder, even when copying newly imported audio is disabled. Successful conversions remove their temporary staging files; original audio is retained.

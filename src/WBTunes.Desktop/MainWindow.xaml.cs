@@ -1000,6 +1000,11 @@ public partial class MainWindow : Window
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
     void Tracks_DragOver(object sender, DragEventArgs e)
     {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = !busy && (!playlistId.HasValue || playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart)) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true; return;
+        }
         var regular = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
         var inOrder = sortBy == "PlaylistOrder" && !desc && sortTerms.Count <= 1;
         e.Effects = e.Data.GetData("WBTunesPlaylistOccurrences") is PlaylistDrag d && d.PlaylistId == playlistId && regular && inOrder && FindParent<DataGridRow>(e.OriginalSource as DependencyObject) != null ? DragDropEffects.Move : DragDropEffects.None;
@@ -1007,6 +1012,13 @@ public partial class MainWindow : Window
     }
     async void Tracks_Drop(object sender, DragEventArgs e)
     {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        {
+            var targetPlaylistId = playlistId;
+            e.Handled = true;
+            if (!targetPlaylistId.HasValue || playlists.Any(p => p.Id == targetPlaylistId && !p.IsFolder && !p.IsSmart)) await ImportDroppedAudioAsync(paths, targetPlaylistId);
+            return;
+        }
         if (e.Data.GetData("WBTunesPlaylistOccurrences") is not PlaylistDrag drag || drag.PlaylistId != playlistId || sortBy != "PlaylistOrder" || desc || sortTerms.Count > 1) return;
         if (FindParent<DataGridRow>(e.OriginalSource as DependencyObject) is not DataGridRow row || row.Item is not TrackRow target || target.Track.PlaylistPosition is not long position) return;
         var after = e.GetPosition(row).Y > row.ActualHeight / 2;
@@ -1029,7 +1041,8 @@ public partial class MainWindow : Window
     void Playlist_DragOver(object sender, DragEventArgs e)
     {
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
-        if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
+        if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        else if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
         else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else e.Effects = DragDropEffects.None;
         e.Handled = true;
@@ -1039,7 +1052,11 @@ public partial class MainWindow : Window
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
         try
         {
-            if (e.Data.GetData("WBTunesPlaylist") is long movedId && (node == null || node.Tag is Playlist { IsFolder: true }))
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] paths && node?.Tag is Playlist { IsFolder: false, IsSmart: false } target)
+            {
+                e.Handled = true; await ImportDroppedAudioAsync(paths, target.Id);
+            }
+            else if (e.Data.GetData("WBTunesPlaylist") is long movedId && (node == null || node.Tag is Playlist { IsFolder: true }))
             {
                 var folderId = (node?.Tag as Playlist)?.Id;
                 await Task.Run(() => store.MovePlaylistToFolder(movedId, folderId)); await ReloadPlaylistsAsync(); e.Handled = true;
@@ -1050,6 +1067,31 @@ public partial class MainWindow : Window
             }
         }
         catch (Exception ex) { Report(ex); e.Handled = true; }
+    }
+    void Library_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = !busy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+    async void Library_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        e.Handled = true; await ImportDroppedAudioAsync(paths, null);
+    }
+    async Task ImportDroppedAudioAsync(string[] paths, long? targetPlaylist)
+    {
+        await RunJob("Importing dropped audio…", async () =>
+        {
+            var service = new AudioDropImportService(store, settings.MediaRoot, settings.ManageImports,
+                Path.Combine(App.DataDirectory, "journals"), Path.Combine(App.DataDirectory, "Import Logs"));
+            var operation = jobSerial; var token = JobToken;
+            var progress = new Progress<AudioDropProgress>(p => { if (operation == jobSerial && !token.IsCancellationRequested) SetJobProgress(p.Phase, p.Message, p.Completed, p.Total); });
+            var result = await Task.Run(() => service.ImportAsync(paths, targetPlaylist, progress, token));
+            var heading = result.Cancelled ? "Import cancelled; completed work was retained." : "Import finished.";
+            var playlist = targetPlaylist.HasValue ? $"\n{result.AddedToPlaylist:N0} tracks added to the playlist" : "";
+            var issues = result.Failed > 0 || result.Unsupported > 0 ? $"\n\nDetails: {result.LogPath}" : "";
+            MessageBox.Show(this, $"{heading}\n\n{result.Imported:N0} imported\n{result.Existing:N0} already in the library{playlist}\n{result.Unsupported:N0} unsupported files\n{result.Failed:N0} failed{issues}", "Import dropped audio", MessageBoxButton.OK, result.Failed > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        });
     }
     static T? FindParent<T>(DependencyObject? source) where T : DependencyObject
     {
@@ -1144,17 +1186,17 @@ public partial class MainWindow : Window
         settings.ConversionPresets = editor.Presets.ToList(); SaveSettings();
         if (!accepted) return;
         var format = editor.Format; var conversionOptions = editor.Options;
-        var d = new OpenFolderDialog { Title = "Choose a folder for converted audio", InitialDirectory = Directory.Exists(settings.ConversionOutputDirectory) ? settings.ConversionOutputDirectory : Environment.GetFolderPath(Environment.SpecialFolder.MyMusic) };
-        if (d.ShowDialog(this) != true) return;
+        if (string.IsNullOrWhiteSpace(settings.MediaRoot)) { MessageBox.Show(this, "Choose a managed music folder in Preferences before converting audio.", "Convert audio"); return; }
         settings.LastConversionFormat = format; settings.LastConversionRateMode = conversionOptions.RateMode;
         settings.LastBitRate = conversionOptions.BitRateKbps?.ToString(CultureInfo.InvariantCulture);
         settings.LastSampleRate = conversionOptions.SampleRate?.ToString(CultureInfo.InvariantCulture);
         settings.LastChannels = conversionOptions.Channels?.ToString(CultureInfo.InvariantCulture);
         settings.LastPcmBits = conversionOptions.PcmBits?.ToString(CultureInfo.InvariantCulture);
-        settings.ConversionOutputDirectory = d.FolderName; SaveSettings();
+        SaveSettings();
         await RunJob("Converting audio…", async () =>
         {
-            var service = new ConversionService(); var converted = 0; var failedCount = 0; var failed = new List<string>();
+            var service = new ManagedConversionService(store, settings.MediaRoot, Path.Combine(App.DataDirectory, "Conversion Staging"), Path.Combine(App.DataDirectory, "journals"));
+            var converted = 0; var failedCount = 0; var failed = new List<string>(); var stagingLeft = new List<string>();
             foreach (var track in selection)
             {
                 JobToken.ThrowIfCancellationRequested(); Status.Text = $"Converting {converted + failedCount + 1:N0} of {selection.Count:N0}: {track.Title}";
@@ -1162,14 +1204,16 @@ public partial class MainWindow : Window
                 try
                 {
                     var tags = new Dictionary<string, string> { { "title", track.Title }, { "artist", track.Artist }, { "album_artist", track.AlbumArtist }, { "album", track.Album }, { "genre", track.Genre }, { "composer", track.Composer }, { "grouping", track.Grouping }, { "comment", track.Comments }, { "date", track.Year == 0 ? "" : track.Year.ToString(CultureInfo.InvariantCulture) }, { "sort_name", track.SortTitle }, { "sort_artist", track.SortArtist }, { "sort_album", track.SortAlbum } };
-                    var result = await service.ConvertAsync(track.Location, d.FolderName, format, conversionOptions with { MetadataTags = tags }, JobToken);
-                    await AddAudioAsync(new[] { result }, track); converted++;
+                    var result = await service.ConvertAsync(track, format, conversionOptions with { MetadataTags = tags }, JobToken);
+                    if (result.RetainedStagingPath != null) stagingLeft.Add(result.RetainedStagingPath);
+                    converted++;
                 }
                 catch (OperationCanceledException) { MessageBox.Show(this, $"Conversion cancelled. Originals are retained. Completed files are kept.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed", "Convert audio", MessageBoxButton.OK, MessageBoxImage.Information); throw; }
                 catch (Exception ex) { failedCount++; if (failed.Count < 10) failed.Add($"{track.Title}: {ex.Message}"); }
                 SetJobProgress("Convert audio", Status.Text, converted + failedCount, selection.Count);
             }
             var details = failed.Count == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failed);
+            if (stagingLeft.Count > 0) details += $"\n\n{stagingLeft.Count:N0} temporary copies could not be removed from Conversion Staging.";
             MessageBox.Show(this, $"Conversion finished. Originals are retained.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}{details}", "Convert audio", MessageBoxButton.OK, failedCount == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
         });
     }

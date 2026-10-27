@@ -746,6 +746,13 @@ public sealed partial class LibraryStore
         foreach (var track in tracks) ids.Add(AddTrack(c, tx, track));
         tx.Commit(); return ids;
     }
+    public long? FindTrackIdByLocation(string path)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id FROM tracks WHERE location=$path COLLATE NOCASE OR (source_location<>'' AND source_location=$path COLLATE NOCASE) LIMIT 1";
+        cmd.Parameters.AddWithValue("$path", Path.GetFullPath(path));
+        return cmd.ExecuteScalar() is long id ? id : null;
+    }
     public bool ContainsLocation(string path)
     {
         using var c = Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT 1 FROM tracks WHERE location=$p COLLATE NOCASE OR (source_location<>'' AND source_location=$p COLLATE NOCASE) LIMIT 1"; cmd.Parameters.AddWithValue("$p", Path.GetFullPath(path)); return cmd.ExecuteScalar() != null;

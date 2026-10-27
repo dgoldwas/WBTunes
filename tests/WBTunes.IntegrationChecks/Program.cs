@@ -54,6 +54,40 @@ try
         try { await new HomeShareClient(ticket with { Fingerprint = new string('0', 64) }).ListAsync(); throw new Exception("Bad certificate accepted"); }
         catch (System.Security.Authentication.AuthenticationException) { Check(true, "Home Sharing rejects untrusted certificates"); }
     }
+    var convertedLibrary = new LibraryStore(Path.Combine(root, "managed-conversion.db"));
+    var conversionRoot = Path.Combine(root, "managed-conversion-media"); var conversionStaging = Path.Combine(root, "conversion-staging");
+    var managedConversion = new ManagedConversionService(convertedLibrary, conversionRoot, conversionStaging, Path.Combine(root, "conversion-journals"));
+    var conversionSource = new Track { Title = "Test conversion", Artist = "Track Artist", AlbumArtist = "Album Artist", Album = "Test Album", TrackNumber = 2, Location = source, Rating = 80 };
+    var conversionResult = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions { RateMode = "vbr", BitRateKbps = 192, Channels = 2 });
+    var storedConversion = convertedLibrary.GetTrack(conversionResult.TrackId)!;
+    Check(storedConversion.Location.StartsWith(conversionRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(storedConversion.Location) && storedConversion.Rating == 80, "Conversion is imported directly into the managed library with metadata");
+    Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source) && conversionResult.RetainedStagingPath == null && !Directory.EnumerateFiles(conversionStaging, "*", SearchOption.AllDirectories).Any(), "Managed conversion organizes the output, preserves its source and removes staging copies");
+    var secondConversion = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions());
+    Check(secondConversion.Location != conversionResult.Location && File.Exists(conversionResult.Location) && convertedLibrary.CountTracks() == 2, "Repeated conversions avoid overwriting existing managed audio");
+    var dropFolder = Path.Combine(root, "drop-source"); var nestedDrop = Path.Combine(dropFolder, "nested"); Directory.CreateDirectory(nestedDrop);
+    var dropOne = Path.Combine(dropFolder, "one.flac"); var dropTwo = Path.Combine(nestedDrop, "two.flac");
+    File.Copy(source, dropOne); File.Copy(source, dropTwo); File.WriteAllText(Path.Combine(dropFolder, "notes.txt"), "not audio");
+    var dropStore = new LibraryStore(Path.Combine(root, "drop-library.db")); var dropPlaylist = dropStore.CreatePlaylist("Drop target");
+    var dropMedia = Path.Combine(root, "drop-managed"); var dropService = new AudioDropImportService(dropStore, dropMedia, true, Path.Combine(root, "drop-journals"), Path.Combine(root, "drop-logs"));
+    var dropUpdates = new List<AudioDropProgress>();
+    var dropResult = await dropService.ImportAsync(new[] { dropFolder, dropOne }, dropPlaylist, new InlineProgress<AudioDropProgress>(dropUpdates.Add));
+    Check(dropResult.Imported == 2 && dropResult.Existing == 0 && dropResult.AddedToPlaylist == 2 && dropResult.Unsupported == 1 && dropStore.CountTracks() == 2, "Dropping nested folders imports supported files once and adds them to the playlist");
+    Check(dropStore.QueryTracks(new() { Limit = 10 }).All(t => t.Location.StartsWith(dropMedia, StringComparison.OrdinalIgnoreCase) && File.Exists(t.Location)) && File.Exists(dropOne) && File.Exists(dropTwo), "Managed folder drops copy into organized storage and retain original files");
+    Check(dropUpdates.Any(x => x.Phase == "Scan") && dropUpdates.Last().Completed == 2 && File.ReadAllText(dropResult.LogPath).Contains("Unsupported file"), "Dropped imports report progress and log skipped files");
+    var repeatedDrop = await dropService.ImportAsync(new[] { dropOne, dropTwo }, dropPlaylist);
+    Check(repeatedDrop.Imported == 0 && repeatedDrop.Existing == 2 && repeatedDrop.AddedToPlaylist == 2 && dropStore.CountTracks() == 2 && dropStore.CountTracks(new() { PlaylistId = dropPlaylist }) == 4, "Repeated drops reuse catalog tracks and add requested playlist occurrences");
+    var missingDrop = Path.Combine(root, "missing-dropped.flac");
+    var invalidResult = await dropService.ImportAsync(new[] { missingDrop }, dropPlaylist);
+    Check(invalidResult.Failed == 1 && dropStore.CountTracks() == 2 && File.ReadAllText(invalidResult.LogPath).Contains("missing-dropped.flac"), "Dropped imports log missing paths without altering existing tracks");
+    var unmanagedStore = new LibraryStore(Path.Combine(root, "unmanaged-drop.db"));
+    var unmanagedService = new AudioDropImportService(unmanagedStore, Path.Combine(root, "unused-managed"), false, Path.Combine(root, "unmanaged-journals"), Path.Combine(root, "unmanaged-logs"));
+    var unmanagedResult = await unmanagedService.ImportAsync(new[] { dropOne });
+    Check(unmanagedResult.Imported == 1 && unmanagedStore.QueryTracks(new()).Single().Location == dropOne && !Directory.Exists(Path.Combine(root, "unused-managed")), "A library drop keeps the original location when managed files are off");
+    using (var cancelledDrop = new CancellationTokenSource())
+    {
+        cancelledDrop.Cancel(); var stopped = await unmanagedService.ImportAsync(new[] { dropTwo }, cancellationToken: cancelledDrop.Token);
+        Check(stopped.Cancelled && unmanagedStore.CountTracks() == 1, "A cancelled drop leaves existing library data intact");
+    }
     var playlist = store.CreatePlaylist("Integration playlist");
     store.AddToPlaylist(playlist, new[] { imported.Id });
     var organizer = new FileOrganizer();

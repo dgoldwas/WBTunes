@@ -17,7 +17,6 @@ internal sealed class PreferencesWindow : Window
     readonly Slider volume = new() { Minimum = 0, Maximum = 1, TickFrequency = .05, IsSnapToTickEnabled = false, Width = 260 };
     readonly CheckBox manageImports = new() { Content = "Copy imported audio into the managed music folder" };
     readonly TextBox mediaRoot = new();
-    readonly TextBox conversionRoot = new();
 
     public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory)
     {
@@ -30,7 +29,7 @@ internal sealed class PreferencesWindow : Window
         outputDevice.DisplayMemberPath = "Name"; outputDevice.SelectedValuePath = "Number"; outputDevice.SelectedValue = settings.OutputDeviceNumber;
         if (outputDevice.SelectedIndex < 0 && outputDevice.Items.Count > 0) outputDevice.SelectedIndex = 0;
         volume.Value = Math.Clamp(settings.Volume, 0, 1);
-        manageImports.IsChecked = settings.ManageImports; mediaRoot.Text = settings.MediaRoot; conversionRoot.Text = settings.ConversionOutputDirectory;
+        manageImports.IsChecked = settings.ManageImports; mediaRoot.Text = settings.MediaRoot;
 
         var root = new DockPanel { Margin = new Thickness(18) };
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
@@ -41,7 +40,7 @@ internal sealed class PreferencesWindow : Window
             if (manageImports.IsChecked == true && string.IsNullOrWhiteSpace(mediaRoot.Text)) { MessageBox.Show(this, "Choose a managed music folder before enabling organized imports.", "Preferences"); return; }
             settings.LibraryName = string.IsNullOrWhiteSpace(libraryName.Text) ? "Dan's Library" : libraryName.Text.Trim();
             settings.UseAlbumArtists = useAlbumArtists.IsChecked == true;
-            settings.OutputDeviceNumber = (int?)outputDevice.SelectedValue ?? -1; settings.Volume = (float)volume.Value; settings.ManageImports = manageImports.IsChecked == true; settings.MediaRoot = mediaRoot.Text.Trim(); settings.ConversionOutputDirectory = conversionRoot.Text.Trim(); DialogResult = true;
+            settings.OutputDeviceNumber = (int?)outputDevice.SelectedValue ?? -1; settings.Volume = (float)volume.Value; settings.ManageImports = manageImports.IsChecked == true; settings.MediaRoot = mediaRoot.Text.Trim(); DialogResult = true;
         };
         footer.Children.Add(cancel); footer.Children.Add(save); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
 
@@ -67,7 +66,7 @@ internal sealed class PreferencesWindow : Window
     {
         var page = Page(); page.Children.Add(Label("Managed music folder")); page.Children.Add(new TextBlock { Text = "WBTunes can copy imported or converted tracks into organized folders while keeping source files safe.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
         var media = FolderRow(mediaRoot, "Choose managed folder…"); page.Children.Add(media); manageImports.Margin = new Thickness(0, 10, 0, 0); page.Children.Add(manageImports);
-        page.Children.Add(Label("Converted audio destination")); page.Children.Add(FolderRow(conversionRoot, "Choose destination…")); return page;
+        page.Children.Add(new TextBlock { Text = "Converted audio is placed in the managed music folder.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }); return page;
     }
     UIElement AdvancedTab()
     {
