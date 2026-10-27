@@ -963,24 +963,39 @@ public partial class MainWindow : Window
         await ReloadPlaylistsAsync();
         await RefreshAsync();
     }
-    Point trackDragStart; DataGridRow? trackDragRow;
+    Point trackDragStart; DataGridRow? trackDragRow; bool deferredTrackClick;
     Point playlistDragStart; TreeViewItem? playlistDragNode;
     void Tracks_Pressed(object sender, MouseButtonEventArgs e)
     {
         trackDragRow = FindParent<DataGridRow>(e.OriginalSource as DependencyObject);
         trackDragStart = e.GetPosition(TracksGrid);
+        deferredTrackClick = trackDragRow?.IsSelected == true && TracksGrid.SelectedItems.Count > 1 &&
+            Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1;
+        if (deferredTrackClick) e.Handled = true;
+    }
+    void Tracks_Released(object sender, MouseButtonEventArgs e)
+    {
+        if (deferredTrackClick && trackDragRow?.Item is TrackRow row &&
+            ReferenceEquals(trackDragRow, FindParent<DataGridRow>(e.OriginalSource as DependencyObject)))
+        {
+            TracksGrid.SelectedItems.Clear(); TracksGrid.SelectedItems.Add(row);
+            TracksGrid.CurrentItem = row; trackDragRow.Focus(); e.Handled = true;
+        }
+        deferredTrackClick = false; trackDragRow = null;
     }
     void Tracks_MouseMove(object sender, MouseEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed || trackDragRow == null || !trackDragRow.IsSelected) return;
         var point = e.GetPosition(TracksGrid);
         if (Math.Abs(point.X - trackDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - trackDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-        var selected = Selection(); trackDragRow = null;
+        var selected = Selection(); trackDragRow = null; deferredTrackClick = false;
         if (selected.Count == 0) return;
         var data = new DataObject(); data.SetData("WBTunesTracks", selected.Select(t => t.Id).ToArray());
         if (playlistId.HasValue && selected.All(t => t.PlaylistPosition.HasValue))
             data.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
-        DragDrop.DoDragDrop(TracksGrid, data, DragDropEffects.Copy | DragDropEffects.Move);
+        using var preview = new TrackDragPreview(this, selected);
+        try { DragDrop.DoDragDrop(TracksGrid, data, DragDropEffects.Copy | DragDropEffects.Move); }
+        finally { deferredTrackClick = false; trackDragRow = null; }
     }
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
     void Tracks_DragOver(object sender, DragEventArgs e)
