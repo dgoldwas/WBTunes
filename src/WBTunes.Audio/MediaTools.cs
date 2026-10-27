@@ -122,11 +122,7 @@ public sealed class AudioMetadata
             _ => Path.GetExtension(path).TrimStart('.').ToUpperInvariant()
         };
         if (string.IsNullOrWhiteSpace(format)) format = "Audio";
-        var details = new List<string>();
-        if (BitRateKbps > 0) details.Add($"{BitRateKbps} kbps");
-        if (BitsPerSample > 0) details.Add($"{BitsPerSample}-bit");
-        if (SampleRate > 0) details.Add($"{(SampleRate / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} kHz");
-        return details.Count == 0 ? format : $"{format} · {string.Join(" / ", details)}";
+        return format;
     }
     public static async Task<AudioMetadata> ReadAsync(string path, CancellationToken cancellationToken = default)
     {

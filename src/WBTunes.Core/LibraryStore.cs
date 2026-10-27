@@ -89,6 +89,25 @@ public sealed partial class LibraryStore
         MigrateTrackCounts(c);
         MigrateTrackSorting(c);
         MigrateEditedFields(c);
+        using (var kindMigration = c.CreateCommand())
+        {
+            kindMigration.CommandText = """
+                UPDATE tracks SET kind = CASE
+                  WHEN kind LIKE '% · %' AND json_valid(raw_metadata) AND coalesce(json_extract(raw_metadata, '$.Kind'), '') <> '' THEN CAST(json_extract(raw_metadata, '$.Kind') AS TEXT)
+                  WHEN kind LIKE '% · %' THEN substr(kind, 1, instr(kind, ' · ') - 1)
+                  WHEN lower(location) LIKE '%.flac' THEN 'FLAC'
+                  WHEN lower(location) LIKE '%.mp3' THEN 'MP3'
+                  WHEN lower(location) LIKE '%.m4a' OR lower(location) LIKE '%.aac' THEN 'AAC / M4A'
+                  WHEN lower(location) LIKE '%.wav' THEN 'WAV'
+                  WHEN lower(location) LIKE '%.aif' OR lower(location) LIKE '%.aiff' THEN 'AIFF'
+                  WHEN lower(location) LIKE '%.wma' THEN 'WMA'
+                  WHEN lower(location) LIKE '%.ogg' THEN 'Ogg'
+                  WHEN lower(location) LIKE '%.opus' THEN 'Opus'
+                  ELSE kind END
+                WHERE kind = '' OR (kind LIKE '% · %' AND (kind LIKE '%kHz%' OR kind LIKE '%kbps%' OR kind LIKE '%-bit%'));
+                """;
+            kindMigration.ExecuteNonQuery();
+        }
         using var sizeMigration = c.CreateCommand();
         sizeMigration.CommandText = "PRAGMA table_info(tracks)";
         var hasFileSize = false;
@@ -158,22 +177,6 @@ public sealed partial class LibraryStore
         }
         tx.Commit();
     }
-    public IReadOnlyList<(long Id, string Location)> TracksNeedingKind(long afterId, int limit = 100)
-    {
-        using var c = Open(); using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, location FROM tracks WHERE id > $id AND location <> '' AND kind NOT LIKE '%kHz%' ORDER BY id LIMIT $limit";
-        cmd.Parameters.AddWithValue("$id", afterId); cmd.Parameters.AddWithValue("$limit", limit);
-        using var reader = cmd.ExecuteReader(); var result = new List<(long, string)>();
-        while (reader.Read()) result.Add((reader.GetInt64(0), reader.GetString(1)));
-        return result;
-    }
-    public void UpdateProbedKind(long id, string location, string kind)
-    {
-        using var c = Open(); using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE tracks SET kind=$kind WHERE id=$id AND location=$location AND kind NOT LIKE '%kHz%'";
-        cmd.Parameters.AddWithValue("$kind", kind); cmd.Parameters.AddWithValue("$id", id); cmd.Parameters.AddWithValue("$location", location); cmd.ExecuteNonQuery();
-    }
-
     private SqliteConnection Open()
     {
         var c = new SqliteConnection(connectionString);

@@ -142,34 +142,6 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
         searchTimer.Stop(); changing = false;
         await RefreshAsync();
-        _ = FillMissingAudioKindsAsync();
-    }
-    async Task FillMissingAudioKindsAsync()
-    {
-        try
-        {
-            long after = 0; var updated = 0;
-            while (!lifetime.IsCancellationRequested)
-            {
-                var batch = await Task.Run(() => store.TracksNeedingKind(after), lifetime.Token);
-                if (batch.Count == 0) break;
-                foreach (var (id, location) in batch)
-                {
-                    after = id; lifetime.Token.ThrowIfCancellationRequested();
-                    try
-                    {
-                        var metadata = await Task.Run(() => AudioMetadata.ReadAsync(location, lifetime.Token), lifetime.Token);
-                        await Task.Run(() => store.UpdateProbedKind(id, location, metadata.DescribeKind(location)), lifetime.Token);
-                        updated++;
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { }
-                }
-                if (updated > 0 && !closing) await RefreshAsync();
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { if (!closing) Status.Text = $"Could not update audio format details: {ex.Message}"; }
     }
     TrackQuery Query(bool paged = true)
     {

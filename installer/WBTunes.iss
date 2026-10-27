@@ -1,4 +1,4 @@
-#define AppVersion "0.3.30"
+#define AppVersion "0.3.31"
 [Setup]
 AppId={{583BB60B-66A2-4605-9DE2-5D75E7725B18}
 AppName=WBTunes
@@ -19,7 +19,7 @@ SetupIconFile=..\src\WBTunes.Desktop\Assets\WBTunes.ico
 UninstallDisplayIcon={app}\WBTunes.exe
 CloseApplications=yes
 [Files]
-Source: "..\artifacts\WBTunes-0.3.30-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\artifacts\WBTunes-0.3.31-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{autoprograms}\WBTunes"; Filename: "{app}\WBTunes.exe"
 Name: "{autodesktop}\WBTunes"; Filename: "{app}\WBTunes.exe"; Tasks: desktopicon
