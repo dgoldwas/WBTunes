@@ -16,7 +16,8 @@ internal sealed class HomeSharingWindow : Window
     private readonly string mediaRoot;
     private readonly TextBox code = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 65 };
     private readonly ListView tracks = new() { SelectionMode = SelectionMode.Extended };
-    private readonly TextBox search = new() { Width = 180, Margin = new Thickness(8, 8, 0, 0) };
+    private readonly TextBox search = new() { Width = 160, Margin = new Thickness(8, 8, 0, 0), IsEnabled = false, ToolTip = "Search the connected library" };
+    private readonly Button find = new() { Content = "Search", Margin = new Thickness(4, 8, 0, 0), IsEnabled = false };
     private readonly Button previous = new() { Content = "Previous", Margin = new Thickness(8, 8, 0, 0), IsEnabled = false };
     private readonly Button next = new() { Content = "Next", Margin = new Thickness(8, 8, 0, 0), IsEnabled = false };
     private int offset;
@@ -56,11 +57,15 @@ internal sealed class HomeSharingWindow : Window
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Home Sharing"); }
         };
         stop.Click += (_, _) => { server?.Dispose(); server = null; start.IsEnabled = true; stop.IsEnabled = false; code.Clear(); status.Text = "Sharing stopped."; };
-        header.Children.Add(new TextBlock { Text = "Connection code", Margin = new Thickness(0, 2, 0, 4) }); header.Children.Add(code);
+        header.Children.Add(new TextBlock { Text = "Connection code — paste the code from the sharing computer here", Margin = new Thickness(0, 2, 0, 4) }); header.Children.Add(code);
         var copyCode = new Button { Content = "Copy connection code", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-        copyCode.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(code.Text)) Clipboard.SetText(code.Text.Trim()); }; header.Children.Add(copyCode);
+        var codeButtons = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(codeButtons);
+        copyCode.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(code.Text)) Clipboard.SetText(code.Text.Trim()); }; codeButtons.Children.Add(copyCode);
+        var pasteCode = new Button { Content = "Paste connection code", Margin = new Thickness(8, 6, 0, 0), ToolTip = "Paste the complete code copied from the other computer" };
+        pasteCode.Click += (_, _) => { try { if (Clipboard.ContainsText()) { code.Text = Clipboard.GetText().Trim(); code.Focus(); } else status.Text = "The clipboard does not contain a connection code."; } catch (Exception ex) { status.Text = "Could not read the clipboard: " + ex.Message; } };
+        codeButtons.Children.Add(pasteCode);
         var actions = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(actions); actions.Children.Add(connect); actions.Children.Add(copy); actions.Children.Add(search);
-        var find = new Button { Content = "Search", Margin = new Thickness(4, 8, 0, 0) }; actions.Children.Add(find); actions.Children.Add(previous); actions.Children.Add(next);
+        actions.Children.Add(find); actions.Children.Add(previous); actions.Children.Add(next);
         find.Click += async (_, _) => { offset = 0; await LoadPageAsync(); };
         previous.Click += async (_, _) => { offset = Math.Max(0, offset - 500); await LoadPageAsync(); };
         next.Click += async (_, _) => { offset += 500; await LoadPageAsync(); };
@@ -73,10 +78,11 @@ internal sealed class HomeSharingWindow : Window
     }
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
-        connect.IsEnabled = false; copy.IsEnabled = false;
+        connect.IsEnabled = false; copy.IsEnabled = false; search.IsEnabled = false; find.IsEnabled = false;
+        client = null; ticket = null; tracks.ItemsSource = null; previous.IsEnabled = false; next.IsEnabled = false;
         try
         {
-            ticket = JsonSerializer.Deserialize<ShareTicket>(Convert.FromBase64String(code.Text.Trim())) ?? throw new InvalidDataException("Invalid connection code.");
+            ticket = HomeShareCode.Parse(code.Text);
             client = new HomeShareClient(ticket); offset = 0; await LoadPageAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { status.Text = "Could not connect."; MessageBox.Show(this, ex.Message, "Home Sharing"); }
@@ -90,7 +96,7 @@ internal sealed class HomeSharingWindow : Window
         {
             status.Text = "Loading shared library…";
             var result = await client.ListPageAsync(offset, search.Text.Trim(), closing.Token);
-            tracks.ItemsSource = result; copy.IsEnabled = result.Count > 0; previous.IsEnabled = offset > 0; next.IsEnabled = result.Count == 500;
+            tracks.ItemsSource = result; search.IsEnabled = true; find.IsEnabled = true; copy.IsEnabled = result.Count > 0; previous.IsEnabled = offset > 0; next.IsEnabled = result.Count == 500;
             status.Text = $"Connected: showing {offset + (result.Count > 0 ? 1 : 0):N0}–{offset + result.Count:N0}. Select tracks to copy.";
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { status.Text = "Could not load shared library."; MessageBox.Show(this, ex.Message, "Home Sharing"); }

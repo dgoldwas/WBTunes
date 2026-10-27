@@ -192,6 +192,13 @@ internal static class Program
                 var savedPreset = System.Text.Json.JsonSerializer.Deserialize<ConversionPreset>(serialized)!;
                 if (savedPreset.Name != "My VBR" || savedPreset.Options.RateMode != "vbr" || savedPreset.Options.BitRateKbps != 192) throw new Exception("Conversion preset did not round-trip");
                 conversion.Close(); Console.WriteLine("PASS Conversion dialog adapts by format and preserves the AAC VBR preset");
+                var sharingType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.HomeSharingWindow")!;
+                var sharingStore = (LibraryStore)windowType.GetField("store", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                var sharing = (Window)Activator.CreateInstance(sharingType, window, sharingStore, currentSettings.MediaRoot)!;
+                sharing.ShowActivated = false; sharing.Opacity = 0; sharing.ShowInTaskbar = false; sharing.Show(); sharing.UpdateLayout();
+                var sharingButtons = Descendants(sharing).OfType<Button>().ToArray();
+                if (!sharingButtons.Any(b => Equals(b.Content, "Paste connection code")) || sharingButtons.Single(b => Equals(b.Content, "Search")).IsEnabled) throw new Exception("Home Sharing paste button or initial search state is incorrect");
+                sharing.Close(); Console.WriteLine("PASS Home Sharing has a dedicated paste button and disables search until connected");
                 var type = typeof(MainWindow);
                 var job = type.GetMethod("RunJob", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 var report = type.GetMethod("SetJobProgress", BindingFlags.NonPublic | BindingFlags.Instance)!;

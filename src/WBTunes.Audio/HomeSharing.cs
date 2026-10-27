@@ -11,6 +11,25 @@ using WBTunes.Core;
 namespace WBTunes.Audio;
 
 public sealed record ShareTicket(string Address, int Port, string Secret, string Fingerprint, string LibraryId);
+public static class HomeShareCode
+{
+    public static ShareTicket Parse(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) throw new InvalidDataException("Paste the connection code into the connection-code box, then click Connect.");
+        if (code.Length > 8192) throw new InvalidDataException("The connection code is too long. Copy the complete code from the sharing computer.");
+        try
+        {
+            var ticket = JsonSerializer.Deserialize<ShareTicket>(Convert.FromBase64String(code.Trim()));
+            if (ticket == null || string.IsNullOrWhiteSpace(ticket.Address) || ticket.Port is < 1 or > 65535 ||
+                string.IsNullOrWhiteSpace(ticket.LibraryId) || !IsHex(ticket.Secret, 64) || !IsHex(ticket.Fingerprint, 64))
+                throw new InvalidDataException("The connection code is incomplete. Copy the entire code from the sharing computer.");
+            return ticket;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        { throw new InvalidDataException("This is not a valid WBTunes connection code. Copy the entire code from the sharing computer and paste it into the connection-code box.", ex); }
+    }
+    private static bool IsHex(string? text, int length) => text?.Length == length && text.All(Uri.IsHexDigit);
+}
 public sealed record SharedTrack(long Id, string Extension, Track Metadata);
 internal sealed record ShareRequest(string Secret, string Operation, long TrackId = 0, int Offset = 0, string Search = "");
 internal sealed record ShareResponse(bool Success, string Error = "", long Length = 0, List<SharedTrack>? Tracks = null);

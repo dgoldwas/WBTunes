@@ -40,6 +40,13 @@ try
     using (var share = new HomeShareServer(store))
     {
         var ticket = share.Ticket("127.0.0.1");
+        var connectionCode = Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(ticket));
+        Check(HomeShareCode.Parse("  " + connectionCode + "\n") == ticket, "Home Sharing accepts a complete pasted connection code");
+        foreach (var badCode in new[] { "", "not a connection code", Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("{}")) })
+        {
+            try { HomeShareCode.Parse(badCode); throw new Exception("Invalid connection code accepted"); }
+            catch (InvalidDataException ex) { Check(ex.Message.Contains("connection code", StringComparison.OrdinalIgnoreCase), "Invalid Home Sharing codes give a clear message"); }
+        }
         var remote = new HomeShareClient(ticket);
         var shared = await remote.ListAsync();
         Check(shared.Count == 1 && shared[0].Metadata.Location == "" && shared[0].Metadata.Title == track.Title, "Home Sharing lists metadata without exposing source paths");
