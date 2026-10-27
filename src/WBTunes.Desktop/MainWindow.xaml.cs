@@ -62,11 +62,14 @@ public partial class MainWindow : Window
         }
         catch { }
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) settings.MediaRoot = Path.Combine(App.DataDirectory, "Media");
+        ThemePalette.Apply(settings.DarkMode);
         InitializeComponent();
+        DarkModeMenu.IsChecked = settings.DarkMode;
+        SeekBar.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new System.Windows.Controls.Primitives.DragCompletedEventHandler(Seek_DragCompleted), true);
         LibraryRootButton.Content = $"♫   {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName)}";
         ViewTitle.Text = settings.LibraryName;
         VersionLabel.Text = $"WBTunes {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
-        VolumeBar.Value = settings.Volume;
+        VolumeBar.Value = settings.Volume; UpdateMute();
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
         GroupCompilations.IsChecked = settings.GroupCompilations;
@@ -75,7 +78,7 @@ public partial class MainWindow : Window
         if (SearchField.Items.Count > 0) SearchField.SelectedIndex = Math.Clamp(Array.FindIndex(SearchField.Items.Cast<ComboBoxItem>().ToArray(), item => (string?)item.Tag == settings.SearchField), 0, SearchField.Items.Count - 1);
         RebuildFacets();
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
-        playerTimer.Tick += (_, _) => { if (!SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? "Ⅱ" : "▶"; };
+        playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? "Ⅱ" : "▶"; };
         playerTimer.Start();
         jobTimer.Tick += (_, _) => UpdateJobTiming();
         try { xmlMonitor = new LibraryChangeMonitor(store.DatabasePath); xmlTimer.Tick += (_, _) => CheckXmlExport(); xmlTimer.Start(); CheckXmlExport(); }
@@ -495,7 +498,16 @@ public partial class MainWindow : Window
             sizeColumn.Click += (_, _) => { if (header.Column != null) { header.Column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); } };
             var sizeAll = new MenuItem { Header = "Auto Size All Columns", Style = (Style)FindResource("ColumnChecklistItem") };
             sizeAll.Click += (_, _) => { foreach (var column in TracksGrid.Columns) column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); };
-            menu.Items.Add(sizeColumn); menu.Items.Add(sizeAll); menu.Items.Add(new Separator());
+            var setWidth = new MenuItem { Header = "Set Column Width…", IsEnabled = header.Column != null, Style = (Style)FindResource("ColumnChecklistItem") };
+            setWidth.Click += (_, _) =>
+            {
+                if (header.Column == null) return;
+                var value = Dialogs.Text(this, "Column width", "Width in pixels (30–2000)", Math.Round(header.Column.ActualWidth).ToString(CultureInfo.InvariantCulture));
+                if (value == null) return;
+                if (!double.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var width) || width < 30 || width > 2000) { MessageBox.Show(this, "Enter a width from 30 to 2000 pixels."); return; }
+                header.Column.Width = new DataGridLength(width); Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded);
+            };
+            menu.Items.Add(sizeColumn); menu.Items.Add(sizeAll); menu.Items.Add(setWidth); menu.Items.Add(new Separator());
             PopulateColumnMenu(menu, clear: false);
         };
         header.ContextMenu = menu;
@@ -598,14 +610,21 @@ public partial class MainWindow : Window
     void Report(Exception e)
     {
         Status.Text = e.Message;
-        MessageBox.Show(this, e.Message, "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning);
+        var details = e.Data["ImportLogPath"] is string logPath ? $"{e.Message}\n\nImport log: {logPath}" : e.Message;
+        MessageBox.Show(this, details, "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+    void HomeSharing_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new HomeSharingWindow(this, store, settings.MediaRoot);
+        window.Closed += async (_, _) => { if (window.Imported && !closing) { await ReloadPlaylistsAsync(); await RefreshAsync(); } };
+        window.Show();
     }
     async void ImportXml_Click(object sender, RoutedEventArgs e)
     {
         var d = new OpenFileDialog { Title = "Import external iTunes or WBTunes XML library", Filter = "Library XML|*.xml", InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "iTunes") };
         if (d.ShowDialog(this) != true)
             return;
-        await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); MessageBox.Show(this, $"Library imported.\n\n{result.Tracks:N0} audio tracks\n{result.Playlists:N0} playlist/folder entries\n{result.Skipped:N0} non-audio entries excluded\n\nYour audio files have not been moved.", "Import complete"); });
+        await RunJob("Importing library…", async () => { await Task.Run(() => store.Backup(Path.Combine(App.DataDirectory, $"before-import-{DateTime.Now:yyyyMMdd-HHmmss}.db"))); var operation = jobSerial; var progress = new Progress<ImportProgress>(p => { if (operation != jobSerial || jobCancellation?.IsCancellationRequested == true) return; Status.Text = p.Message; SetJobProgress("Import XML", p.Message, p.TotalBytes > 0 ? Math.Min(p.BytesRead, p.TotalBytes * 99 / 100) : 0, p.TotalBytes, isBytes: true); }); var result = await Task.Run(() => store.ImportXml(d.FileName, progress, JobToken)); MessageBox.Show(this, $"Library imported.\n\n{result.Tracks:N0} audio entries processed\n{result.Playlists:N0} playlist/folder entries\n{result.Skipped:N0} non-audio entries excluded\n\nYour audio files have not been moved.\n\nImport log: {result.LogPath}", "Import complete"); });
     }
     async void AddFiles_Click(object sender, RoutedEventArgs e)
     {
@@ -732,11 +751,10 @@ public partial class MainWindow : Window
     }
     async void NewSmart_Click(object sender, RoutedEventArgs e)
     {
-        var q = Query(false);
-        q.PlaylistId = null;
-        var values = ShowSmartCriteria("New smart playlist", "New smart playlist", q, "Saves the current search and browser filters, plus any numeric ranges or exact text matches below.");
-        if (values == null || !TryApplySmartCriteria(values, q, out var name)) return;
-        await Task.Run(() => store.CreateSmartPlaylist(name, q));
+        var q = new TrackQuery();
+        var editor = new SmartPlaylistEditor(this, "New smart playlist", "New smart playlist", q, playlists);
+        if (editor.ShowDialog() != true) return;
+        await Task.Run(() => store.CreateSmartPlaylist(editor.PlaylistName, editor.Query));
         await ReloadPlaylistsAsync();
     }
     string[]? ShowSmartCriteria(string title, string name, TrackQuery rule, string note)
@@ -801,9 +819,9 @@ public partial class MainWindow : Window
             return;
         }
         var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.SmartQueryJson) ?? new();
-        var values = ShowSmartCriteria("Edit smart playlist", playlist.Name, rule, "Adjust the saved rules. Existing search and Column Browser rules are kept.");
-        if (values == null || !TryApplySmartCriteria(values, rule, out var name)) return;
-        await Task.Run(() => store.UpdateSmartPlaylist(playlist.Id, name, rule));
+        var editor = new SmartPlaylistEditor(this, "Edit smart playlist", playlist.Name, rule, playlists);
+        if (editor.ShowDialog() != true) return;
+        await Task.Run(() => store.UpdateSmartPlaylist(playlist.Id, editor.PlaylistName, editor.Query));
         await ReloadPlaylistsAsync();
         await RefreshAsync();
     }
@@ -984,38 +1002,29 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Select the tracks you want to convert.");
             return;
         }
-        var format = Dialogs.Choose(this, "Convert audio", "Create copies in this format. Originals are retained.", new[] { "flac", "alac", "wav", "aiff", "mp3", "aac" }, settings.LastConversionFormat);
-        if (format == null)
-            return;
-        var sameFormat = string.Equals(format, settings.LastConversionFormat, StringComparison.OrdinalIgnoreCase);
-        var values = Dialogs.Form(this, $"{format.ToUpperInvariant()} encoding", new[] { ("Bit rate kb/s (MP3/AAC only; blank = preset)", sameFormat ? settings.LastBitRate ?? "" : ""), ("Sample rate Hz (blank = source)", sameFormat ? settings.LastSampleRate ?? "" : ""), ("Channels (blank = source; 1 = mono; 2 = stereo)", sameFormat ? settings.LastChannels ?? "" : ""), ("PCM bit depth (lossless only; blank = default)", sameFormat ? settings.LastPcmBits ?? "" : "") }, "Defaults: MP3 320 kb/s, AAC 256 kb/s; source sample rate/channels; WAV/AIFF 24-bit. Source-rate choices: 44100, 48000, 88200, 96000, 192000 Hz, subject to encoder support. Lossless depth: 16 or 24; WAV/AIFF also 32.");
-        if (values == null)
-            return;
-        var parsed = new int?[4];
-        for (var i = 0; i < values.Length; i++)
-        {
-            if (string.IsNullOrWhiteSpace(values[i]))
-                continue;
-            if (!int.TryParse(values[i], out var number) || number <= 0)
-            {
-                MessageBox.Show(this, "Enter positive whole numbers or leave settings blank.");
-                return;
-            }
-            parsed[i] = number;
-        }
-        var conversionOptions = new ConversionOptions { BitRateKbps = parsed[0], SampleRate = parsed[1], Channels = parsed[2], PcmBits = parsed[3] };
-        try { ConversionService.ValidateOptions(format, conversionOptions); }
-        catch (ArgumentException error) { MessageBox.Show(this, error.Message, "Conversion settings", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+        static int? OptionalNumber(string? value) => int.TryParse(value, out var n) && n > 0 ? n : null;
+        var lastOptions = new ConversionOptions { RateMode = settings.LastConversionRateMode ?? "bitrate", BitRateKbps = OptionalNumber(settings.LastBitRate),
+            SampleRate = OptionalNumber(settings.LastSampleRate), Channels = OptionalNumber(settings.LastChannels), PcmBits = OptionalNumber(settings.LastPcmBits) };
+        var editor = new ConversionSettingsWindow(this, settings.ConversionPresets ?? new(), settings.LastConversionFormat, lastOptions);
+        var accepted = editor.ShowDialog() == true;
+        settings.ConversionPresets = editor.Presets.ToList(); SaveSettings();
+        if (!accepted) return;
+        var format = editor.Format; var conversionOptions = editor.Options;
         var d = new OpenFolderDialog { Title = "Choose a folder for converted audio", InitialDirectory = Directory.Exists(settings.ConversionOutputDirectory) ? settings.ConversionOutputDirectory : Environment.GetFolderPath(Environment.SpecialFolder.MyMusic) };
-        if (d.ShowDialog(this) != true)
-            return;
-        settings.LastConversionFormat = format; settings.LastBitRate = values[0]; settings.LastSampleRate = values[1]; settings.LastChannels = values[2]; settings.LastPcmBits = values[3]; settings.ConversionOutputDirectory = d.FolderName; SaveSettings();
+        if (d.ShowDialog(this) != true) return;
+        settings.LastConversionFormat = format; settings.LastConversionRateMode = conversionOptions.RateMode;
+        settings.LastBitRate = conversionOptions.BitRateKbps?.ToString(CultureInfo.InvariantCulture);
+        settings.LastSampleRate = conversionOptions.SampleRate?.ToString(CultureInfo.InvariantCulture);
+        settings.LastChannels = conversionOptions.Channels?.ToString(CultureInfo.InvariantCulture);
+        settings.LastPcmBits = conversionOptions.PcmBits?.ToString(CultureInfo.InvariantCulture);
+        settings.ConversionOutputDirectory = d.FolderName; SaveSettings();
         await RunJob("Converting audio…", async () =>
         {
             var service = new ConversionService(); var converted = 0; var failedCount = 0; var failed = new List<string>();
             foreach (var track in selection)
             {
                 JobToken.ThrowIfCancellationRequested(); Status.Text = $"Converting {converted + failedCount + 1:N0} of {selection.Count:N0}: {track.Title}";
+                SetJobProgress("Convert audio", Status.Text, converted + failedCount, selection.Count);
                 try
                 {
                     var tags = new Dictionary<string, string> { { "title", track.Title }, { "artist", track.Artist }, { "album_artist", track.AlbumArtist }, { "album", track.Album }, { "genre", track.Genre }, { "composer", track.Composer }, { "grouping", track.Grouping }, { "comment", track.Comments }, { "date", track.Year == 0 ? "" : track.Year.ToString(CultureInfo.InvariantCulture) }, { "sort_name", track.SortTitle }, { "sort_artist", track.SortArtist }, { "sort_album", track.SortAlbum } };
@@ -1024,6 +1033,7 @@ public partial class MainWindow : Window
                 }
                 catch (OperationCanceledException) { MessageBox.Show(this, $"Conversion cancelled. Originals are retained. Completed files are kept.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed", "Convert audio", MessageBoxButton.OK, MessageBoxImage.Information); throw; }
                 catch (Exception ex) { failedCount++; if (failed.Count < 10) failed.Add($"{track.Title}: {ex.Message}"); }
+                SetJobProgress("Convert audio", Status.Text, converted + failedCount, selection.Count);
             }
             var details = failed.Count == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failed);
             MessageBox.Show(this, $"Conversion finished. Originals are retained.\n\n{converted:N0} converted and added to WBTunes\n{failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}{details}", "Convert audio", MessageBoxButton.OK, failedCount == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
@@ -1068,7 +1078,7 @@ public partial class MainWindow : Window
             var copies = plan.Items.Count(i => !i.AlreadyOrganized);
             var examples = string.Join("\n", plan.Items.Where(i => !i.AlreadyOrganized).Take(5).Select(i => $"{Path.GetFileName(i.Source)} → {i.Destination}"));
             var missing = plan.Missing.Count == 0 ? "" : $"\n{plan.Missing.Count:N0} missing or inaccessible files will be skipped.";
-            if (MessageBox.Show(this, $"Consolidate the entire library into:\n{root}\n\n{copies:N0} files to copy; {plan.Items.Count - copies:N0} already organized.{missing}\n\n{examples}\n\nOriginal files are retained. Verified copies become the library locations. Continue?", "Consolidate Library", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            if (MessageBox.Show(this, $"Consolidate the entire library into:\n{root}\n\n{copies:N0} files to move; {plan.Items.Count - copies:N0} already organized.{missing}\n\n{examples}\n\nWBTunes will verify each managed copy, update the library, then remove its old file. It will also remove matching old source files from earlier consolidations. Files still used by another library entry or changed since copying are kept. Continue?", "Consolidate Library", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             settings.MediaRoot = root; SaveSettings();
             SetJobProgress("Consolidate", "Consolidating library…", 0, plan.Items.Count);
             var operation = jobSerial;
@@ -1076,8 +1086,14 @@ public partial class MainWindow : Window
             var result = await service.ApplyAsync(plan, cancellationToken: JobToken, itemProgress: progress);
             var issues = plan.Missing.Select(x => "Missing: " + x).Concat(result.Errors).Take(10).ToArray();
             var details = issues.Length == 0 ? "" : "\n\nFirst problems:\n" + string.Join("\n", issues);
-            MessageBox.Show(this, $"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}. Originals are retained.\n\n{result.Copied:N0} copied and updated\n{result.AlreadyOrganized:N0} already organized\n{plan.Missing.Count:N0} missing or inaccessible\n{result.Failed:N0} failed{details}", "Consolidate Library", MessageBoxButton.OK, result.Failed > 0 || plan.Missing.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            MessageBox.Show(this, $"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}.\n\n{result.Copied:N0} moved and updated\n{result.RemovedOriginals:N0} verified old files removed\n{result.RetainedOriginals:N0} old files retained\n{result.AlreadyOrganized:N0} already organized\n{plan.Missing.Count:N0} missing or inaccessible\n{result.Failed:N0} failed{details}", "Consolidate Library", MessageBoxButton.OK, result.Failed > 0 || result.RetainedOriginals > 0 || plan.Missing.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
         });
+    }
+    void DarkMode_Click(object sender, RoutedEventArgs e)
+    {
+        settings.DarkMode = DarkModeMenu.IsChecked;
+        ThemePalette.Apply(settings.DarkMode);
+        SaveSettings();
     }
     void Settings_Click(object sender, RoutedEventArgs e)
     {
@@ -1086,7 +1102,7 @@ public partial class MainWindow : Window
         LibraryRootButton.Content = $"♫   {settings.LibraryName}";
         if (playlistId == null) ViewTitle.Text = settings.LibraryName;
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
-        VolumeBar.Value = settings.Volume;
+        VolumeBar.Value = settings.Volume; UpdateMute();
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
         SaveSettings();
     }
@@ -1254,10 +1270,16 @@ public partial class MainWindow : Window
         NowTitle.Text = "Nothing playing";
         NowArtist.Text = "Select a track to start listening";
     }
+    bool isSeeking;
+    void Seek_Pressed(object sender, MouseButtonEventArgs e) { isSeeking = true; }
     void Seek_Released(object sender, MouseButtonEventArgs e)
     {
-        if (current != null)
-            Dispatcher.BeginInvoke(() => { if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value)); });
+        Dispatcher.BeginInvoke(() => { if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value)); isSeeking = false; });
+    }
+    void Seek_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (current != null) player.Seek(TimeSpan.FromSeconds(SeekBar.Value));
+        isSeeking = false;
     }
     void Seek_KeyUp(object sender, KeyEventArgs e)
     {
@@ -1266,7 +1288,15 @@ public partial class MainWindow : Window
     }
     void Volume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        player.Volume = (float)e.NewValue;
+        player.Volume = settings.Muted ? 0 : (float)e.NewValue;
+    }
+    void Mute_Click(object sender, RoutedEventArgs e) { settings.Muted = !settings.Muted; UpdateMute(); SaveSettings(); }
+    void UpdateMute()
+    {
+        player.Volume = settings.Muted ? 0 : (float)VolumeBar.Value;
+        MuteButton.Content = settings.Muted ? "🔇" : "🔊";
+        MuteButton.ToolTip = settings.Muted ? "Unmute" : "Mute";
+        System.Windows.Automation.AutomationProperties.SetName(MuteButton, settings.Muted ? "Unmute" : "Mute");
     }
     async void Tracks_KeyDown(object sender, KeyEventArgs e)
     {
@@ -1351,6 +1381,8 @@ public partial class MainWindow : Window
         }
         public bool GroupCompilations { get; set; } = true;
         public float Volume { get; set; } = 0.65f;
+        public bool Muted { get; set; }
+        public bool DarkMode { get; set; }
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
         public List<ColumnLayout> Columns { get; set; } = new();
@@ -1364,6 +1396,8 @@ public partial class MainWindow : Window
         public List<SortTerm> SortTerms { get; set; } = new();
         public string GroupBy { get; set; } = "None";
         public int OutputDeviceNumber { get; set; } = -1;
+        public List<ConversionPreset> ConversionPresets { get; set; } = new();
+        public string? LastConversionRateMode { get; set; }
         public string? LastConversionFormat { get; set; }
         public string? LastBitRate { get; set; }
         public string? LastSampleRate { get; set; }

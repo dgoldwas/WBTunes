@@ -9,6 +9,30 @@ public sealed partial class LibraryStore
 {
     public ImportResult ImportXml(string path, IProgress<ImportProgress>? progress = null, CancellationToken cancellationToken = default)
     {
+        var logDirectory = Path.Combine(Path.GetDirectoryName(DatabasePath)!, "Import Logs");
+        Directory.CreateDirectory(logDirectory);
+        var logPath = Path.Combine(logDirectory, $"import-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}-{Guid.NewGuid():N}.log");
+        using var log = new StreamWriter(logPath, false, System.Text.Encoding.UTF8) { AutoFlush = true };
+        log.WriteLine($"Source: {Path.GetFullPath(path)}");
+        log.WriteLine($"Started UTC: {DateTime.UtcNow:O}");
+        try
+        {
+            return ImportXmlCore(path, progress, cancellationToken, log, logPath);
+        }
+        catch (OperationCanceledException)
+        {
+            log.WriteLine("Import canceled; database changes rolled back.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log.WriteLine($"Import failed; database changes rolled back: {ex}");
+            ex.Data["ImportLogPath"] = logPath;
+            throw;
+        }
+    }
+    private ImportResult ImportXmlCore(string path, IProgress<ImportProgress>? progress, CancellationToken cancellationToken, TextWriter log, string logPath)
+    {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreWhitespace = true, IgnoreComments = true, MaxCharactersFromEntities = 1024 });
         reader.MoveToContent();
@@ -37,6 +61,22 @@ public sealed partial class LibraryStore
         map.Parameters.AddWithValue("$source", "");
         map.Parameters.AddWithValue("$id", 0L);
         map.Prepare();
+        using var findExisting = c.CreateCommand();
+        findExisting.Transaction = tx;
+        findExisting.CommandText = """
+            SELECT id FROM tracks WHERE library_id=$lib AND persistent_id=$pid
+            UNION ALL SELECT track_id FROM import_track_aliases WHERE library_id=$lib AND persistent_id=$pid
+            UNION ALL SELECT id FROM tracks WHERE $location<>'' AND (location=$location COLLATE NOCASE OR (source_location<>'' AND source_location=$location COLLATE NOCASE))
+            LIMIT 1
+            """;
+        findExisting.Parameters.AddWithValue("$lib", ""); findExisting.Parameters.AddWithValue("$pid", ""); findExisting.Parameters.AddWithValue("$location", "");
+        findExisting.Prepare();
+        using var owner = c.CreateCommand(); owner.Transaction = tx;
+        owner.CommandText = "SELECT 1 FROM tracks WHERE id=$id AND library_id=$lib AND persistent_id=$pid";
+        owner.Parameters.AddWithValue("$id", 0L); owner.Parameters.AddWithValue("$lib", ""); owner.Parameters.AddWithValue("$pid", ""); owner.Prepare();
+        using var alias = c.CreateCommand(); alias.Transaction = tx;
+        alias.CommandText = "INSERT INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($lib,$pid,$id) ON CONFLICT(library_id,persistent_id) DO UPDATE SET track_id=excluded.track_id";
+        alias.Parameters.AddWithValue("$lib", ""); alias.Parameters.AddWithValue("$pid", ""); alias.Parameters.AddWithValue("$id", 0L); alias.Prepare();
         while (reader.MoveToContent() == XmlNodeType.Element)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -67,13 +107,25 @@ public sealed partial class LibraryStore
                         if (!IsAudio(metadata))
                         {
                             skipped++;
+                            log.WriteLine($"Skipped non-audio track {source}: {Text(metadata, "Name")} ({Text(metadata, "Kind")})");
                             continue;
                         }
                         var track = FromMetadata(metadata);
                         if (string.IsNullOrEmpty(track.PersistentId))
                             track.PersistentId = "source:" + source;
-                        SetTrackUpsert(upsert, track, libraryId, metadata);
-                        var id = (long)upsert.ExecuteScalar()!;
+                        findExisting.Parameters["$lib"].Value = libraryId; findExisting.Parameters["$pid"].Value = track.PersistentId; findExisting.Parameters["$location"].Value = track.Location;
+                        var existing = findExisting.ExecuteScalar();
+                        long id;
+                        if (existing is long existingId)
+                        {
+                            id = existingId;
+                            // Only the owning import may refresh metadata; aliases must not overwrite local or other-library edits.
+                            owner.Parameters["$id"].Value = id; owner.Parameters["$lib"].Value = libraryId; owner.Parameters["$pid"].Value = track.PersistentId;
+                            if (owner.ExecuteScalar() != null) { SetTrackUpsert(upsert, track, libraryId, metadata); id = (long)upsert.ExecuteScalar()!; }
+                            else log.WriteLine($"Matched existing track for source {source}: {track.Title} ({track.Location})");
+                        }
+                        else { SetTrackUpsert(upsert, track, libraryId, metadata); id = (long)upsert.ExecuteScalar()!; }
+                        alias.Parameters["$lib"].Value = libraryId; alias.Parameters["$pid"].Value = track.PersistentId; alias.Parameters["$id"].Value = id; alias.ExecuteNonQuery();
                         map.Parameters["$source"].Value = source;
                         map.Parameters["$id"].Value = id;
                         map.ExecuteNonQuery();
@@ -96,8 +148,18 @@ public sealed partial class LibraryStore
                         cancellationToken.ThrowIfCancellationRequested();
                         var metadata = ReadValue(reader) as Dictionary<string, object?> ?? throw new InvalidDataException("Invalid playlist dictionary.");
                         if (Bool(metadata, "Movies") || Bool(metadata, "TV Shows") || Bool(metadata, "Podcasts") || Bool(metadata, "Music Videos"))
+                        {
+                            log.WriteLine($"Skipped non-audio playlist: {Text(metadata, "Name")}");
                             continue;
-                        ImportPlaylist(c, tx, libraryId, metadata, playlists);
+                        }
+                        string smartJson = "";
+                        if (metadata.ContainsKey("Smart Info") || metadata.ContainsKey("Smart Criteria"))
+                        {
+                            if (ITunesSmartRules.TryDecode(Text(metadata, "Smart Info"), Text(metadata, "Smart Criteria"), out var smartQuery, out var reason, libraryId))
+                                smartJson = JsonSerializer.Serialize(smartQuery);
+                            else log.WriteLine($"Smart playlist rules not imported; saved membership only: {Text(metadata, "Name")}: {reason}");
+                        }
+                        ImportPlaylist(c, tx, libraryId, metadata, playlists, log, smartJson);
                         playlists++;
                         if (playlists % 25 == 0)
                             progress?.Report(new(tracks, playlists, $"Importing {playlists:N0} playlists", stream.Position, stream.Length));
@@ -126,6 +188,7 @@ public sealed partial class LibraryStore
         } // Validate the complete document before committing.
         if (!foundTracks)
             throw new InvalidDataException("The XML file does not contain an iTunes Tracks dictionary.");
+        ValidateImportedPlaylistReferences(c, tx, libraryId, log);
         cancellationToken.ThrowIfCancellationRequested();
         using var settings = c.CreateCommand();
         settings.Transaction = tx;
@@ -135,7 +198,46 @@ public sealed partial class LibraryStore
         settings.ExecuteNonQuery();
         tx.Commit();
         progress?.Report(new(tracks, playlists, $"Imported {tracks:N0} audio tracks and {playlists:N0} playlists"));
-        return new(tracks, playlists, skipped);
+        log.WriteLine($"Completed: {tracks} audio tracks, {playlists} playlists, {skipped} excluded tracks.");
+        return new(tracks, playlists, skipped, logPath);
+    }
+    private static void ValidateImportedPlaylistReferences(SqliteConnection c, SqliteTransaction tx, string libraryId, TextWriter log)
+    {
+        var entries = new Dictionary<string, (long Id, string Name, bool Folder, bool Smart, string Json, bool Edited)>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx; cmd.CommandText = "SELECT id,library_id,persistent_id,name,is_folder,is_smart,smart_rules_json,locally_edited FROM playlists";
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) entries[r.GetString(1) + "\0" + r.GetString(2)] = (r.GetInt64(0), r.GetString(3), r.GetInt64(4) != 0, r.GetInt64(5) != 0, r.GetString(6), r.GetInt64(7) != 0);
+        }
+        static IEnumerable<SmartRule> References(SmartRuleGroup? group)
+        {
+            if (group == null) yield break;
+            foreach (var rule in group.Rules) if (rule.Field == "Playlist") yield return rule;
+            foreach (var child in group.Groups) foreach (var rule in References(child)) yield return rule;
+        }
+        bool Valid(string key, HashSet<string> path, out string reason)
+        {
+            if (!entries.TryGetValue(key, out var entry) || entry.Folder) { reason = "a referenced playlist is missing or is a folder"; return false; }
+            if (!entry.Smart) { reason = ""; return true; }
+            if (string.IsNullOrWhiteSpace(entry.Json)) { reason = "a referenced smart playlist has unsupported rules"; return false; }
+            if (!path.Add(key)) { reason = "playlist references form a cycle"; return false; }
+            try
+            {
+                var query = JsonSerializer.Deserialize<TrackQuery>(entry.Json);
+                foreach (var reference in References(query?.RuleGroup))
+                    if (!Valid(reference.SourceLibraryId + "\0" + reference.Value, path, out reason)) return false;
+                reason = ""; return true;
+            }
+            finally { path.Remove(key); }
+        }
+        foreach (var (key, entry) in entries)
+        {
+            if (!key.StartsWith(libraryId + "\0", StringComparison.OrdinalIgnoreCase) || !entry.Smart || entry.Edited || string.IsNullOrEmpty(entry.Json)) continue;
+            if (Valid(key, new HashSet<string>(StringComparer.OrdinalIgnoreCase), out var reason)) continue;
+            using var disable = c.CreateCommand(); disable.Transaction = tx; disable.CommandText = "UPDATE playlists SET smart_rules_json='' WHERE id=$id AND locally_edited=0"; disable.Parameters.AddWithValue("$id", entry.Id); disable.ExecuteNonQuery();
+            log.WriteLine($"Smart playlist rules not imported; saved membership only: {entry.Name}: {reason}.");
+        }
     }
     private static SqliteCommand BuildTrackUpsert(SqliteConnection c, SqliteTransaction tx)
     {
@@ -161,7 +263,7 @@ public sealed partial class LibraryStore
         foreach (var (name, value) in new (string, object)[] { ("lib", libraryId), ("pid", t.PersistentId), ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("trackCount", t.TrackCount), ("disc", t.DiscNumber), ("discCount", t.DiscCount), ("year", t.Year), ("rating", t.Rating), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0), ("plays", t.PlayCount), ("skips", t.SkipCount), ("duration", t.DurationMs), ("fileSize", Number(raw, "Size")), ("kind", t.Kind), ("added", D(t.DateAdded)), ("last", D(t.LastPlayed)), ("raw", JsonSerializer.Serialize(raw)) })
             cmd.Parameters["$" + name].Value = value;
     }
-    private static void ImportPlaylist(SqliteConnection c, SqliteTransaction tx, string libraryId, Dictionary<string, object?> raw, long ordinal)
+    private static void ImportPlaylist(SqliteConnection c, SqliteTransaction tx, string libraryId, Dictionary<string, object?> raw, long ordinal, TextWriter log, string smartJson)
     {
         var pid = Text(raw, "Playlist Persistent ID");
         if (pid == "")
@@ -171,16 +273,17 @@ public sealed partial class LibraryStore
             deleted.Transaction = tx;
             deleted.CommandText = "SELECT 1 FROM deleted_playlists WHERE library_id=$library AND persistent_id=$persistent";
             deleted.Parameters.AddWithValue("$library", libraryId); deleted.Parameters.AddWithValue("$persistent", pid);
-            if (deleted.ExecuteScalar() is not null) return;
+            if (deleted.ExecuteScalar() is not null) { log.WriteLine($"Skipped previously deleted playlist: {Text(raw, "Name")}"); return; }
         }
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-        INSERT INTO playlists(library_id,persistent_id,name,parent_persistent_id,is_folder,is_smart,raw_metadata)
-        VALUES($lib,$pid,$name,$parent,$folder,$smart,$raw)
+        INSERT INTO playlists(library_id,persistent_id,name,parent_persistent_id,is_folder,is_smart,raw_metadata,smart_rules_json)
+        VALUES($lib,$pid,$name,$parent,$folder,$smart,$raw,$rules)
         ON CONFLICT(library_id,persistent_id) DO UPDATE SET
         name=CASE WHEN playlists.locally_edited=0 THEN excluded.name ELSE playlists.name END,
-        parent_persistent_id=excluded.parent_persistent_id,is_folder=excluded.is_folder,is_smart=excluded.is_smart,raw_metadata=excluded.raw_metadata
+        parent_persistent_id=excluded.parent_persistent_id,is_folder=excluded.is_folder,is_smart=excluded.is_smart,raw_metadata=excluded.raw_metadata,
+        smart_rules_json=CASE WHEN playlists.locally_edited=0 THEN excluded.smart_rules_json ELSE playlists.smart_rules_json END
         RETURNING id,locally_edited;
         """;
         cmd.Parameters.AddWithValue("$lib", libraryId);
@@ -188,6 +291,7 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$name", Text(raw, "Name"));
         cmd.Parameters.AddWithValue("$parent", Text(raw, "Parent Persistent ID"));
         cmd.Parameters.AddWithValue("$folder", Bool(raw, "Folder") ? 1 : 0);
+        cmd.Parameters.AddWithValue("$rules", smartJson);
         cmd.Parameters.AddWithValue("$smart", raw.ContainsKey("Smart Info") || raw.ContainsKey("Smart Criteria") ? 1 : 0);
         // Preserve opaque Apple smart data and all non-item metadata, without duplicating massive item arrays.
         cmd.Parameters.AddWithValue("$raw", JsonSerializer.Serialize(raw.Where(kv => kv.Key != "Playlist Items").ToDictionary(kv => kv.Key, kv => kv.Value)));
@@ -216,7 +320,8 @@ public sealed partial class LibraryStore
             {
                 cmd.Parameters["$pos"].Value = pos++;
                 cmd.Parameters["$source"].Value = Text(item, "Track ID");
-                cmd.ExecuteNonQuery();
+                if (cmd.ExecuteNonQuery() == 0)
+                    log.WriteLine($"Playlist {Text(raw, "Name")}: track ID {Text(item, "Track ID")} was not imported.");
             }
         }
     }

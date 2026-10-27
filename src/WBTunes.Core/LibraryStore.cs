@@ -73,6 +73,7 @@ public sealed partial class LibraryStore
             CREATE INDEX IF NOT EXISTS tracks_year_rating ON tracks(year,rating);
             CREATE INDEX IF NOT EXISTS tracks_disc_track ON tracks(disc_number,track_number);
             CREATE INDEX IF NOT EXISTS tracks_date_added ON tracks(date_added);
+            CREATE TABLE IF NOT EXISTS import_track_aliases(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY,library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,name TEXT NOT NULL,
               parent_persistent_id TEXT NOT NULL DEFAULT '',is_folder INTEGER NOT NULL DEFAULT 0,is_smart INTEGER NOT NULL DEFAULT 0,
               smart_rules_json TEXT NOT NULL DEFAULT '',raw_metadata TEXT NOT NULL DEFAULT '{}',locally_edited INTEGER NOT NULL DEFAULT 0,
@@ -162,6 +163,17 @@ public sealed partial class LibraryStore
         c.Open();
         var compareInfo = CultureInfo.InvariantCulture.CompareInfo;
         c.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, CompareOptions.IgnoreCase));
+        c.CreateFunction<string?, string?, string?, bool>("wbtunes_rule_match", (value, term, mode) =>
+        {
+            value ??= ""; term ??= "";
+            return mode switch
+            {
+                "contains" => compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0,
+                "startsWith" => compareInfo.IsPrefix(value, term, CompareOptions.IgnoreCase),
+                "endsWith" => compareInfo.IsSuffix(value, term, CompareOptions.IgnoreCase),
+                _ => false
+            };
+        }, isDeterministic: true);
         c.CreateFunction<string?, string?, bool>("wbtunes_contains", (value, term) => !string.IsNullOrEmpty(value) && !string.IsNullOrEmpty(term) && compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0, isDeterministic: true);
         using var cmd = c.CreateCommand();
         cmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=60000;";
@@ -225,8 +237,9 @@ public sealed partial class LibraryStore
         Compilation = N(r, "compilation") != 0,
         Enabled = N(r, "enabled") != 0
     };
-    private static string Filter(TrackQuery q, SqliteCommand cmd, string prefix = "")
+    private static string Filter(TrackQuery q, SqliteCommand cmd, string prefix = "", HashSet<string>? referencePath = null)
     {
+        referencePath ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var clauses = new List<string> { "1=1" };
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
@@ -318,9 +331,113 @@ public sealed partial class LibraryStore
         if (q.MaximumDurationMs.HasValue) { clauses.Add($"t.duration_ms <= ${prefix}max_duration"); cmd.Parameters.AddWithValue("$" + prefix + "max_duration", q.MaximumDurationMs.Value); }
         if (q.MinimumFileSizeBytes.HasValue) { clauses.Add($"t.file_size_bytes >= ${prefix}min_size"); cmd.Parameters.AddWithValue("$" + prefix + "min_size", q.MinimumFileSizeBytes.Value); }
         if (q.MaximumFileSizeBytes.HasValue) { clauses.Add($"t.file_size_bytes <= ${prefix}max_size"); cmd.Parameters.AddWithValue("$" + prefix + "max_size", q.MaximumFileSizeBytes.Value); }
+        if (q.RuleGroup != null)
+        {
+            var index = 0;
+            clauses.Add(CompileSmartGroup(q.RuleGroup, cmd, prefix + "group_", ref index, 0, referencePath));
+        }
         if (q.RequiredRule != null)
-            clauses.Add("(" + Filter(q.RequiredRule, cmd, prefix + "smart_") + ")");
+            clauses.Add("(" + Filter(q.RequiredRule, cmd, prefix + "smart_", referencePath) + ")");
         return string.Join(" AND ", clauses);
+    }
+    private static string CompileSmartGroup(SmartRuleGroup group, SqliteCommand cmd, string prefix, ref int index, int depth, HashSet<string> referencePath)
+    {
+        if (depth > 16 || group.Rules.Count + group.Groups.Count > 100)
+            throw new InvalidDataException("Smart playlist rules exceed the supported complexity.");
+        var match = group.Match.ToLowerInvariant();
+        if (match is not ("all" or "any")) throw new InvalidDataException("Unknown smart playlist group operator.");
+        var terms = new List<string>();
+        foreach (var rule in group.Rules)
+        {
+            if (rule.Field == "Playlist")
+            {
+                if (rule.Operator is not ("is" or "isNot") || string.IsNullOrWhiteSpace(rule.SourceLibraryId) || string.IsNullOrWhiteSpace(rule.Value))
+                    throw new InvalidDataException("Invalid playlist membership rule.");
+                var libraryParameter = "$" + prefix + index++; var playlistParameter = "$" + prefix + index++;
+                cmd.Parameters.AddWithValue(libraryParameter, rule.SourceLibraryId); cmd.Parameters.AddWithValue(playlistParameter, rule.Value);
+                using var lookup = cmd.Connection!.CreateCommand();
+                lookup.Transaction = cmd.Transaction;
+                lookup.CommandText = "SELECT is_folder,is_smart,smart_rules_json FROM playlists WHERE library_id=$lib AND persistent_id=$id";
+                lookup.Parameters.AddWithValue("$lib", rule.SourceLibraryId); lookup.Parameters.AddWithValue("$id", rule.Value);
+                using var reader = lookup.ExecuteReader();
+                if (!reader.Read() || reader.GetInt64(0) != 0) { terms.Add("1=0"); continue; }
+                var isSmart = reader.GetInt64(1) != 0; var smartJson = reader.GetString(2); reader.Close();
+                string matches;
+                if (isSmart)
+                {
+                    if (string.IsNullOrWhiteSpace(smartJson)) { terms.Add("1=0"); continue; }
+                    var key = rule.SourceLibraryId + "\0" + rule.Value;
+                    if (!referencePath.Add(key)) { terms.Add("1=0"); continue; }
+                    try
+                    {
+                        var referenced = JsonSerializer.Deserialize<TrackQuery>(smartJson) ?? throw new InvalidDataException("Invalid referenced smart playlist.");
+                        referenced.PlaylistId = null;
+                        matches = "(" + Filter(referenced, cmd, prefix + "ref_" + index++ + "_", referencePath) + ")";
+                    }
+                    finally { referencePath.Remove(key); }
+                }
+                else matches = $"EXISTS (SELECT 1 FROM playlists sp JOIN playlist_items si ON si.playlist_id=sp.id WHERE sp.library_id={libraryParameter} AND sp.persistent_id={playlistParameter} AND si.track_id=t.id)";
+                terms.Add(rule.Operator == "isNot" ? "NOT (" + matches + ")" : matches); continue;
+            }
+            if (rule.Field is "DateAdded" or "LastPlayed")
+            {
+                var dateColumn = rule.Field == "DateAdded" ? "t.date_added" : "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))";
+                var dateParameter = "$" + prefix + index++;
+                if (rule.Operator is "isAfter" or "isBefore")
+                {
+                    if (!DateTimeOffset.TryParse(rule.Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)) throw new InvalidDataException("A date rule needs a valid date.");
+                    cmd.Parameters.AddWithValue(dateParameter, date.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                    terms.Add($"({dateColumn}<>'' AND julianday({dateColumn}) {(rule.Operator == "isAfter" ? ">" : "<")} julianday({dateParameter}))");
+                }
+                else if (rule.Operator is "withinLast" or "notWithinLast")
+                {
+                    if (!long.TryParse(rule.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || seconds < 0) throw new InvalidDataException("A relative date rule needs a nonnegative number of seconds.");
+                    cmd.Parameters.AddWithValue(dateParameter, seconds);
+                    terms.Add($"({dateColumn}<>'' AND (julianday('now') - julianday({dateColumn})) * 86400 {(rule.Operator == "withinLast" ? "<" : ">=")} {dateParameter})");
+                }
+                else throw new InvalidDataException("Unsupported date rule operator.");
+                continue;
+            }
+            var (column, numeric) = rule.Field switch
+            {
+                "Title" => ("t.title", false), "Artist" => ("t.artist", false), "AlbumArtist" => ("t.album_artist", false),
+                "Album" => ("t.album", false), "Genre" => ("t.genre", false), "Composer" => ("t.composer", false),
+                "Grouping" => ("t.grouping_name", false), "Comments" => ("t.comments", false), "Kind" => ("t.kind", false),
+                "Year" => ("t.year", true), "Rating" => ("t.rating", true), "PlayCount" => ("(t.imported_plays+t.local_plays)", true),
+                "SkipCount" => ("t.skip_count", true), "DurationMs" => ("t.duration_ms", true), "FileSizeBytes" => ("t.file_size_bytes", true),
+                "TrackNumber" => ("t.track_number", true), "DiscNumber" => ("t.disc_number", true), "Compilation" => ("t.compilation", true),
+                "BitRate" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Bit Rate\"') AS INTEGER),0) ELSE 0 END", true),
+                "SampleRate" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Sample Rate\"') AS INTEGER),0) ELSE 0 END", true),
+                "BPM" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.BPM') AS INTEGER),0) ELSE 0 END", true),
+                _ => throw new InvalidDataException($"Unsupported smart playlist field: {rule.Field}")
+            };
+            var parameter = "$" + prefix + index++;
+            if (numeric)
+            {
+                if (!long.TryParse(rule.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+                    throw new InvalidDataException("A numeric smart playlist rule needs an integer value.");
+                var op = rule.Operator switch { "is" => "=", "isNot" => "<>", "greaterThan" => ">", "lessThan" => "<", "atLeast" => ">=", "atMost" => "<=", _ => throw new InvalidDataException("Unsupported numeric smart playlist operator.") };
+                cmd.Parameters.AddWithValue(parameter, value);
+                terms.Add($"{column} {op} {parameter}");
+            }
+            else
+            {
+                if (rule.Operator is "is" or "isNot")
+                {
+                    cmd.Parameters.AddWithValue(parameter, rule.Value);
+                    terms.Add($"{column} {(rule.Operator == "is" ? "=" : "<>")} {parameter} COLLATE WBTUNES_NOCASE");
+                }
+                else
+                {
+                    var mode = rule.Operator switch { "contains" or "doesNotContain" => "contains", "startsWith" => "startsWith", "endsWith" => "endsWith", _ => throw new InvalidDataException("Unsupported text smart playlist operator.") };
+                    cmd.Parameters.AddWithValue(parameter, rule.Value);
+                    var expression = $"wbtunes_rule_match({column},{parameter},'{mode}')";
+                    terms.Add(rule.Operator == "doesNotContain" ? "NOT (" + expression + ")" : expression);
+                }
+            }
+        }
+        foreach (var child in group.Groups) terms.Add(CompileSmartGroup(child, cmd, prefix, ref index, depth + 1, referencePath));
+        return terms.Count == 0 ? (match == "all" ? "1=1" : "1=0") : "(" + string.Join(match == "all" ? " AND " : " OR ", terms) + ")";
     }
     private static void AddNumericChoices<T>(IReadOnlyList<T> values, string expression, string parameterName, SqliteCommand cmd, List<string> clauses, string prefix) where T : struct
     {
@@ -525,6 +642,30 @@ public sealed partial class LibraryStore
         foreach (var (name, value) in new (string, object)[] { ("title", t.Title), ("artist", t.Artist), ("albumArtist", t.AlbumArtist), ("album", t.Album), ("genre", t.Genre), ("composer", t.Composer), ("grouping", t.Grouping), ("sortTitle", t.SortTitle), ("sortArtist", t.SortArtist), ("sortAlbum", t.SortAlbum), ("sortAlbumArtist", t.SortAlbumArtist), ("sortComposer", t.SortComposer), ("track", t.TrackNumber), ("trackCount", t.TrackCount), ("disc", t.DiscNumber), ("discCount", t.DiscCount), ("year", t.Year), ("rating", Math.Clamp(t.Rating, 0, 100)), ("location", t.Location), ("comments", t.Comments), ("compilation", t.Compilation ? 1 : 0), ("enabled", t.Enabled ? 1 : 0) })
             cmd.Parameters.AddWithValue("$" + name, value ?? "");
     }
+    public bool HasTrackAtLocation(string path)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM tracks WHERE location=$path COLLATE NOCASE LIMIT 1";
+        cmd.Parameters.AddWithValue("$path", Path.GetFullPath(path)); return cmd.ExecuteScalar() != null;
+    }
+    public bool HasSharedTrack(string remoteLibraryId, long remoteTrackId)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
+        cmd.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); cmd.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture));
+        return cmd.ExecuteScalar() != null;
+    }
+    public long AddSharedTrack(string remoteLibraryId, long remoteTrackId, Track track)
+    {
+        using var c = Open(); using var tx = c.BeginTransaction();
+        using var lookup = c.CreateCommand(); lookup.Transaction = tx;
+        lookup.CommandText = "SELECT track_id FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
+        lookup.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); lookup.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture));
+        if (lookup.ExecuteScalar() is long existing) { tx.Commit(); return existing; }
+        var id = AddTrack(c, tx, track);
+        lookup.CommandText = "INSERT INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($library,$id,$track)";
+        lookup.Parameters.AddWithValue("$track", id); lookup.ExecuteNonQuery(); tx.Commit(); return id;
+    }
     public long AddTrack(Track t)
     {
         using var c = Open();
@@ -666,7 +807,7 @@ public sealed partial class LibraryStore
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A smart playlist needs a name.", nameof(name));
         rule.PlaylistId = null;
         using var c = Open(); using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE playlists SET name=$name,smart_rules_json=$json,locally_edited=1 WHERE id=$id AND library_id='local' AND is_smart=1 AND smart_rules_json<>''";
+        cmd.CommandText = "UPDATE playlists SET name=$name,smart_rules_json=$json,locally_edited=1 WHERE id=$id AND is_smart=1 AND smart_rules_json<>''";
         cmd.Parameters.AddWithValue("$name", name.Trim()); cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(rule)); cmd.Parameters.AddWithValue("$id", id);
         if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("This playlist does not contain editable WBTunes smart rules.");
     }

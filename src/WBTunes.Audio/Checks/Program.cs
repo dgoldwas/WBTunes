@@ -31,6 +31,16 @@ try
     var customizedMetadata=await AudioMetadata.ReadAsync(customized);
     Check(customizedMetadata.SampleRate==48000 && customizedMetadata.Channels==2 && customizedMetadata.BitRateKbps==128,"MP3 obeys explicit bitrate, sample rate and channel count");
     Check(customizedMetadata.Title=="Library title override" && customizedMetadata.AlbumArtist=="Library album artist","Conversion writes library metadata overrides");
+    var vbrOutput = await conversion.ConvertAsync(source, Path.Combine(root, "vbr"), "aac", new ConversionOptions { RateMode = "vbr", BitRateKbps = 192, Channels = 2 });
+    var vbrMeta = await AudioMetadata.ReadAsync(vbrOutput);
+    Check(Path.GetExtension(vbrOutput) == ".m4a" && vbrMeta.Channels == 2 && vbrMeta.DurationMs > 0, "AAC VBR preset creates playable stereo M4A");
+    var probeInfo = new ProcessStartInfo(MediaTools.Resolve("ffprobe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+    foreach (var arg in new[] { "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=size", "-of", "csv=p=0", vbrOutput }) probeInfo.ArgumentList.Add(arg);
+    using (var probe = Process.Start(probeInfo)!)
+    {
+        var packets = await probe.StandardOutput.ReadToEndAsync(); await probe.WaitForExitAsync();
+        Check(probe.ExitCode == 0 && packets.Split('\n', StringSplitOptions.RemoveEmptyEntries).Distinct().Count() > 1, "AAC VBR output has variable packet sizes");
+    }
     foreach(var (format,settings) in new[]{
         ("aac",new ConversionOptions{BitRateKbps=96,SampleRate=44100,Channels=1}),
         ("wav",new ConversionOptions{PcmBits=16,SampleRate=48000,Channels=2}),

@@ -23,7 +23,7 @@ internal sealed class PreferencesWindow : Window
     {
         Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory;
         Title = "Preferences"; Width = 650; Height = 490; MinWidth = 610; MinHeight = 450; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Brushes.White; ResizeMode = ResizeMode.CanResize;
+        SetResourceReference(BackgroundProperty, "ToneFFFFFF"); ResizeMode = ResizeMode.CanResize;
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;
         outputDevice.ItemsSource = new[] { new DeviceOption(-1, "System default") }.Concat(outputs.Select(d => new DeviceOption(d.Number, d.Name))).ToList();

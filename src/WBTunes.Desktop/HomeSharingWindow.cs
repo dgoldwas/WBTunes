@@ -1,0 +1,151 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using WBTunes.Audio;
+using WBTunes.Core;
+
+namespace WBTunes.Desktop;
+
+internal sealed class HomeSharingWindow : Window
+{
+    private readonly LibraryStore store;
+    private readonly string mediaRoot;
+    private readonly TextBox code = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 65 };
+    private readonly ListView tracks = new() { SelectionMode = SelectionMode.Extended };
+    private readonly TextBox search = new() { Width = 180, Margin = new Thickness(8, 8, 0, 0) };
+    private readonly Button previous = new() { Content = "Previous", Margin = new Thickness(8, 8, 0, 0), IsEnabled = false };
+    private readonly Button next = new() { Content = "Next", Margin = new Thickness(8, 8, 0, 0), IsEnabled = false };
+    private int offset;
+    private bool transferring;
+    private readonly TextBlock status = new() { Text = "Share this library or enter a connection code.", Margin = new Thickness(0, 8, 0, 0) };
+    private readonly ProgressBar progress = new() { Height = 8, Margin = new Thickness(0, 6, 0, 0), Minimum = 0, Maximum = 100 };
+    private readonly Button connect = new() { Content = "Connect", Margin = new Thickness(0, 8, 8, 0), Padding = new Thickness(10, 4, 10, 4) };
+    private readonly Button copy = new() { Content = "Copy selected to library", Margin = new Thickness(0, 8, 8, 0), Padding = new Thickness(10, 4, 10, 4), IsEnabled = false };
+    private readonly CancellationTokenSource closing = new();
+    private HomeShareServer? server;
+    private HomeShareClient? client;
+    private ShareTicket? ticket;
+    public bool Imported { get; private set; }
+
+    public HomeSharingWindow(Window owner, LibraryStore library, string managedRoot)
+    {
+        Owner = owner; Title = "Home Sharing"; Width = 850; Height = 620; MinWidth = 600; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        store = library; mediaRoot = managedRoot;
+        var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
+        var header = new StackPanel(); DockPanel.SetDock(header, Dock.Top); panel.Children.Add(header);
+        header.Children.Add(new TextBlock { Text = "On the computer sharing music, start sharing and send its connection code to the other computer. Keep WBTunes open while copying.", TextWrapping = TextWrapping.Wrap });
+        var shareButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 8) }; header.Children.Add(shareButtons);
+        var start = new Button { Content = "Start sharing this library", Padding = new Thickness(10, 4, 10, 4) }; shareButtons.Children.Add(start);
+        var stop = new Button { Content = "Stop sharing", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4), IsEnabled = false }; shareButtons.Children.Add(stop);
+        start.Click += (_, _) =>
+        {
+            try
+            {
+                var addresses = Dns.GetHostAddresses(Dns.GetHostName()).Where(x => x.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(x)).Select(x => x.ToString()).ToArray();
+                if (addresses.Length == 0) throw new IOException("No local IPv4 network address was found.");
+                var address = addresses.Length == 1 ? addresses[0] : Dialogs.Choose(this, "Choose network", "Choose the address reachable by the other computer", addresses);
+                if (address == null) return;
+                server = new HomeShareServer(store); var bytes = JsonSerializer.SerializeToUtf8Bytes(server.Ticket(address));
+                code.Text = Convert.ToBase64String(bytes); start.IsEnabled = false; stop.IsEnabled = true;
+                status.Text = "Sharing is on. Give the connection code only to someone you trust; allow WBTunes through Windows Firewall on private networks if prompted.";
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Home Sharing"); }
+        };
+        stop.Click += (_, _) => { server?.Dispose(); server = null; start.IsEnabled = true; stop.IsEnabled = false; code.Clear(); status.Text = "Sharing stopped."; };
+        header.Children.Add(new TextBlock { Text = "Connection code", Margin = new Thickness(0, 2, 0, 4) }); header.Children.Add(code);
+        var copyCode = new Button { Content = "Copy connection code", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        copyCode.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(code.Text)) Clipboard.SetText(code.Text.Trim()); }; header.Children.Add(copyCode);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(actions); actions.Children.Add(connect); actions.Children.Add(copy); actions.Children.Add(search);
+        var find = new Button { Content = "Search", Margin = new Thickness(4, 8, 0, 0) }; actions.Children.Add(find); actions.Children.Add(previous); actions.Children.Add(next);
+        find.Click += async (_, _) => { offset = 0; await LoadPageAsync(); };
+        previous.Click += async (_, _) => { offset = Math.Max(0, offset - 500); await LoadPageAsync(); };
+        next.Click += async (_, _) => { offset += 500; await LoadPageAsync(); };
+        var footer = new StackPanel(); DockPanel.SetDock(footer, Dock.Bottom); panel.Children.Add(footer); footer.Children.Add(progress); footer.Children.Add(status);
+        var grid = new GridView(); grid.Columns.Add(new GridViewColumn { Header = "Title", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Title"), Width = 280 });
+        grid.Columns.Add(new GridViewColumn { Header = "Artist", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Artist"), Width = 190 });
+        grid.Columns.Add(new GridViewColumn { Header = "Album", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Album"), Width = 200 }); tracks.View = grid; panel.Children.Add(tracks);
+        connect.Click += Connect_Click; copy.Click += Copy_Click;
+        Closed += (_, _) => { closing.Cancel(); server?.Dispose(); };
+    }
+    private async void Connect_Click(object sender, RoutedEventArgs e)
+    {
+        connect.IsEnabled = false; copy.IsEnabled = false;
+        try
+        {
+            ticket = JsonSerializer.Deserialize<ShareTicket>(Convert.FromBase64String(code.Text.Trim())) ?? throw new InvalidDataException("Invalid connection code.");
+            client = new HomeShareClient(ticket); offset = 0; await LoadPageAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { status.Text = "Could not connect."; MessageBox.Show(this, ex.Message, "Home Sharing"); }
+        finally { connect.IsEnabled = true; }
+    }
+    private async Task LoadPageAsync()
+    {
+        if (client == null) return;
+        connect.IsEnabled = false; copy.IsEnabled = false; previous.IsEnabled = false; next.IsEnabled = false;
+        try
+        {
+            status.Text = "Loading shared library…";
+            var result = await client.ListPageAsync(offset, search.Text.Trim(), closing.Token);
+            tracks.ItemsSource = result; copy.IsEnabled = result.Count > 0; previous.IsEnabled = offset > 0; next.IsEnabled = result.Count == 500;
+            status.Text = $"Connected: showing {offset + (result.Count > 0 ? 1 : 0):N0}–{offset + result.Count:N0}. Select tracks to copy.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { status.Text = "Could not load shared library."; MessageBox.Show(this, ex.Message, "Home Sharing"); }
+        finally { connect.IsEnabled = true; }
+    }
+    private async void Copy_Click(object sender, RoutedEventArgs e)
+    {
+        if (client == null || ticket == null) return;
+        var selected = tracks.SelectedItems.Cast<SharedTrack>().ToArray(); if (selected.Length == 0) return;
+        copy.IsEnabled = false; connect.IsEnabled = false; transferring = true; int copied = 0, duplicates = 0, failed = 0;
+        var failures = new List<string>(); var watch = System.Diagnostics.Stopwatch.StartNew();
+        var tempRoot = Path.Combine(Path.GetTempPath(), "WBTunes-share-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(tempRoot);
+        try
+        {
+            for (int i = 0; i < selected.Length; i++)
+            {
+                closing.Token.ThrowIfCancellationRequested(); var item = selected[i];
+                var eta = i == 0 ? "estimating" : TimeSpan.FromSeconds(watch.Elapsed.TotalSeconds * (selected.Length - i) / i).ToString(@"hh\:mm\:ss");
+                status.Text = $"Copying {i + 1:N0} of {selected.Length:N0} · elapsed {watch.Elapsed:hh\\:mm\\:ss} · remaining {eta} · {item.Metadata.Title}";
+                try
+                {
+                    if (store.HasSharedTrack(ticket.LibraryId, item.Id)) { duplicates++; continue; }
+                    var extension = item.Extension.ToLowerInvariant();
+                    if (!new[] { ".mp3", ".m4a", ".m4b", ".aac", ".wav", ".aif", ".aiff", ".flac", ".alac", ".ogg", ".opus", ".wma" }.Contains(extension)) throw new IOException("Unsupported audio file type.");
+                    var temp = Path.Combine(tempRoot, Guid.NewGuid().ToString("N") + extension);
+                    var currentIndex = i;
+                    var transferProgress = new Progress<(long Bytes, long Total)>(p =>
+                    {
+                        if (closing.IsCancellationRequested || !transferring) return;
+                        var portion = p.Total > 0 ? (double)p.Bytes / p.Total : 0;
+                        var completed = currentIndex + portion;
+                        progress.Value = 100d * completed / selected.Length;
+                        var remainingSeconds = completed > 0 ? watch.Elapsed.TotalSeconds * (selected.Length - completed) / completed : 0;
+                        var remaining = completed > 0 && double.IsFinite(remainingSeconds) && remainingSeconds < TimeSpan.MaxValue.TotalSeconds ? TimeSpan.FromSeconds(remainingSeconds).ToString(@"hh\:mm\:ss") : "estimating";
+                        status.Text = $"Copying {currentIndex + 1:N0} of {selected.Length:N0} · elapsed {watch.Elapsed:hh\\:mm\\:ss} · remaining {remaining} · {item.Metadata.Title}";
+                    });
+                    await client.DownloadAsync(item, temp, closing.Token, transferProgress);
+                    var t = item.Metadata; t.Location = temp; t.SourceLocation = "";
+                    var organizer = new FileOrganizer(); var plan = organizer.Preview(new[] { new OrganizeTrack(t.Id, temp, t.Title, t.Artist, t.Album, t.AlbumArtist, t.TrackNumber, t.DiscNumber, t.Compilation) }, mediaRoot);
+                    var paths = await organizer.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), closing.Token);
+                    t.Location = paths[t.Id]; t.SourceLocation = ""; store.AddSharedTrack(ticket.LibraryId, item.Id, t); File.Delete(temp); copied++; Imported = true;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { failed++; failures.Add($"{item.Metadata.Title}: {ex.Message}"); }
+                finally { progress.Value = (i + 1) * 100d / selected.Length; }
+            }
+            status.Text = $"Copied {copied:N0}; already imported {duplicates:N0}; failed {failed:N0}.";
+            if (failed > 0)
+            {
+                var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir);
+                var log = Path.Combine(dir, $"home-sharing-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, failures);
+                MessageBox.Show(this, $"{status.Text}\n\nFailure log: {log}", "Home Sharing");
+            }
+        }
+        catch (OperationCanceledException) { status.Text = "Copy cancelled; completed tracks remain in the library."; }
+        finally { transferring = false; try { Directory.Delete(tempRoot, true); } catch (IOException) { } copy.IsEnabled = true; connect.IsEnabled = true; }
+    }
+}
+

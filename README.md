@@ -1,10 +1,10 @@
-# WBTunes 0.3.22 — Windows development preview
+# WBTunes 0.3.23 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.22-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.23-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion require **ffmpeg.exe and ffprobe.exe**. WBTunes searches `tools/` beside the application, the application folder, then PATH. Alternatively set `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` to explicit executable paths. These are already installed on the development computer. They are not bundled with the application.
 
@@ -23,7 +23,7 @@ The default database, settings, import backups, and organization journals are in
 - Importing XML, adding audio, and consolidating the library show a progress panel with elapsed time and an estimated remaining time when a total is available. Folder scanning and other phases with unknown totals show indeterminate progress.
 - Import audio files or recursively scan a folder. Folder import skips reparse points, ignores inaccessible directories, reports duplicates, and continues after per-file errors.
 - Convert creates and imports MP3, AAC, FLAC, ALAC, WAV, or AIFF. Defaults are MP3 320 kb/s, AAC 256 kb/s and WAV/AIFF 24-bit; the conversion dialog accepts supported bitrate, sample-rate, channel, and bit-depth settings. Original audio is retained. Protected DRM files cannot be converted. Conversion and organization have a Cancel operation button; previously completed work is retained.
-- File → Consolidate Library copies the entire catalog into the managed music folder, independent of the current selection and filters. Files are organized by album artist/album and track number, verified before library locations change, and originals are retained. Missing files are skipped and reported; completed work remains if canceled.
+- File → Consolidate Library moves the entire catalog into the managed music folder, independent of the current selection and filters. Files are organized by album artist/album and track number. WBTunes verifies each copy and updates the library before removing the old file; it also removes matching old sources left by previous consolidations. Changed files or files still referenced by another library entry are retained and reported. Missing files are skipped; completed work remains if canceled.
 - Organize files previews `Album Artist/Album/[disc-]track Title.ext` destinations, copies and verifies audio, updates WBTunes locations, and retains originals. Preferences can enable organized copies for future audio imports. XML imports keep their source paths.
 
 ## Library XML and RadioStudio
@@ -62,6 +62,27 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.22-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer. Home Sharing is not implemented yet.
+Run `artifacts/WBTunes-0.3.23-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. This preview installer does not include FFmpeg or FFprobe; install them separately as described above on every computer.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
+
+
+## Home Sharing (preview)
+
+Install and open WBTunes on both computers. On the computer with the music, choose **File > Home Sharing**, select **Start sharing this library**, and copy its connection code. Keep that window open while sharing. Give the code only to someone you trust. On the other computer, open **File > Home Sharing**, paste the code and select **Connect**. Select tracks in the shared library and choose **Copy selected to library**. Copies are verified and organized in your managed media folder; repeated copies from the same library are skipped. If Windows Firewall asks, allow access on private networks. Both computers must be reachable on the same local network; this preview uses a connection code rather than automatic discovery. The code is valid only while that sharing session remains open.
+
+Connections use TLS with a certificate fingerprint contained in the connection code. Treat the entire code as a password and share it through a trusted channel. The preview has been tested on one computer using a local network connection; separate-computer and firewall behavior still need verification.
+
+## Smart playlists and XML imports
+
+Smart playlists support nested all/any groups. iTunes XML imports support a subset of text, numeric, date, and regular-playlist membership rules. If a smart playlist uses unsupported fields, limits, or references, WBTunes retains its last exported membership instead of guessing. The import log in `Music/WBTunes/Import Logs` identifies unsupported rules and skipped entries. Importing the same library again preserves local edits, and tracks with matching source identities or file locations reuse existing tracks. These checks do not identify all duplicate audio files with different paths.
+
+## Conversion presets
+
+Select tracks and choose **Convert** to open the format-aware settings window. Choose a format, rate control, sample rate, channels, and any supported lossless bit depth; save named settings with **Save preset**. The built-in AAC/M4A approximately 192 kbps VBR preset uses FFmpeg's quality-based VBR mode, so the actual bitrate varies with the audio. Conversion retains the originals and imports the new files into WBTunes. FFmpeg and ffprobe are required.
+
+Resize a song-list column by dragging the visible boundary in its header. Double-click the boundary to fit, or right-click the header and choose **Set Column Width** or **Auto Size Column**.
+
+## Player and display
+
+Drag the playback-position handle to seek, or click the bar to jump to a position. The speaker button toggles mute without changing the volume slider. Choose **View > Dark mode** to switch themes; WBTunes remembers the setting. When the song list is grouped, click a group heading to collapse or expand it. Grouping applies to the currently loaded page of tracks.

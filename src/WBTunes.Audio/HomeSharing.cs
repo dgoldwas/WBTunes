@@ -1,0 +1,172 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using WBTunes.Core;
+
+namespace WBTunes.Audio;
+
+public sealed record ShareTicket(string Address, int Port, string Secret, string Fingerprint, string LibraryId);
+public sealed record SharedTrack(long Id, string Extension, Track Metadata);
+internal sealed record ShareRequest(string Secret, string Operation, long TrackId = 0, int Offset = 0, string Search = "");
+internal sealed record ShareResponse(bool Success, string Error = "", long Length = 0, List<SharedTrack>? Tracks = null);
+
+/// <summary>Explicitly paired, certificate-pinned LAN sharing. No local paths are exposed to peers.</summary>
+public sealed class HomeShareServer : IDisposable
+{
+    private readonly LibraryStore store;
+    private readonly TcpListener listener;
+    private readonly X509Certificate2 certificate;
+    private readonly CancellationTokenSource stopped = new();
+    private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private readonly string libraryId;
+    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+    public HomeShareServer(LibraryStore library)
+    {
+        store = library;
+        libraryId = library.GetSetting("home-share-id") ?? Guid.NewGuid().ToString("N");
+        library.SetSetting("home-share-id", libraryId);
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=WBTunes Home Sharing", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var temporaryCertificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        certificate = new X509Certificate2(temporaryCertificate.Export(X509ContentType.Pfx, password), password, X509KeyStorageFlags.UserKeySet);
+        listener = new TcpListener(IPAddress.Any, 0); listener.Start();
+        _ = AcceptAsync();
+    }
+    public ShareTicket Ticket(string address) => new(address, Port, secret, Convert.ToHexString(SHA256.HashData(certificate.RawData)), libraryId);
+    private async Task AcceptAsync()
+    {
+        while (!stopped.IsCancellationRequested)
+        {
+            try { var client = await listener.AcceptTcpClientAsync(stopped.Token); _ = HandleAsync(client); }
+            catch (OperationCanceledException) { break; }
+            catch (ObjectDisposedException) { break; }
+            catch (SocketException) when (stopped.IsCancellationRequested) { break; }
+        }
+    }
+    private async Task HandleAsync(TcpClient client)
+    {
+        using (client)
+        using (var tls = new SslStream(client.GetStream(), false))
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopped.Token);
+            timeout.CancelAfter(TimeSpan.FromMinutes(20));
+            try
+            {
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate, EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, timeout.Token);
+                var request = await ShareWire.ReadAsync<ShareRequest>(tls, timeout.Token);
+                if (request == null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Secret ?? ""), Encoding.UTF8.GetBytes(secret)))
+                { await ShareWire.WriteAsync(tls, new ShareResponse(false, "Pairing code rejected."), timeout.Token); return; }
+                if (request.Operation == "list")
+                {
+                    var tracks = store.QueryTracks(new TrackQuery { Offset = Math.Max(0, request.Offset), Limit = 500, Search = request.Search ?? "" });
+                    var results = tracks.Select(t => { var ext = Path.GetExtension(t.Location); t.Location = ""; t.SourceLocation = ""; return new SharedTrack(t.Id, ext, t); }).ToList();
+                    await ShareWire.WriteAsync(tls, new ShareResponse(true, Tracks: results), timeout.Token);
+                }
+                else if (request.Operation == "get")
+                {
+                    var track = store.GetTrack(request.TrackId);
+                    if (track == null || !File.Exists(track.Location)) { await ShareWire.WriteAsync(tls, new ShareResponse(false, "The audio file is unavailable."), timeout.Token); return; }
+                    using var file = new FileStream(track.Location, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
+                    await ShareWire.WriteAsync(tls, new ShareResponse(true, Length: file.Length), timeout.Token);
+                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    var buffer = new byte[131072]; int read;
+                    while ((read = await file.ReadAsync(buffer, timeout.Token)) > 0) { hash.AppendData(buffer, 0, read); await tls.WriteAsync(buffer.AsMemory(0, read), timeout.Token); }
+                    await tls.WriteAsync(hash.GetHashAndReset(), timeout.Token); await tls.FlushAsync(timeout.Token);
+                }
+                else await ShareWire.WriteAsync(tls, new ShareResponse(false, "Unknown request."), timeout.Token);
+            }
+            catch (Exception ex) when (ex is IOException or AuthenticationException or OperationCanceledException or JsonException or SocketException) { System.Diagnostics.Debug.WriteLine(ex); }
+        }
+    }
+    public void Dispose() { stopped.Cancel(); listener.Stop(); certificate.Dispose(); stopped.Dispose(); }
+}
+
+public sealed class HomeShareClient
+{
+    private readonly ShareTicket ticket;
+    public HomeShareClient(ShareTicket ticket) { this.ticket = ticket; }
+    private async Task<(TcpClient Client, SslStream Tls)> ConnectAsync(CancellationToken cancellationToken)
+    {
+        var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(ticket.Address, ticket.Port, cancellationToken);
+            var tls = new SslStream(client.GetStream(), false, (_, cert, _, _) => cert != null &&
+                CryptographicOperations.FixedTimeEquals(SHA256.HashData(cert.GetRawCertData()), Convert.FromHexString(ticket.Fingerprint)));
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "WBTunes Home Sharing", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, cancellationToken);
+            return (client, tls);
+        }
+        catch { client.Dispose(); throw; }
+    }
+    public async Task<IReadOnlyList<SharedTrack>> ListPageAsync(int offset, string search = "", CancellationToken cancellationToken = default)
+    {
+        var (client, tls) = await ConnectAsync(cancellationToken); using (client) using (tls)
+        {
+            await ShareWire.WriteAsync(tls, new ShareRequest(ticket.Secret, "list", Offset: Math.Max(0, offset), Search: search), cancellationToken);
+            var response = await ShareWire.ReadAsync<ShareResponse>(tls, cancellationToken) ?? throw new IOException("Invalid library response.");
+            if (!response.Success) throw new IOException(response.Error);
+            return response.Tracks ?? throw new IOException("Invalid library response.");
+        }
+    }
+    public async Task<IReadOnlyList<SharedTrack>> ListAsync(CancellationToken cancellationToken = default)
+    {
+        var result = new List<SharedTrack>();
+        for (int offset = 0; ; offset += 500)
+        {
+            var page = await ListPageAsync(offset, cancellationToken: cancellationToken); result.AddRange(page);
+            if (page.Count < 500) break;
+        }
+        return result;
+    }
+    public async Task DownloadAsync(SharedTrack track, string destination, CancellationToken cancellationToken = default, IProgress<(long Bytes, long Total)>? progress = null)
+    {
+        var (client, tls) = await ConnectAsync(cancellationToken); using (client) using (tls)
+        {
+            await ShareWire.WriteAsync(tls, new ShareRequest(ticket.Secret, "get", track.Id), cancellationToken);
+            var response = await ShareWire.ReadAsync<ShareResponse>(tls, cancellationToken) ?? throw new IOException("Invalid transfer response.");
+            if (!response.Success) throw new IOException(response.Error);
+            if (response.Length < 0 || response.Length > 100L * 1024 * 1024 * 1024) throw new IOException("Invalid audio file size.");
+            var created = false;
+            try
+            {
+                using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true);
+                created = true;
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = new byte[131072]; long remaining = response.Length; var lastReport = Environment.TickCount64;
+                while (remaining > 0)
+                {
+                    var count = await tls.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken);
+                    if (count == 0) throw new EndOfStreamException();
+                    hash.AppendData(buffer, 0, count); await file.WriteAsync(buffer.AsMemory(0, count), cancellationToken); remaining -= count;
+                    if (progress != null && (remaining == 0 || Environment.TickCount64 - lastReport >= 250)) { progress.Report((response.Length - remaining, response.Length)); lastReport = Environment.TickCount64; }
+                }
+                var digest = new byte[32]; await tls.ReadExactlyAsync(digest, cancellationToken);
+                if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), digest)) throw new IOException("The transferred file failed verification.");
+            }
+            catch { if (created && File.Exists(destination)) File.Delete(destination); throw; }
+        }
+    }
+}
+
+internal static class ShareWire
+{
+    public static async Task WriteAsync<T>(Stream stream, T value, CancellationToken token)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value); if (bytes.Length > 4 * 1024 * 1024) throw new IOException("Share response too large.");
+        var size = BitConverter.GetBytes(IPAddress.HostToNetworkOrder(bytes.Length));
+        await stream.WriteAsync(size, token); await stream.WriteAsync(bytes, token); await stream.FlushAsync(token);
+    }
+    public static async Task<T?> ReadAsync<T>(Stream stream, CancellationToken token)
+    {
+        var header = new byte[4]; await stream.ReadExactlyAsync(header, token);
+        var length = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(header));
+        if (length < 0 || length > 4 * 1024 * 1024) throw new IOException("Invalid share message size.");
+        var bytes = new byte[length]; await stream.ReadExactlyAsync(bytes, token); return JsonSerializer.Deserialize<T>(bytes);
+    }
+}

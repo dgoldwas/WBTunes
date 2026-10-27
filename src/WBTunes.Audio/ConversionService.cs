@@ -2,6 +2,8 @@ namespace WBTunes.Audio;
 
 public sealed record ConversionOptions
 {
+    /// <summary>"bitrate" uses a target average rate; "vbr" uses quality-based AAC VBR.</summary>
+    public string RateMode { get; init; } = "bitrate";
     public int? BitRateKbps
     {
         get; init;
@@ -46,7 +48,7 @@ public sealed class ConversionService
         var (extension, codec, options) = format switch
         {
             "mp3" => (".mp3", "libmp3lame", new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }),
-            "aac" => (".m4a", "aac", new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
+            "aac" => (".m4a", "aac", settings.RateMode == "vbr" ? new[] { "-q:a", "2" } : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
             "flac" => (".flac", "flac", Array.Empty<string>()),
             "wav" => (".wav", $"pcm_s{pcmBits}le", Array.Empty<string>()),
             "alac" => (".m4a", "alac", Array.Empty<string>()),
@@ -103,6 +105,8 @@ public sealed class ConversionService
             throw new ArgumentException("Choose source channels, mono (1) or stereo (2).", nameof(settings));
         if (settings.PcmBits is { } bits && (format is "mp3" or "aac" || bits is not (16 or 24 or 32) || bits == 32 && format is not ("wav" or "aiff")))
             throw new ArgumentException("Lossless bit depth must be 16 or 24 bits; WAV and AIFF also support 32 bits. Leave bit depth unset for MP3/AAC.", nameof(settings));
+        if (settings.RateMode is not ("bitrate" or "vbr") || settings.RateMode == "vbr" && (format != "aac" || settings.BitRateKbps != 192))
+            throw new ArgumentException("Quality-based VBR is available for the AAC approximately 192 kbps preset.", nameof(settings));
         if (settings.BitRateKbps is { } rate && (format == "mp3" ? !Mp3BitRates.Contains(rate) : format != "aac" || rate is < 16 or > 512))
             throw new ArgumentException("Choose a standard MP3 bitrate from 32 to 320 kbps, or AAC from 16 to 512 kbps. Lossless formats do not use a target bitrate.", nameof(settings));
         if (settings.MetadataTags is { } tags)

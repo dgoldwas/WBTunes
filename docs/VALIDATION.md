@@ -32,3 +32,11 @@ Release package: `artifacts/WBTunes-0.1.0-win-x64.zip`, initially 73,627,877 byt
 ## Remaining acceptance
 
 No physical listening assessment has been completed. Extended sessions, unusual device/driver output, UI workflows that edit a large real library, full iTunes smart criteria, Unicode collation parity, and automatic metadata-driven folder renaming are not verified or implemented as full parity. Custom conversion settings have synthetic backend checks; their complete desktop workflow still needs acceptance. See README and the research report for current limits.
+
+
+## 0.3.23 preview checks
+
+- Core checks cover nested smart rules, supported iTunes rule decoding, dynamic playlist references, XML import aliases, and import logs. The large-library check read the existing iTunes XML into a temporary database: 321,031 audio entries processed, 320,945 unique tracks, 86 matched existing locations, 1,178 non-audio entries excluded, and 32 playlist/folder entries.
+- Extracting the user's 32 playlist definitions into a separate temporary fixture showed that all 18 smart entries still require unsupported media-kind rules, limits, or references to missing/unsupported playlists, so they remain snapshots. This is not full iTunes smart-rule parity.
+- Integration checks use synthetic audio and temporary libraries to exercise verified consolidation, previous-copy cleanup, changed/shared original retention, secure Home Sharing on loopback, certificate/secret rejection, and no-overwrite behavior. Separate computers, Windows Firewall, and physical playback interactions still require acceptance testing.
+- Desktop checks exercise the seek thumb, mute toggle, theme switching, collapsible group headers, column resizing, nested-rule editor, conversion settings, and progress controls. Audio checks produce AAC VBR and verify variable packet sizes.

@@ -74,8 +74,24 @@ public sealed class Track
     public string Duration => TimeSpan.FromMilliseconds(Math.Max(0, DurationMs)).ToString(DurationMs >= 3600000 ? @"h\:mm\:ss" : @"m\:ss");
 }
 
+public sealed class SmartRuleGroup
+{
+    public string Match { get; set; } = "all";
+    public List<SmartRule> Rules { get; set; } = new();
+    public List<SmartRuleGroup> Groups { get; set; } = new();
+}
+
+public sealed class SmartRule
+{
+    public string Field { get; set; } = "Title";
+    public string Operator { get; set; } = "contains";
+    public string Value { get; set; } = "";
+    public string SourceLibraryId { get; set; } = "";
+}
+
 public sealed class TrackQuery
 {
+    public SmartRuleGroup? RuleGroup { get; set; }
     public string Search { get; set; } = "";
     public string SearchField { get; set; } = "All";
     public string? RuleTitle { get; set; }
@@ -202,6 +218,6 @@ public sealed class Playlist
 }
 
 public sealed record ImportProgress(long Tracks, long Playlists, string Message, long BytesRead = 0, long TotalBytes = 0);
-public sealed record ImportResult(long Tracks, long Playlists, long Skipped);
+public sealed record ImportResult(long Tracks, long Playlists, long Skipped, string LogPath = "");
 public sealed record QueueEntry(long TrackId, long? PlaylistPosition);
 public sealed record SortTerm(string Field, bool Desc = false);

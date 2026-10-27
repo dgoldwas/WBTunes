@@ -34,6 +34,26 @@ try
     Check(imported.Title == "Integration Title" && imported.Artist == "Integration Artist" && imported.TrackNumber == 2, "Converted audio imports into database with metadata");
     Check(imported.DurationMs == metadata.DurationMs && imported.Location == output, "Converted duration and file location persist");
     Check(store.AddTrack(track) == imported.Id && store.CountTracks() == 1, "Re-adding the same converted file preserves track identity");
+    using (var share = new HomeShareServer(store))
+    {
+        var ticket = share.Ticket("127.0.0.1");
+        var remote = new HomeShareClient(ticket);
+        var shared = await remote.ListAsync();
+        Check(shared.Count == 1 && shared[0].Metadata.Location == "" && shared[0].Metadata.Title == track.Title, "Home Sharing lists metadata without exposing source paths");
+        var received = Path.Combine(root, "received.m4a");
+        await remote.DownloadAsync(shared[0], received);
+        Check(SHA256.HashData(await File.ReadAllBytesAsync(received)).SequenceEqual(SHA256.HashData(await File.ReadAllBytesAsync(output))), "Home Sharing transfers and verifies audio over pinned TLS");
+        try { await remote.DownloadAsync(shared[0], received); throw new Exception("Existing destination overwritten"); }
+        catch (IOException) { Check(File.Exists(received) && SHA256.HashData(await File.ReadAllBytesAsync(received)).SequenceEqual(SHA256.HashData(await File.ReadAllBytesAsync(output))), "Home Sharing never overwrites or deletes an existing destination"); }
+        var receiver = new LibraryStore(Path.Combine(root, "receiver.db"));
+        var receivedTrack = shared[0].Metadata; receivedTrack.Location = received;
+        receiver.AddSharedTrack(ticket.LibraryId, shared[0].Id, receivedTrack);
+        Check(receiver.HasSharedTrack(ticket.LibraryId, shared[0].Id) && receiver.CountTracks() == 1, "Home Sharing remembers copied track identity");
+        try { await new HomeShareClient(ticket with { Secret = "wrong" }).ListAsync(); throw new Exception("Bad secret accepted"); }
+        catch (IOException) { Check(true, "Home Sharing rejects incorrect pairing secrets"); }
+        try { await new HomeShareClient(ticket with { Fingerprint = new string('0', 64) }).ListAsync(); throw new Exception("Bad certificate accepted"); }
+        catch (System.Security.Authentication.AuthenticationException) { Check(true, "Home Sharing rejects untrusted certificates"); }
+    }
     var playlist = store.CreatePlaylist("Integration playlist");
     store.AddToPlaylist(playlist, new[] { imported.Id });
     var organizer = new FileOrganizer();
@@ -63,12 +83,35 @@ try
     Check(fullPlan.Items.Count == 505 && fullPlan.Missing.Count == 1, "Consolidation plans beyond the visible page and reports missing files");
     var itemUpdates = new List<ConsolidationProgress>();
     var outcome = await consolidation.ApplyAsync(fullPlan, itemProgress: new InlineProgress<ConsolidationProgress>(itemUpdates.Add));
-    Check(itemUpdates.Count == 505 && itemUpdates.Last().Completed == 505 && itemUpdates.Last().Total == 505, "Consolidation reports completed items against the full plan");
-    Check(outcome.Copied == 505 && outcome.Failed == 0 && inputs.Take(505).All(t => File.Exists(t.Location)), "Consolidation copies the entire available library and keeps originals");
+    Check(itemUpdates.Any(p => p.Completed == 505 && p.Total == 505 && p.Message.StartsWith("Consolidating")) && itemUpdates.Last().Completed == 505 && itemUpdates.Last().Message.StartsWith("Removing"), "Consolidation reports copy and original-removal progress");
+    Check(outcome.Copied == 505 && outcome.RemovedOriginals == 505 && outcome.Failed == 0 && inputs.Take(505).All(t => !File.Exists(t.Location)), "Consolidation moves the entire available library and removes verified originals");
     Check(consolidationStore.QueryTracks(new TrackQuery { Limit = 1000 }).Count(t => t.Title != "Missing" && t.Location.StartsWith(managedRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(t.Location)) == 505, "Consolidation updates all catalog locations");
     var repeatPlan = consolidation.Plan(managedRoot);
     Check(repeatPlan.Items.All(i => i.AlreadyOrganized), "Repeated consolidation recognizes collision-suffixed files");
     using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+    var legacyMoveStore = new LibraryStore(Path.Combine(root, "legacy-consolidation.db"));
+    var legacyMoveRoot = Path.Combine(root, "legacy-managed"); var legacyMoveSource = Path.Combine(root, "legacy-original.flac");
+    File.Copy(source, legacyMoveSource);
+    var legacyMoveTrack = new Track { Title = "Legacy", Artist = "Artist", Album = "Album", Location = legacyMoveSource };
+    var legacyMovePlanItem = new FileOrganizer().Preview(new[] { new OrganizeTrack(1, legacyMoveSource, legacyMoveTrack.Title, legacyMoveTrack.Artist, legacyMoveTrack.Album) }, legacyMoveRoot).Single();
+    Directory.CreateDirectory(Path.GetDirectoryName(legacyMovePlanItem.Destination)!); File.Copy(legacyMoveSource, legacyMovePlanItem.Destination);
+    legacyMoveTrack.Location = legacyMovePlanItem.Destination; legacyMoveTrack.SourceLocation = legacyMoveSource; legacyMoveStore.AddTrack(legacyMoveTrack);
+    var legacyMoveService = new ConsolidationService(legacyMoveStore, Path.Combine(root, "legacy-journals"));
+    var legacyMoveResult = await legacyMoveService.ApplyAsync(legacyMoveService.Plan(legacyMoveRoot));
+    Check(legacyMoveResult.RemovedOriginals == 1 && !File.Exists(legacyMoveSource) && File.Exists(legacyMoveTrack.Location), "Consolidation removes verified duplicates left by an earlier copy");
+    File.WriteAllText(legacyMoveSource, "modified original");
+    var changedResult = await legacyMoveService.ApplyAsync(legacyMoveService.Plan(legacyMoveRoot));
+    Check(changedResult.RetainedOriginals == 1 && File.ReadAllText(legacyMoveSource) == "modified original", "Consolidation retains a source that differs from its managed copy");
+    File.Copy(source, legacyMoveSource, true);
+    using (var connection = new SqliteConnection($"Data Source={Path.Combine(root, "legacy-consolidation.db")}"))
+    {
+        connection.Open(); using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO tracks(library_id,persistent_id,title,location) VALUES('test','shared-original','Shared',$location)";
+        command.Parameters.AddWithValue("$location", legacyMoveSource); command.ExecuteNonQuery();
+    }
+    var oneLegacyItem = legacyMoveService.Plan(legacyMoveRoot).Items.Single(x => x.TrackId == legacyMoveTrack.Id || x.AlreadyOrganized);
+    var sharedOutcome = await legacyMoveService.ApplyAsync(new ConsolidationPlan(new[] { oneLegacyItem }, Array.Empty<string>()));
+    Check(sharedOutcome.RetainedOriginals == 1 && File.Exists(legacyMoveSource), "Consolidation keeps an original still used by another track");
     var cancelledResult = await consolidation.ApplyAsync(repeatPlan, cancellationToken: cancelled.Token);
     Check(cancelledResult.Cancelled && cancelledResult.Copied == 0, "Cancelled consolidation leaves completed library locations intact");
 

@@ -62,7 +62,7 @@ internal static class Dialogs
     {
         var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var root = new DockPanel();
-        var header = new DockPanel { Background = System.Windows.Media.Brushes.WhiteSmoke, LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) };
+        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "ToneF5F5F5");
         var cover = new System.Windows.Controls.Image { Width = 78, Height = 78, Margin = new Thickness(14, 12, 14, 12), Stretch = System.Windows.Media.Stretch.Uniform };
         byte[]? artwork = null; var artworkChanged = false;
         if (tracks.Count == 1)

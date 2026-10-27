@@ -12,8 +12,9 @@ internal static class ArtworkEditor
     public static (bool Accepted, byte[]? Image) Show(Window owner, byte[]? existing, string title)
     {
         byte[]? selected = existing;
-        var window = new Window { Owner = owner, Title = title, Width = 480, Height = 540, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = Brushes.White, AllowDrop = true };
+        var window = new Window { Owner = owner, Title = title, Width = 480, Height = 540, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, AllowDrop = true };
         var root = new DockPanel { Margin = new Thickness(18) };
+        window.SetResourceReference(Window.BackgroundProperty, "ToneFFFFFF");
         var hint = new TextBlock { Text = "Drop an image here, or choose an image file", Foreground = Brushes.Gray, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 14) };
         DockPanel.SetDock(hint, Dock.Top); root.Children.Add(hint);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };

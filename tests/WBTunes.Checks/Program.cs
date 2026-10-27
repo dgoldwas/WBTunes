@@ -31,6 +31,8 @@ try
     var store = new LibraryStore(db);
     var imported = store.ImportXml(path);
     Check(imported.Tracks == 2 && imported.Skipped == 2 && imported.Playlists == 3, "Audio-only XML migration excludes podcasts and video");
+    var importLog = File.ReadAllText(imported.LogPath);
+    Check(importLog.Contains("Skipped non-audio track 12") && importLog.Contains("track ID 12 was not imported") && importLog.Contains("Smart playlist rules not imported"), "Import log explains skipped tracks, playlist items and unavailable smart rules");
     var track = store.QueryTracks(new()
     {
         Search = "The Song"
@@ -47,7 +49,7 @@ try
     }).SequenceEqual(new[] { "Album Artist" }), "Album-artist filtering and facets use display metadata");
     Check(store.QueryTracks(new()
     {
-        Search = "%"
+        Search = "%", SearchField = "Title"
     }).Count == 1, "Literal percent is not a search wildcard");
     Check(store.CountTracks(new()
     {
@@ -82,6 +84,12 @@ try
         cmd.CommandText = "SELECT raw_metadata FROM playlists WHERE persistent_id='S'";
         Check(((string)cmd.ExecuteScalar()!).Contains("BAUG"), "Apple smart criteria bytes retained unchanged");
     }
+    var otherLibraryPath = Path.Combine(folder, "other-library.xml");
+    File.WriteAllText(otherLibraryPath, Xml().Replace("LIB-A", "LIB-B").Replace("<string>A</string>", "<string>OTHER-A</string>"));
+    store.ImportXml(otherLibraryPath);
+    Check(store.CountTracks() == 2, "Importing another library with the same file locations reuses existing tracks");
+    store.ImportXml(otherLibraryPath);
+    Check(store.CountTracks() == 2, "Reimporting a second library keeps stable track aliases");
     store.RecordPlay(track.Id);
     track.Title = "Local edit";
     track.SortAlbumArtist = "Local album artist";
@@ -118,6 +126,87 @@ try
         PlaylistId = smart,
         Artist = "missing"
     }) == 0, "Smart playlist rules combine with current browser filters");
+    var smartInfo = new byte[112]; smartInfo[0] = 1; smartInfo[1] = 1;
+    var smartCriteria = new byte[263]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(smartCriteria, 0);
+    smartCriteria[11] = 1; smartCriteria[139] = 0x19; smartCriteria[143] = 0x10;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(smartCriteria.AsSpan(196, 4), 60);
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(smartCriteria), out var decoded, out _) &&
+          decoded?.RuleGroup?.Rules.Single() is { Field: "Rating", Operator: "greaterThan", Value: "60" },
+          "iTunes SLst numeric rule is decoded without changing rating scale");
+    var liveImportPath = Path.Combine(folder, "live-smart.xml");
+    File.WriteAllText(liveImportPath, Xml().Replace("<data>AQID</data><key>Smart Criteria</key><data>BAUG</data>",
+        "<data>" + Convert.ToBase64String(smartInfo) + "</data><key>Smart Criteria</key><data>" + Convert.ToBase64String(smartCriteria) + "</data>"));
+    var liveStore = new LibraryStore(Path.Combine(folder, "live-smart.db")); liveStore.ImportXml(liveImportPath);
+    var importedSmart = liveStore.GetPlaylists().Single(x => x.PersistentId == "S");
+    Check(!string.IsNullOrWhiteSpace(importedSmart.SmartRulesJson) && liveStore.CountTracks(new() { PlaylistId = importedSmart.Id }) == 1,
+          "Supported iTunes smart rules import as live filters");
+    var liveTrack = liveStore.QueryTracks(new() { Search = "The Song", SearchField = "Title" }).Single();
+    liveTrack.Rating = 20; liveStore.SaveTrack(liveTrack);
+    Check(liveStore.CountTracks(new() { PlaylistId = importedSmart.Id }) == 0, "Imported smart playlist updates after metadata changes");
+    var editedSmart = JsonSerializer.Deserialize<TrackQuery>(importedSmart.SmartRulesJson)!;
+    liveStore.UpdateSmartPlaylist(importedSmart.Id, "Edited imported smart", editedSmart);
+    liveStore.ImportXml(liveImportPath);
+    Check(liveStore.GetPlaylists().Single(x => x.Id == importedSmart.Id).Name == "Edited imported smart", "Edits to imported smart rules survive reimport");
+    var playlistCriteria = new byte[263]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(playlistCriteria, 0);
+    playlistCriteria[11] = 1; playlistCriteria[139] = 0x28; playlistCriteria[143] = 1;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(playlistCriteria.AsSpan(192, 8), 0xAB);
+    var referencePath = Path.Combine(folder, "smart-reference.xml");
+    var referenceXml = Xml().Replace("<key>Playlist Persistent ID</key><string>P</string>", "<key>Playlist Persistent ID</key><string>00000000000000AB</string>")
+        .Replace("<data>AQID</data><key>Smart Criteria</key><data>BAUG</data>", "<data>" + Convert.ToBase64String(smartInfo) + "</data><key>Smart Criteria</key><data>" + Convert.ToBase64String(playlistCriteria) + "</data>");
+    File.WriteAllText(referencePath, referenceXml);
+    var refStore = new LibraryStore(Path.Combine(folder, "smart-reference.db")); refStore.ImportXml(referencePath);
+    var refSmart = refStore.GetPlaylists().Single(x => x.PersistentId == "S");
+    Check(!string.IsNullOrWhiteSpace(refSmart.SmartRulesJson) && refStore.CountTracks(new() { PlaylistId = refSmart.Id }) == 2, "Imported smart rule references a regular playlist dynamically");
+    var refPlaylist = refStore.GetPlaylists().Single(x => x.PersistentId == "00000000000000AB");
+    refStore.RemoveFromPlaylist(refPlaylist.Id, new[] { refStore.QueryTracks(new() { Search = "The Song", SearchField = "Title" }).Single().Id });
+    Check(refStore.CountTracks(new() { PlaylistId = refSmart.Id }) == 1, "Playlist membership changes update imported smart rules");
+    var dateCriteria = new byte[263]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(dateCriteria, 0);
+    dateCriteria[11] = 1; dateCriteria[139] = 0x10; dateCriteria[143] = 0x10;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(dateCriteria.AsSpan(196, 4), 2082844800U + 1577836800U);
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(dateCriteria), out var dateQuery, out _) &&
+          dateQuery?.RuleGroup?.Rules.Single() is { Field: "DateAdded", Operator: "isAfter" } dateRule && dateRule.Value.StartsWith("2020-01-01"),
+          "iTunes absolute date rules convert from the Apple epoch");
+    dateCriteria[143] = 0; dateCriteria[142] = 2;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(dateCriteria.AsSpan(204, 4), unchecked((uint)-7));
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(dateCriteria.AsSpan(212, 4), 86400);
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(dateCriteria), out var relativeQuery, out _) &&
+          relativeQuery?.RuleGroup?.Rules.Single() is { Operator: "withinLast", Value: "604800" }, "iTunes relative date rules retain their time window");
+    var nestedReferencePath = Path.Combine(folder, "smart-reference-to-smart.xml");
+    var nestedReferenceXml = referenceXml.Replace("<key>Parent Persistent ID</key><string>F</string><key>Playlist Items</key>",
+        "<key>Parent Persistent ID</key><string>F</string><key>Smart Info</key><data>" + Convert.ToBase64String(smartInfo) + "</data><key>Smart Criteria</key><data>" + Convert.ToBase64String(smartCriteria) + "</data><key>Playlist Items</key>");
+    File.WriteAllText(nestedReferencePath, nestedReferenceXml);
+    var nestedReferenceStore = new LibraryStore(Path.Combine(folder, "nested-reference.db")); nestedReferenceStore.ImportXml(nestedReferencePath);
+    var smartReference = nestedReferenceStore.GetPlaylists().Single(x => x.PersistentId == "S");
+    Check(!string.IsNullOrWhiteSpace(smartReference.SmartRulesJson) && nestedReferenceStore.CountTracks(new() { PlaylistId = smartReference.Id }) == 1, "Imported smart playlist can depend on another live smart playlist");
+    var nestedTrack = nestedReferenceStore.QueryTracks(new() { SearchField = "Title", Search = "The Song" }).Single();
+    nestedTrack.Rating = 10; nestedReferenceStore.SaveTrack(nestedTrack);
+    Check(nestedReferenceStore.CountTracks(new() { PlaylistId = smartReference.Id }) == 0, "Referenced smart playlist membership updates dynamically");
+    smartCriteria[139] = 0xff;
+    Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(smartCriteria), out _, out var unsupportedReason) && unsupportedReason.Contains("0xFF"),
+          "Unsupported iTunes rules fail closed with a specific reason");
+    var nestedCriteria = new byte[331 + 54 + 6]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(nestedCriteria, 0);
+    nestedCriteria[11] = 1; nestedCriteria[139] = 0; nestedCriteria[139 + 64] = 1; nestedCriteria[139 + 68] = 1;
+    nestedCriteria[331] = 0x04; nestedCriteria[332] = 1; nestedCriteria[335] = 2;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(nestedCriteria.AsSpan(381, 4), 6);
+    System.Text.Encoding.BigEndianUnicode.GetBytes("Été").CopyTo(nestedCriteria, 385);
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(nestedCriteria), out var decodedNested, out _) &&
+          decodedNested?.RuleGroup?.Groups.Single() is { Match: "any" } nested && nested.Rules.Single() is { Field: "Artist", Operator: "contains", Value: "Été" },
+          "iTunes nested string rules retain group logic and Unicode");
+    var nestedSmart = store.CreateSmartPlaylist("Nested rules", new TrackQuery
+    {
+        RuleGroup = new SmartRuleGroup
+        {
+            Match = "all",
+            Rules = { new SmartRule { Field = "Rating", Operator = "atLeast", Value = "80" } },
+            Groups = { new SmartRuleGroup { Match = "any", Rules = {
+                new SmartRule { Field = "Artist", Operator = "is", Value = "Artist" },
+                new SmartRule { Field = "Title", Operator = "contains", Value = "no match" }
+            } } }
+        }
+    });
+    Check(store.CountTracks(new() { PlaylistId = nestedSmart }) == 1 &&
+          store.CountTracks(new() { PlaylistId = nestedSmart, Artist = "Other" }) == 0,
+          "Nested all/any smart rules combine with browser filters");
     var artistSmart = store.CreateSmartPlaylist("Artist rule", new()
     {
         Artist = "Artist",
@@ -130,7 +219,7 @@ try
     }) == 0 && store.CountTracks(new()
     {
         PlaylistId = artistSmart,
-        Search = "100%"
+        Search = "100%", SearchField = "Title"
     }) == 0, "Conflicting browser/search cannot broaden mandatory smart playlist rules");
     var reorder = store.CreatePlaylist("Reorder");
     store.AddToPlaylist(reorder, new[] { track.Id, items[0].Id, track.Id });
@@ -252,7 +341,8 @@ try
         var timer = Stopwatch.StartNew();
         var result = real.ImportXml(args[1], new Progress<ImportProgress>(x => { if (x.Tracks % 25000 == 0 && x.Playlists == 0) Console.WriteLine(x.Message); }));
         timer.Stop();
-        Check(result.Tracks == real.CountTracks(), "Full existing XML imports with matching database count");
+        var uniqueTracks = real.CountTracks();
+        Check(uniqueTracks > 0 && uniqueTracks <= result.Tracks, "Full existing XML imports with duplicate source locations consolidated");
         var queryTimer = Stopwatch.StartNew();
         real.QueryTracks(new()
         {
@@ -262,11 +352,14 @@ try
         var report = new
         {
             Result = result,
+            UniqueTracks = uniqueTracks,
+            MatchedExistingEntries = result.Tracks - uniqueTracks,
             ImportSeconds = timer.Elapsed.TotalSeconds,
             FirstPageMs = queryTimer.Elapsed.TotalMilliseconds,
             DatabaseBytes = new FileInfo(realDb).Length,
             Playlists = real.GetPlaylists().Count,
             AppleSmartPlaylists = real.GetPlaylists().Count(x => x.IsSmart),
+            LiveSmartPlaylists = real.GetPlaylists().Count(x => x.IsSmart && !string.IsNullOrEmpty(x.SmartRulesJson)),
             Folders = real.GetPlaylists().Count(x => x.IsFolder)
         };
         Console.WriteLine("REAL_LIBRARY_REPORT " + JsonSerializer.Serialize(report));
