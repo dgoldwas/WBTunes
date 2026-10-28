@@ -1,7 +1,7 @@
 param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.46-win-x64'
+$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.47-win-x64'
 & dotnet publish (Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $publishRoot
 if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
 
@@ -48,7 +48,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md') -Destin
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $publishRoot -Recurse -Force
 if ($Zip) {
   Add-Type -AssemblyName System.IO.Compression
-  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.46-win-x64.zip'
+  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.47-win-x64.zip'
   if (Test-Path -LiteralPath $zipPath) { throw 'Archive already exists; rename it before building another.' }
   $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
   try {

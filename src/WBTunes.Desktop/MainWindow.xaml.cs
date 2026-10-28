@@ -1802,15 +1802,28 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Wait for the current operation to finish before closing WBTunes.");
             return;
         }
-        closing = true; xmlTimer.Stop(); IsEnabled = false;
+        closing = true; xmlTimer.Stop();
+        var message = new TextBlock { Text = "Finishing the current library export…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+        var progress = new ProgressBar { IsIndeterminate = true, Height = 14, Minimum = 0, Maximum = 100 };
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(message); panel.Children.Add(progress);
+        panel.Children.Add(new TextBlock { Text = "WBTunes will close when the library is saved.", Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
+        var closingWindow = new Window { Title = "Closing WBTunes", Owner = this, Width = 420, Height = 160,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false, Content = panel };
+        bool allowProgressClose = false;
+        closingWindow.Closing += (_, args) => { if (!allowProgressClose) args.Cancel = true; };
+        closingWindow.Show(); IsEnabled = false;
         try
         {
             if (xmlTask != null) await xmlTask;
+            message.Text = "Saving the final library export…";
             await Task.Run(() => store.ExportXml(XmlLibraryPath));
         }
-        catch (Exception ex) { ShowNotice($"The library database was saved, but its XML could not be updated: {ex.Message}", warning: true); }
+        catch (Exception ex) { MessageBox.Show(closingWindow, $"The library database was saved, but its XML could not be updated: {ex.Message}", "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally
         {
+            allowProgressClose = true; closingWindow.Close();
             xmlMonitor?.Dispose(); sharingSession.Dispose(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
         }
     }

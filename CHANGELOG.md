@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.47 — 2026-10-28
+
+- Show progress while the final library export completes when closing WBTunes.
+
 ## 0.3.46 — 2026-10-28
 
 - Avoid repeated full-library scans when assigning RadioStudio export IDs, making the first XML export practical for large libraries.
