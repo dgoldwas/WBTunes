@@ -70,7 +70,7 @@ public sealed partial class LibraryStore
             using (var registration = connection.CreateCommand())
             {
                 registration.Transaction = transaction;
-                registration.CommandText = "INSERT INTO radiostudio_exports(xml_path,library_id) VALUES($path,$id) ON CONFLICT(xml_path) DO UPDATE SET library_id=excluded.library_id";
+                registration.CommandText = "INSERT INTO radiostudio_exports(xml_path,library_id) VALUES($path,$id) ON CONFLICT(xml_path) DO UPDATE SET library_id=excluded.library_id WHERE radiostudio_exports.library_id<>excluded.library_id";
                 registration.Parameters.AddWithValue("$path", path); registration.Parameters.AddWithValue("$id", libraryId); registration.ExecuteNonQuery();
             }
             long generation;
@@ -159,6 +159,45 @@ public sealed partial class LibraryStore
             else File.Move(temporary, path);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    /// <summary>Conservatively detects time-based smart-rule membership changes since a snapshot began.</summary>
+    public bool RelativeSmartRulesMayHaveChanged(DateTime snapshotStartedUtc, DateTime nowUtc)
+    {
+        if (nowUtc <= snapshotStartedUtc) return true;
+        using var c = Open();
+        using var list = c.CreateCommand();
+        list.CommandText = "SELECT smart_rules_json FROM playlists WHERE smart_rules_json<>''";
+        var rules = new HashSet<(string Field, long Seconds)>();
+        void Visit(JsonElement item)
+        {
+            if (item.ValueKind == JsonValueKind.Object)
+            {
+                string field = "", op = "", value = "";
+                foreach (var property in item.EnumerateObject())
+                {
+                    if (property.Name.Equals("Field", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.String) field = property.Value.GetString() ?? "";
+                    else if (property.Name.Equals("Operator", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.String) op = property.Value.GetString() ?? "";
+                    else if (property.Name.Equals("Value", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.String) value = property.Value.GetString() ?? "";
+                    else Visit(property.Value);
+                }
+                if (op is "withinLast" or "notWithinLast" && field is "DateAdded" or "LastPlayed" && long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) && seconds >= 0)
+                    rules.Add((field, seconds));
+            }
+            else if (item.ValueKind == JsonValueKind.Array) foreach (var child in item.EnumerateArray()) Visit(child);
+        }
+        using (var reader = list.ExecuteReader()) while (reader.Read()) { using var json = JsonDocument.Parse(reader.GetString(0)); Visit(json.RootElement); }
+        foreach (var (field, seconds) in rules)
+        {
+            using var cmd = c.CreateCommand();
+            var date = field == "DateAdded" ? "date_added" : "max(coalesce(last_played,''),coalesce(local_last_played,''))";
+            cmd.CommandText = $"SELECT 1 FROM tracks WHERE {date}<>'' AND julianday({date}) >= julianday($start, '-' || $seconds || ' seconds') AND julianday({date}) <= julianday($end, '-' || $seconds || ' seconds') LIMIT 1";
+            cmd.Parameters.AddWithValue("$start", snapshotStartedUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("$end", nowUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("$seconds", seconds);
+            if (cmd.ExecuteScalar() != null) return true;
+        }
+        return false;
     }
 
     // The source persistent IDs are also used by imports and smart rules. Never

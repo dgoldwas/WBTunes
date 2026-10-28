@@ -372,6 +372,18 @@ try
     var playedTwice = reexportPlaylists.Elements("dict").Single(x => PlistValue(x,"Name") == "Played twice");
     var playedItems = playedTwice.Elements("key").Single(x => x.Value == "Playlist Items").ElementsAfterSelf().First();
     Check(playedItems.Elements("dict").Count() == 1, "A committed listening event changes the next evaluated smart-playlist export");
+    using (var monitor = new LibraryChangeMonitor(xmlStore.DatabasePath))
+    {
+        var version = monitor.Version;
+        xmlStore.ExportXml(xmlPath);
+        Check(monitor.Version == version, "Exporting an unchanged registration does not trigger another background export");
+    }
+    var timingStore = new LibraryStore(Path.Combine(root, "relative-timing.db"));
+    var boundary = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+    timingStore.AddTrack(new Track { Title = "Boundary", Location = Path.Combine(root, "boundary.mp3"), DateAdded = boundary.AddSeconds(-60) });
+    timingStore.CreateSmartPlaylist("Recent", new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = new() { new SmartRule { Field = "DateAdded", Operator = "withinLast", Value = "60" } } } });
+    Check(timingStore.RelativeSmartRulesMayHaveChanged(boundary.AddSeconds(-1), boundary.AddSeconds(1)), "A relative smart-rule date boundary requires a fresh export");
+    Check(!timingStore.RelativeSmartRulesMayHaveChanged(boundary.AddSeconds(2), boundary.AddSeconds(3)), "No relative smart-rule boundary permits reuse of the export");
     var beforeXml = File.ReadAllBytes(xmlPath);
     using var stoppedExport = new CancellationTokenSource(); stoppedExport.Cancel();
     try { xmlStore.ExportXml(xmlPath, stoppedExport.Token); throw new Exception("Cancelled export unexpectedly succeeded"); }

@@ -1,5 +1,10 @@
 # Update log
 
+## 0.3.53 — 2026-10-28
+
+- Reuse a current library XML snapshot when closing, while refreshing changed and time-sensitive playlists.
+- Prevent unchanged export registration from repeatedly triggering background exports.
+
 ## 0.3.52 — 2026-10-28
 
 - Match every word in a search independently, in any order.

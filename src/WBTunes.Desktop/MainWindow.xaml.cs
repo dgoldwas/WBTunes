@@ -34,7 +34,11 @@ public partial class MainWindow : Window
     LibraryChangeMonitor? xmlMonitor;
     Task? xmlTask;
     long xmlVersion = -1;
+    DateTime xmlSnapshotStartedUtc;
+    DateTime xmlFileWriteUtc;
+    long xmlFileLength = -1;
     DateTime xmlRetryAfter = DateTime.MinValue;
+    DateTime xmlRelativeCheckAfter = DateTime.MinValue;
     int xmlBusyFailures;
     bool allowClose;
     string xmlError = "";
@@ -1792,8 +1796,25 @@ public partial class MainWindow : Window
         try
         {
             var version = xmlMonitor.Version;
-            if (version == xmlVersion && File.Exists(XmlLibraryPath)) return;
+            if (version == xmlVersion && File.Exists(XmlLibraryPath))
+            {
+                if (DateTime.UtcNow >= xmlRelativeCheckAfter)
+                {
+                    xmlRelativeCheckAfter = DateTime.UtcNow.AddMinutes(1);
+                    xmlTask = CheckRelativeXmlAsync(version);
+                }
+                return;
+            }
             xmlTask = PublishXmlAsync(version);
+        }
+        catch (Exception ex) { RecordXmlExportFailure(ex); }
+    }
+    async Task CheckRelativeXmlAsync(long version)
+    {
+        try
+        {
+            if (await Task.Run(() => store.RelativeSmartRulesMayHaveChanged(xmlSnapshotStartedUtc, DateTime.UtcNow)))
+                await PublishXmlAsync(version);
         }
         catch (Exception ex) { RecordXmlExportFailure(ex); }
     }
@@ -1801,7 +1822,11 @@ public partial class MainWindow : Window
     {
         try
         {
+            var started = DateTime.UtcNow;
             await Task.Run(() => store.ExportXml(XmlLibraryPath));
+            var published = new FileInfo(XmlLibraryPath);
+            xmlSnapshotStartedUtc = started; xmlFileWriteUtc = published.LastWriteTimeUtc; xmlFileLength = published.Length;
+            xmlRelativeCheckAfter = DateTime.UtcNow.AddMinutes(1);
             xmlVersion = version; xmlRetryAfter = DateTime.MinValue; xmlBusyFailures = 0;
             var recovered = !string.IsNullOrEmpty(xmlError); xmlError = "";
             if (recovered && !busy && !closing)
@@ -1858,8 +1883,22 @@ public partial class MainWindow : Window
         try
         {
             if (xmlTask != null) await xmlTask;
-            message.Text = "Saving the final library export…";
-            await Task.Run(() => store.ExportXml(XmlLibraryPath));
+            var file = new FileInfo(XmlLibraryPath);
+            var current = xmlMonitor != null && string.IsNullOrEmpty(xmlError) && file.Exists
+                && xmlVersion == xmlMonitor.Version && file.Length == xmlFileLength && file.LastWriteTimeUtc == xmlFileWriteUtc;
+            if (current)
+            {
+                // Relative-date smart rules can change without a database write.
+                try { current = !await Task.Run(() => store.RelativeSmartRulesMayHaveChanged(xmlSnapshotStartedUtc, DateTime.UtcNow)); }
+                catch { current = false; } // If freshness cannot be established, publish a new snapshot.
+                file.Refresh();
+                current = current && file.Exists && file.Length == xmlFileLength && file.LastWriteTimeUtc == xmlFileWriteUtc && xmlMonitor!.Version == xmlVersion;
+            }
+            if (!current)
+            {
+                message.Text = "Saving the final library export…";
+                await Task.Run(() => store.ExportXml(XmlLibraryPath));
+            }
         }
         catch (Exception ex) { MessageBox.Show(closingWindow, $"The library database was saved, but its XML could not be updated: {ex.Message}", "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally
