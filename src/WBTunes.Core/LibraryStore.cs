@@ -334,26 +334,33 @@ public sealed partial class LibraryStore
                         "CASE WHEN t.compilation!=0 THEN 'true' ELSE 'false' END", "CASE WHEN t.enabled!=0 THEN 'true' ELSE 'false' END"
                     }
                 };
-                // FTS is only a candidate filter; retain the original predicate for exact semantics.
-                var allTextEligible = searchColumns.Length > 1 && q.Search.Any(char.IsAsciiLetter)
-                    && !"true".Contains(q.Search, StringComparison.OrdinalIgnoreCase) && !"false".Contains(q.Search, StringComparison.OrdinalIgnoreCase);
-                if ((searchColumns.Length == 1 && searchColumns[0].StartsWith("t.") || allTextEligible) && q.Search.Length >= 3 && q.Search.All(char.IsAscii)
-                    && q.Search.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == ' '))
+                // Each word must match, but may match a different field in the all-fields view.
+                var words = q.Search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                for (var wordIndex = 0; wordIndex < words.Length; wordIndex++)
                 {
-                    var indexed = new[] { "title", "artist", "album_artist", "album", "genre", "composer", "grouping_name", "comments", "location", "kind" };
-                    var column = searchColumns[0][2..];
-                    if (allTextEligible || indexed.Contains(column))
+                    var word = words[wordIndex];
+                    var parameter = $"{prefix}search{wordIndex}";
+                    var allTextEligible = searchColumns.Length > 1 && word.Any(char.IsAsciiLetter)
+                        && !"true".Contains(word, StringComparison.OrdinalIgnoreCase) && !"false".Contains(word, StringComparison.OrdinalIgnoreCase);
+                    if ((searchColumns.Length == 1 && searchColumns[0].StartsWith("t.") || allTextEligible) && word.Length >= 3 && word.All(char.IsAscii)
+                        && word.All(char.IsAsciiLetterOrDigit))
                     {
-                        clauses.Add($"t.id IN (SELECT rowid FROM tracks_search WHERE tracks_search MATCH ${prefix}fts)");
-                        cmd.Parameters.AddWithValue("$" + prefix + "fts", (allTextEligible ? "" : column + " : ") + "\"" + q.Search.Replace("\"", "\"\"") + "\"");
+                        var indexed = new[] { "title", "artist", "album_artist", "album", "genre", "composer", "grouping_name", "comments", "location", "kind" };
+                        var column = searchColumns[0][2..];
+                        if (allTextEligible || indexed.Contains(column))
+                        {
+                            clauses.Add($"t.id IN (SELECT rowid FROM tracks_search WHERE tracks_search MATCH ${parameter}fts)");
+                            cmd.Parameters.AddWithValue("$" + parameter + "fts", (allTextEligible ? "" : column + " : ") + "\"" + word + "\"");
+                        }
                     }
+                    var unicodeSearch = word.Any(character => !char.IsAscii(character));
+                    clauses.Add("(" + string.Join(" OR ", searchColumns.Select(col => unicodeSearch ? $"wbtunes_contains({col},${parameter})" : $"{col} LIKE ${parameter} ESCAPE '\\'")) + ")");
+                    var searchValue = unicodeSearch ? word : "%" + word.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+                    cmd.Parameters.AddWithValue("$" + parameter, searchValue);
                 }
-                var unicodeSearch = q.Search.Any(character => !char.IsAscii(character));
-                clauses.Add("(" + string.Join(" OR ", searchColumns.Select(col => unicodeSearch ? $"wbtunes_contains({col},${prefix}search)" : $"{col} LIKE ${prefix}search ESCAPE '\\'")) + ")");
             }
-            var searchValue = q.Search.Any(character => !char.IsAscii(character)) ? q.Search : "%" + q.Search.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
-            cmd.Parameters.AddWithValue("$" + prefix + "search", searchValue);
         }
+
         foreach (var (name, value) in new[] { ("artist", q.Artist), ("album_artist", q.AlbumArtist), ("album", q.Album), ("genre", q.Genre), ("composer", q.Composer), ("grouping_name", q.Grouping) })
             if (value != null)
             {

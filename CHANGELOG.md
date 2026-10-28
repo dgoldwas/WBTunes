@@ -1,5 +1,10 @@
 # Update log
 
+## 0.3.52 — 2026-10-28
+
+- Match every word in a search independently, in any order.
+- Buffer and smoothly start audio after seeking, and finish the previous output before starting the new one.
+
 ## 0.3.51 — 2026-10-28
 
 - Speed up eligible library searches with a maintained substring index and common sort indexes.

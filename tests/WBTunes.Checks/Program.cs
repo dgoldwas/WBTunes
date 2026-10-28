@@ -366,7 +366,14 @@ try
     Check(searchStore.QueryTracks(new TrackQuery { Search = "night", SearchField = "Title" }).Count == 1 && searchStore.QueryTracks(new TrackQuery { Search = "example" }).Count == 1, "Trigram index finds field and all-field substrings");
     searchTrack.Title = "Changed Song"; searchStore.SaveTrack(searchTrack);
     Check(searchStore.QueryTracks(new TrackQuery { Search = "night", SearchField = "Title" }).Count == 0 && searchStore.QueryTracks(new TrackQuery { Search = "anged", SearchField = "Title" }).Count == 1, "Search index follows track edits");
-    Check(searchStore.QueryTracks(new TrackQuery { Search = "true" }).Count == 1, "All-field search retains boolean matching");
+    var pirates = new Track { Title = "Pirates of the Caribbean", Artist = "Hans Zimmer", Location = Path.Combine(folder, "pirates.mp3") };
+    pirates.Id = searchStore.AddTrack(pirates);
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "pirates carib", SearchField = "Title" }).Single().Id == pirates.Id, "Multiple search words match substrings in any order");
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "carib   PIRATES", SearchField = "Title" }).Single().Id == pirates.Id, "Search words ignore order, repeated whitespace and ASCII case");
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "pirates zimmer" }).Single().Id == pirates.Id, "All-fields search permits words in different fields");
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "pirates zimmer", SearchField = "Title" }).Count == 0, "Field search requires every word in the selected field");
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "pirates missing" }).Count == 0, "A missing search word excludes the track");
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "true" }).Count == 2, "All-field search retains boolean matching");
     using (var cancelled = new CancellationTokenSource()) { cancelled.Cancel(); try { searchStore.QueryTracks(new TrackQuery(), cancelled.Token); throw new Exception("Cancelled search succeeded"); } catch (OperationCanceledException) { Check(true, "Cancelled search stops before executing"); } }
     var sorting = new LibraryStore(Path.Combine(folder, "sorting.db"));
     long AddSorted(string title, string display, string sort, int year) => sorting.AddTrack(new()

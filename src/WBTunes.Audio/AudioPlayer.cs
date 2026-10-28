@@ -38,6 +38,7 @@ public sealed class AudioPlayer : IDisposable
     private bool wantsPlayback;
     private TimeSpan pendingPosition;
     private TimeSpan seekListened;
+    private Task seekCleanup = Task.CompletedTask;
 
     public event EventHandler? StateChanged;
     public event EventHandler? TrackEnded;
@@ -172,13 +173,22 @@ public sealed class AudioPlayer : IDisposable
         using var cancelStartup = cancellationToken.Register(() => { session.Cancellation.Cancel(); MediaTools.Kill(process); });
         try
         {
-            var initial = new byte[32768];
-            var count = await process.StandardOutput.BaseStream.ReadAsync(initial, cancellationToken).ConfigureAwait(false);
+            // Prefill 250 ms before starting the output, so a short pipe read cannot
+            // immediately produce silence while the decoder catches up.
+            var initial = new byte[48000];
+            var count = 0;
+            while (count < initial.Length)
+            {
+                var read = await process.StandardOutput.BaseStream.ReadAsync(initial.AsMemory(count), cancellationToken).ConfigureAwait(false);
+                if (read == 0) break;
+                count += read;
+            }
             if (count == 0)
             {
                 await process.WaitForExitAsync(cancellationToken);
                 throw new IOException("Audio decoding failed. The file may be unavailable, unsupported, or protected by DRM. " + await session.ErrorText);
             }
+            if (offset > TimeSpan.Zero) FadeIn(initial, count);
             session.Provider.Buffer.AddSamples(initial, 0, count);
             session.Output.Init(session.Provider);
             var accepted = false;
@@ -311,6 +321,7 @@ public sealed class AudioPlayer : IDisposable
         var startCancellation = new CancellationTokenSource();
         long playbackId;
         TimeSpan listenedBefore;
+        Task cleanup;
         lock (gate)
         {
             if (currentPlaybackId == 0 || source is null) { startCancellation.Dispose(); return; }
@@ -319,16 +330,17 @@ public sealed class AudioPlayer : IDisposable
             path = source; previous = active; playbackId = currentPlaybackId;
             listenedBefore = previous == null ? seekListened : previous.ListenedBefore + Heard(previous);
             seekListened = listenedBefore; pendingPosition = position; active = null; request = ++generation;
+            if (previous != null) seekCleanup = Task.Run(previous.Dispose);
+            cleanup = seekCleanup;
         }
         CancelInBackground(previousStart);
-        if (previous != null) _ = Task.Run(previous.Dispose);
-        _ = Task.Run(() => SeekAsync(path, position, request, playbackId, listenedBefore, startCancellation));
+        _ = Task.Run(() => SeekAsync(path, position, request, playbackId, listenedBefore, startCancellation, cleanup));
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task SeekAsync(string path, TimeSpan position, long request, long playbackId, TimeSpan listenedBefore, CancellationTokenSource startCancellation)
+    private async Task SeekAsync(string path, TimeSpan position, long request, long playbackId, TimeSpan listenedBefore, CancellationTokenSource startCancellation, Task cleanup)
     {
-        try { await StartAsync(path, position, request, playbackId, listenedBefore, startCancellation.Token).ConfigureAwait(false); }
+        try { await cleanup.ConfigureAwait(false); await StartAsync(path, position, request, playbackId, listenedBefore, startCancellation.Token).ConfigureAwait(false); }
         catch (Exception error)
         {
             lock (gate)
@@ -378,6 +390,20 @@ public sealed class AudioPlayer : IDisposable
         }
         Stop();
         GC.SuppressFinalize(this);
+    }
+
+    // Fade the first 5 ms of a seek to avoid a discontinuity at the new position.
+    private static void FadeIn(byte[] samples, int count)
+    {
+        const int frames = 240;
+        for (var frame = 0; frame < frames && frame * 4 + 3 < count; frame++)
+            for (var channel = 0; channel < 2; channel++)
+            {
+                var index = frame * 4 + channel * 2;
+                var sample = (short)(samples[index] | (samples[index + 1] << 8));
+                var faded = (short)(sample * frame / frames);
+                samples[index] = (byte)faded; samples[index + 1] = (byte)(faded >> 8);
+            }
     }
 
     private sealed class FiniteProvider : IWaveProvider
