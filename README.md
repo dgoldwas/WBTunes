@@ -1,10 +1,10 @@
-# WBTunes 0.3.50 — Windows development preview
+# WBTunes 0.3.51 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.50-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.51-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion use the FFmpeg and FFprobe programs bundled in `tools/`. WBTunes searches that folder first; `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` environment variables can override the bundled executables when explicitly set. The installer includes the LGPL license and build/source details for its pinned FFmpeg build.
 
@@ -62,7 +62,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.50-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
+Run `artifacts/WBTunes-0.3.51-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 
@@ -97,3 +97,9 @@ Each library or playlist remembers its own sort order; new views default to albu
 Drag audio files or folders from Windows Explorer onto the library, the song list, or a regular playlist. Folders are scanned recursively; existing library tracks are reused and can still be added to the target playlist. New files follow the managed-music-folder preference, and the originals remain in place. Smart playlists cannot accept manual drops. Drop import details are recorded in `Music/WBTunes/Import Logs`.
 
 Converted audio is always organized in the configured managed music folder, even when copying newly imported audio is disabled. Successful conversions remove their temporary staging files; original audio is retained.
+
+### Search performance
+
+WBTunes maintains a SQLite trigram index for eligible text searches, and falls back to the original matching rules for short, Unicode, punctuation-sensitive, and other unsupported searches. The first launch after upgrading builds this index and common sort indexes; this can take time and increase database size on large libraries. Subsequent edits keep the index current. Browser facet results are cached until the database changes, and searches superseded by typing are cancelled.
+
+For local diagnostics, run `dotnet run --project src/WBTunes.Cli -- benchmark-search DATABASE SEARCH_TERM` against a disposable database copy. The first and second runs report summary, track-page, and facet timings; they do not flush the OS disk cache. A first invocation on an older database upgrades its schema and builds the indexes. SQLite connections that modify the WBTunes database must register its `WBTUNES_NOCASE` collation.

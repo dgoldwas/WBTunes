@@ -1,5 +1,11 @@
 # Update log
 
+## 0.3.51 — 2026-10-28
+
+- Speed up eligible library searches with a maintained substring index and common sort indexes.
+- Cache browser facets and cancel searches superseded by newer input.
+- Add a search benchmark command and correct portable ZIP path validation.
+
 ## 0.3.50 — 2026-10-28
 
 - Reduce play counts by an entered amount from the track context menu.

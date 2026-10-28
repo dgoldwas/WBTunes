@@ -41,6 +41,9 @@ public partial class MainWindow : Window
     string XmlLibraryPath => Path.Combine(App.DataDirectory, "WBTunes Library.xml");
     readonly SemaphoreSlim refreshGate = new(1, 1);
     readonly CancellationTokenSource lifetime = new();
+    CancellationTokenSource? refreshCancellation;
+    readonly Dictionary<string, IReadOnlyList<string>> facetCache = new();
+    long facetCacheVersion = -1;
     CancellationTokenSource? jobCancellation;
     string jobMediaRoot = ""; bool jobManageImports;
     CancellationToken JobToken => jobCancellation?.Token ?? lifetime.Token;
@@ -194,7 +197,12 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded || closing)
             return;
+        refreshCancellation?.Cancel();
+        var refreshSource = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        refreshCancellation = refreshSource;
+        var token = refreshSource.Token;
         var version = ++refreshVersion;
+        var databaseVersion = xmlMonitor?.Version ?? -1;
         var restorePendingSelections = false;
         var q = Query();
         var useAlbumArtists = UseAlbumArtists.IsChecked == true;
@@ -209,14 +217,15 @@ public partial class MainWindow : Window
             if (version != refreshVersion)
                 return;
             var selectedClient = remoteClient;
+            if (databaseVersion != facetCacheVersion) { facetCache.Clear(); facetCacheVersion = databaseVersion; }
         var data = await Task.Run(async () =>
             {
                 var remotePage = selectedClient == null ? default : await selectedClient.BrowseAsync(q, lifetime.Token);
-                var summary = selectedClient == null ? store.GetSummary(q) : remotePage.Summary;
-                var tracks = selectedClient == null ? store.QueryTracks(q).ToList() : remotePage.Tracks.Select(x => x.Metadata).ToList();
+                var summary = selectedClient == null ? store.GetSummary(q, token) : remotePage.Summary;
+                var tracks = selectedClient == null ? store.QueryTracks(q, token).ToList() : remotePage.Tracks.Select(x => x.Metadata).ToList();
                 var sharedTracks = selectedClient == null ? Array.Empty<SharedTrack>() : remotePage.Tracks.ToArray();
                 var groupColumn = groupField == "Artist" && useAlbumArtists ? "AlbumArtist" : groupField;
-                var groups = groupColumn == "None" ? new Dictionary<string, long>() : selectedClient == null ? store.GetGroupCounts(groupColumn, q) : await selectedClient.GetGroupsAsync(groupColumn, q, lifetime.Token);
+                var groups = groupColumn == "None" ? new Dictionary<string, long>() : selectedClient == null ? store.GetGroupCounts(groupColumn, q, token) : await selectedClient.GetGroupsAsync(groupColumn, q, lifetime.Token);
                 var facets = new Dictionary<string, IReadOnlyList<string>>();
                 var compilationBucketAvailable = false;
                 foreach (var f in facetFields)
@@ -232,9 +241,19 @@ public partial class MainWindow : Window
                         fq.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 0 };
                         var compilationQuery = CopyQuery(fq);
                         compilationQuery.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 1 };
-                        compilationBucketAvailable = selectedClient == null ? store.GetSummary(compilationQuery).Tracks > 0 : (await selectedClient.BrowseAsync(compilationQuery, lifetime.Token)).Summary.Tracks > 0;
+                        compilationBucketAvailable = selectedClient == null ? store.GetSummary(compilationQuery, token).Tracks > 0 : (await selectedClient.BrowseAsync(compilationQuery, lifetime.Token)).Summary.Tracks > 0;
                     }
-                    facets[f] = selectedClient == null ? store.GetFacets(filterName, fq) : await selectedClient.GetFacetsAsync(filterName, fq, lifetime.Token);
+                    token.ThrowIfCancellationRequested();
+                    // Sorting and pagination do not affect facet membership.
+                    fq.Offset = 0; fq.Limit = 1; fq.SortBy = "Title"; fq.Desc = false; fq.Sorts.Clear();
+                    var cacheKey = filterName + JsonSerializer.Serialize(fq);
+                    if (selectedClient == null && databaseVersion >= 0 && facetCache.TryGetValue(cacheKey, out var cached)) facets[f] = cached;
+                    else
+                    {
+                        var values = selectedClient == null ? store.GetFacets(filterName, fq, token) : await selectedClient.GetFacetsAsync(filterName, fq, token);
+                        facets[f] = values;
+                        if (selectedClient == null && databaseVersion >= 0) { if (facetCache.Count >= 128) facetCache.Clear(); facetCache[cacheKey] = values; }
+                    }
                 }
                 return (summary, tracks, facets, groups, groupColumn, compilationBucketAvailable, sharedTracks);
             });
@@ -278,8 +297,10 @@ public partial class MainWindow : Window
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Microsoft.Data.Sqlite.SqliteException e) when (token.IsCancellationRequested && e.SqliteErrorCode == 9) { }
         catch (Exception e) { Report(e); }
-        finally { refreshGate.Release(); }
+        finally { refreshGate.Release(); if (ReferenceEquals(refreshCancellation, refreshSource)) refreshCancellation = null; refreshSource.Dispose(); }
         if (restorePendingSelections) await RefreshAsync();
     }
     static TrackQuery CopyQuery(TrackQuery q) => JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(q))!;
@@ -403,6 +424,7 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded)
             return;
+        refreshCancellation?.Cancel();
         searchTimer.Stop();
         searchTimer.Start();
     }

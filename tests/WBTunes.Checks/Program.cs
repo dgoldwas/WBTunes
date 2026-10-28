@@ -350,8 +350,9 @@ try
     using (var c = new SqliteConnection($"Data Source={legacy}"))
     {
         c.Open();
+        c.CreateCollation("WBTUNES_NOCASE", (a, b) => System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, System.Globalization.CompareOptions.IgnoreCase));
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "ALTER TABLE tracks DROP COLUMN sort_album_artist; ALTER TABLE tracks DROP COLUMN sort_composer;";
+        cmd.CommandText = "DROP TRIGGER tracks_search_insert; DROP TRIGGER tracks_search_update; DROP TRIGGER tracks_search_delete; DROP TABLE tracks_search; ALTER TABLE tracks DROP COLUMN sort_album_artist; ALTER TABLE tracks DROP COLUMN sort_composer;";
         cmd.ExecuteNonQuery();
     }
     var migrated = new LibraryStore(legacy);
@@ -359,6 +360,14 @@ try
     Check(migratedTrack.SortAlbumArtist == "Artist, Album" && migratedTrack.SortComposer == "Composer, The", "Legacy schema backfills preserved Apple sort values without XML reimport");
     Check(migratedTrack.Title == "Local edit" && migratedTrack.PlayCount == 8 && migrated.CountTracks() == 3 && migrated.GetPlaylists().Count == store.GetPlaylists().Count, "Schema upgrade preserves local edits, history and playlist membership");
     Check(new LibraryStore(legacy).GetTrack(track.Id)!.SortComposer == "Composer, The", "Schema migration is idempotent");
+    var searchStore = new LibraryStore(Path.Combine(folder, "search-index.db"));
+    var searchTrack = new Track { Title = "Midnight Express", Artist = "The Example", Location = Path.Combine(folder, "search.mp3") };
+    searchTrack.Id = searchStore.AddTrack(searchTrack);
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "night", SearchField = "Title" }).Count == 1 && searchStore.QueryTracks(new TrackQuery { Search = "example" }).Count == 1, "Trigram index finds field and all-field substrings");
+    searchTrack.Title = "Changed Song"; searchStore.SaveTrack(searchTrack);
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "night", SearchField = "Title" }).Count == 0 && searchStore.QueryTracks(new TrackQuery { Search = "anged", SearchField = "Title" }).Count == 1, "Search index follows track edits");
+    Check(searchStore.QueryTracks(new TrackQuery { Search = "true" }).Count == 1, "All-field search retains boolean matching");
+    using (var cancelled = new CancellationTokenSource()) { cancelled.Cancel(); try { searchStore.QueryTracks(new TrackQuery(), cancelled.Token); throw new Exception("Cancelled search succeeded"); } catch (OperationCanceledException) { Check(true, "Cancelled search stops before executing"); } }
     var sorting = new LibraryStore(Path.Combine(folder, "sorting.db"));
     long AddSorted(string title, string display, string sort, int year) => sorting.AddTrack(new()
     {

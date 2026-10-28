@@ -142,6 +142,26 @@ public sealed partial class LibraryStore
             if (!hasSourceLocation) { using var tx = c.BeginTransaction(); trackColumns.Transaction = tx; trackColumns.CommandText = "ALTER TABLE tracks ADD COLUMN source_location TEXT NOT NULL DEFAULT ''"; trackColumns.ExecuteNonQuery(); tx.Commit(); }
         }
         using (var trackIndexes = c.CreateCommand()) { trackIndexes.CommandText = "CREATE INDEX IF NOT EXISTS tracks_file_size ON tracks(file_size_bytes); CREATE INDEX IF NOT EXISTS tracks_duration ON tracks(duration_ms); CREATE INDEX IF NOT EXISTS tracks_rating ON tracks(rating); CREATE INDEX IF NOT EXISTS tracks_total_plays ON tracks(imported_plays+local_plays); CREATE INDEX IF NOT EXISTS tracks_source_location ON tracks(source_location COLLATE NOCASE) WHERE source_location<>''"; trackIndexes.ExecuteNonQuery(); }
+        InitializeSearchIndex(c);
+        using (var sorts = c.CreateCommand()) { sorts.CommandText = "CREATE INDEX IF NOT EXISTS tracks_sort_title ON tracks(coalesce(nullif(sort_title,''),title) COLLATE WBTUNES_NOCASE,disc_number,track_number,id); CREATE INDEX IF NOT EXISTS tracks_sort_artist ON tracks(coalesce(nullif(sort_artist,''),artist) COLLATE WBTUNES_NOCASE,disc_number,track_number,id); CREATE INDEX IF NOT EXISTS tracks_sort_album ON tracks(coalesce(nullif(sort_album,''),album) COLLATE WBTUNES_NOCASE,disc_number,track_number,id);"; sorts.ExecuteNonQuery(); }
+    }
+    private static void InitializeSearchIndex(SqliteConnection c)
+    {
+        using var tx = c.BeginTransaction();
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracks_search'";
+        var exists = cmd.ExecuteScalar() != null;
+        cmd.CommandText = """
+            CREATE VIRTUAL TABLE IF NOT EXISTS tracks_search USING fts5(title,artist,album_artist,album,genre,composer,grouping_name,comments,location,kind,sort_title,sort_artist,sort_album_artist,sort_album,sort_composer,content='tracks',content_rowid='id',tokenize='trigram');
+            CREATE TRIGGER IF NOT EXISTS tracks_search_insert AFTER INSERT ON tracks BEGIN INSERT INTO tracks_search(rowid,title,artist,album_artist,album,genre,composer,grouping_name,comments,location,kind,sort_title,sort_artist,sort_album_artist,sort_album,sort_composer) VALUES(new.id,new.title,new.artist,new.album_artist,new.album,new.genre,new.composer,new.grouping_name,new.comments,new.location,new.kind,new.sort_title,new.sort_artist,new.sort_album_artist,new.sort_album,new.sort_composer); END;
+            CREATE TRIGGER IF NOT EXISTS tracks_search_delete AFTER DELETE ON tracks BEGIN INSERT INTO tracks_search(tracks_search,rowid,title,artist,album_artist,album,genre,composer,grouping_name,comments,location,kind,sort_title,sort_artist,sort_album_artist,sort_album,sort_composer) VALUES('delete',old.id,old.title,old.artist,old.album_artist,old.album,old.genre,old.composer,old.grouping_name,old.comments,old.location,old.kind,old.sort_title,old.sort_artist,old.sort_album_artist,old.sort_album,old.sort_composer); END;
+            CREATE TRIGGER IF NOT EXISTS tracks_search_update AFTER UPDATE OF title,artist,album_artist,album,genre,composer,grouping_name,comments,location,kind,sort_title,sort_artist,sort_album_artist,sort_album,sort_composer ON tracks BEGIN
+              INSERT INTO tracks_search(tracks_search,rowid,title,artist,album_artist,album,genre,composer,grouping_name,comments,location,kind,sort_title,sort_artist,sort_album_artist,sort_album,sort_composer) VALUES('delete',old.id,old.title,old.artist,old.album_artist,old.album,old.genre,old.composer,old.grouping_name,old.comments,old.location,old.kind,old.sort_title,old.sort_artist,old.sort_album_artist,old.sort_album,old.sort_composer);
+              INSERT INTO tracks_search(rowid,title,artist,album_artist,album,genre,composer,grouping_name,comments,location,kind,sort_title,sort_artist,sort_album_artist,sort_album,sort_composer) VALUES(new.id,new.title,new.artist,new.album_artist,new.album,new.genre,new.composer,new.grouping_name,new.comments,new.location,new.kind,new.sort_title,new.sort_artist,new.sort_album_artist,new.sort_album,new.sort_composer);
+            END;
+            """; cmd.ExecuteNonQuery();
+        if (!exists) { cmd.CommandText = "INSERT INTO tracks_search(tracks_search) VALUES('rebuild')"; cmd.ExecuteNonQuery(); }
+        tx.Commit();
     }
     private static void MigrateEditedFields(SqliteConnection c)
     {
@@ -314,6 +334,20 @@ public sealed partial class LibraryStore
                         "CASE WHEN t.compilation!=0 THEN 'true' ELSE 'false' END", "CASE WHEN t.enabled!=0 THEN 'true' ELSE 'false' END"
                     }
                 };
+                // FTS is only a candidate filter; retain the original predicate for exact semantics.
+                var allTextEligible = searchColumns.Length > 1 && q.Search.Any(char.IsAsciiLetter)
+                    && !"true".Contains(q.Search, StringComparison.OrdinalIgnoreCase) && !"false".Contains(q.Search, StringComparison.OrdinalIgnoreCase);
+                if ((searchColumns.Length == 1 && searchColumns[0].StartsWith("t.") || allTextEligible) && q.Search.Length >= 3 && q.Search.All(char.IsAscii)
+                    && q.Search.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == ' '))
+                {
+                    var indexed = new[] { "title", "artist", "album_artist", "album", "genre", "composer", "grouping_name", "comments", "location", "kind" };
+                    var column = searchColumns[0][2..];
+                    if (allTextEligible || indexed.Contains(column))
+                    {
+                        clauses.Add($"t.id IN (SELECT rowid FROM tracks_search WHERE tracks_search MATCH ${prefix}fts)");
+                        cmd.Parameters.AddWithValue("$" + prefix + "fts", (allTextEligible ? "" : column + " : ") + "\"" + q.Search.Replace("\"", "\"\"") + "\"");
+                    }
+                }
                 var unicodeSearch = q.Search.Any(character => !char.IsAscii(character));
                 clauses.Add("(" + string.Join(" OR ", searchColumns.Select(col => unicodeSearch ? $"wbtunes_contains({col},${prefix}search)" : $"{col} LIKE ${prefix}search ESCAPE '\\'")) + ")");
             }
@@ -572,9 +606,10 @@ public sealed partial class LibraryStore
             expressions.Add("pi.position");
         return string.Join(",", expressions);
     }
-    public IReadOnlyList<Track> QueryTracks(TrackQuery query)
+    public IReadOnlyList<Track> QueryTracks(TrackQuery query, CancellationToken cancellationToken = default)
     {
         using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested(); using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
         var q = ExpandSmart(query, c);
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd);
@@ -623,9 +658,10 @@ public sealed partial class LibraryStore
         cmd.CommandText = $"SELECT count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where}";
         return (long)cmd.ExecuteScalar()!;
     }
-    public LibrarySummary GetSummary(TrackQuery? query = null)
+    public LibrarySummary GetSummary(TrackQuery? query = null, CancellationToken cancellationToken = default)
     {
         using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested(); using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
         var q = ExpandSmart(query ?? new(), c);
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd);
@@ -634,7 +670,7 @@ public sealed partial class LibraryStore
         r.Read();
         return new(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2));
     }
-    public IReadOnlyDictionary<string, long> GetGroupCounts(string field, TrackQuery? query = null)
+    public IReadOnlyDictionary<string, long> GetGroupCounts(string field, TrackQuery? query = null, CancellationToken cancellationToken = default)
     {
         var column = field switch
         {
@@ -642,17 +678,19 @@ public sealed partial class LibraryStore
             "Year" => "t.year", "Rating" => "t.rating", "PlayCount" => "t.imported_plays+t.local_plays", "SkipCount" => "t.skip_count", "Compilation" => "CASE WHEN t.compilation!=0 THEN 'Yes' ELSE 'No' END", "Enabled" => "CASE WHEN t.enabled!=0 THEN 'Yes' ELSE 'No' END", "Kind" => "t.kind", "DateAdded" => "substr(coalesce(t.date_added,''),1,10)",
             _ => throw new ArgumentException("Unsupported group field", nameof(field))
         };
-        using var c = Open(); var q = ExpandSmart(query ?? new(), c); using var cmd = c.CreateCommand(); var where = Filter(q, cmd);
+        using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested(); using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle)); var q = ExpandSmart(query ?? new(), c); using var cmd = c.CreateCommand(); var where = Filter(q, cmd);
         cmd.CommandText = $"SELECT CAST({column} AS TEXT),count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY {column}";
         using var r = cmd.ExecuteReader(); var result = new Dictionary<string, long>(StringComparer.Ordinal);
         while (r.Read()) result[r.IsDBNull(0) ? "" : r.GetString(0)] = r.GetInt64(1);
         return result;
     }
-    public IReadOnlyList<string> GetFacets(string field, TrackQuery? query = null)
+    public IReadOnlyList<string> GetFacets(string field, TrackQuery? query = null, CancellationToken cancellationToken = default)
     {
         if (!Fields.TryGetValue(field, out var col) || !new[] { "artist", "album", "genre", "composer", "grouping_name", "album_artist", "year", "rating", "kind", "track_number", "disc_number", "date_added", "skip_count", "compilation", "enabled", "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))", "(t.imported_plays+t.local_plays)" }.Contains(col))
             throw new ArgumentException("Unsupported browser field", nameof(field));
         using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested(); using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
         var q = ExpandSmart(query ?? new(), c);
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd);

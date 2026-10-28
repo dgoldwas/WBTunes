@@ -5,6 +5,21 @@ try
 {
     if (!File.Exists(args[1]) && (args[0] == "radiostudio-event" || args[0] == "radiostudio-events")) throw new FileNotFoundException("WBTunes database not found.");
     var store = new LibraryStore(args[1]);
+    if (args[0] == "benchmark-search")
+    {
+        var term = args.Length > 2 ? args[2] : "Robin";
+        var query = new TrackQuery { Search = term, Limit = 500 };
+        for (var run = 0; run < 2; run++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var summary = store.GetSummary(query); var summaryMs = watch.ElapsedMilliseconds; watch.Restart();
+            var tracks = store.QueryTracks(query); var tracksMs = watch.ElapsedMilliseconds;
+            var facets = new Dictionary<string, long>();
+            foreach (var field in new[] { "Genre", "Artist", "Album", "Composer", "Grouping" }) { watch.Restart(); store.GetFacets(field, query); facets[field] = watch.ElapsedMilliseconds; }
+            Console.WriteLine(JsonSerializer.Serialize(new { Run = run + 1, Term = term, summary.Tracks, Returned = tracks.Count, SummaryMs = summaryMs, TracksMs = tracksMs, FacetsMs = facets }));
+        }
+        return 0;
+    }
     if (args[0] == "radiostudio-events" && args.Length == 3)
     {
         var items = JsonSerializer.Deserialize<RadioStudioEvent[]>(Console.In.ReadToEnd(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("Missing listening events.");

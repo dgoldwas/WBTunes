@@ -200,7 +200,9 @@ try
     File.Copy(source, legacyMoveSource, true);
     using (var connection = new SqliteConnection($"Data Source={Path.Combine(root, "legacy-consolidation.db")}"))
     {
-        connection.Open(); using var command = connection.CreateCommand();
+        connection.Open();
+        connection.CreateCollation("WBTUNES_NOCASE", (a, b) => System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, System.Globalization.CompareOptions.IgnoreCase));
+        using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO tracks(library_id,persistent_id,title,location) VALUES('test','shared-original','Shared',$location)";
         command.Parameters.AddWithValue("$location", legacyMoveSource); command.ExecuteNonQuery();
     }
@@ -243,6 +245,7 @@ try
     using (var live = new SqliteConnection($"Data Source={Path.Combine(legacyRoot, "library.db")};Pooling=False"))
     {
         live.Open();
+        live.CreateCollation("WBTUNES_NOCASE", (a, b) => System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, System.Globalization.CompareOptions.IgnoreCase));
         using var write = live.CreateCommand(); write.CommandText = "UPDATE tracks SET title='WAL committed'"; write.ExecuteNonQuery();
         Check(LibraryDataMigration.MigrateIfNeeded(legacyRoot, newRoot), "Existing library migrates to the Music folder");
         var migrated = new LibraryStore(Path.Combine(newRoot, "library.db"));
