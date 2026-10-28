@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.48 — 2026-10-28
+
+- Allow the XML export to replace a snapshot that RadioStudio is reading.
+
 ## 0.3.47 — 2026-10-28
 
 - Show progress while the final library export completes when closing WBTunes.
