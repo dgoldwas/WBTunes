@@ -1,5 +1,10 @@
 # Update log
 
+## 0.3.49 — 2026-10-28
+
+- Display last-played timestamps in the local time zone.
+- Apply RadioStudio listening events in batches before refreshing the XML export.
+
 ## 0.3.48 — 2026-10-28
 
 - Allow the XML export to replace a snapshot that RadioStudio is reading.

@@ -3,9 +3,23 @@ using WBTunes.Core;
 if (args.Length < 2) { Console.WriteLine("WBTunes library tool: stats DATABASE | import DATABASE XML | export DATABASE XML"); return 2; }
 try
 {
-    if (!File.Exists(args[1]) && args[0] == "radiostudio-event") throw new FileNotFoundException("WBTunes database not found.");
+    if (!File.Exists(args[1]) && (args[0] == "radiostudio-event" || args[0] == "radiostudio-events")) throw new FileNotFoundException("WBTunes database not found.");
     var store = new LibraryStore(args[1]);
-    if (args[0] == "radiostudio-event" && args.Length == 3)
+    if (args[0] == "radiostudio-events" && args.Length == 3)
+    {
+        var items = JsonSerializer.Deserialize<RadioStudioEvent[]>(Console.In.ReadToEnd(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("Missing listening events.");
+        if (items.Length == 0 || items.Length > 500) throw new InvalidDataException("Invalid listening event batch.");
+        var receipts = new List<object>();
+        foreach (var item in items)
+        {
+            try { receipts.Add(new { event_id = item.EventId, result = JsonSerializer.Deserialize<JsonElement>(store.ApplyRadioStudioEvent(args[2], item)), error = (string?)null }); }
+            catch (InvalidDataException ex) { receipts.Add(new { event_id = item.EventId, result = (JsonElement?)null, error = ex.Message.Contains("reused with a different payload") ? "event_id_conflict" : "event_unresolved" }); }
+        }
+        store.ExportXml(args[2]);
+        Console.WriteLine(JsonSerializer.Serialize(receipts));
+        return 0;
+    }
+    else if (args[0] == "radiostudio-event" && args.Length == 3)
     {
         var input = Console.In.ReadToEnd();
         var item = JsonSerializer.Deserialize<RadioStudioEvent>(input, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("Missing listening event.");
@@ -47,7 +61,7 @@ try
 }
 catch (Exception e)
 {
-    if (args[0] == "radiostudio-event")
+    if (args[0] == "radiostudio-event" || args[0] == "radiostudio-events")
     {
         var code = e.Message.Contains("reused with a different payload", StringComparison.OrdinalIgnoreCase) ? "event_id_conflict"
             : e.Message.Contains("track is no longer", StringComparison.OrdinalIgnoreCase) ? "track_unresolved"
