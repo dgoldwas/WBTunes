@@ -847,6 +847,18 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$id", trackId);
         cmd.ExecuteNonQuery();
     }
+    /// <summary>Reduce each selected track's total without changing imported counts.</summary>
+    public int ReducePlayCounts(IEnumerable<long> trackIds, long amount)
+    {
+        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
+        using var c = Open(); using var tx = c.BeginTransaction();
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE tracks SET local_plays=local_plays-min($amount,max(0,imported_plays+local_plays)) WHERE id=$id AND imported_plays+local_plays>0";
+        cmd.Parameters.AddWithValue("$amount", amount); var id = cmd.Parameters.Add("$id", SqliteType.Integer);
+        int changed = 0;
+        foreach (var trackId in trackIds.Distinct()) { id.Value = trackId; changed += cmd.ExecuteNonQuery(); }
+        tx.Commit(); return changed;
+    }
     public IReadOnlyList<Playlist> GetPlaylists()
     {
         using var c = Open();

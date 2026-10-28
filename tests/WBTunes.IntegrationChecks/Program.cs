@@ -23,6 +23,14 @@ async Task Generate(string file, double seconds)
 try
 {
     var store = new LibraryStore(Path.Combine(root, "library.db"));
+    var adjustmentStore = new LibraryStore(Path.Combine(root, "play-adjustment.db"));
+    var adjustmentId = adjustmentStore.AddTrack(new Track { Title = "Adjustment", PlayCount = 7, Location = Path.Combine(root,"adjustment.mp3") });
+    adjustmentStore.RecordPlay(adjustmentId);
+    Check(adjustmentStore.ReducePlayCounts(new[] { adjustmentId, adjustmentId }, 3) == 1 && adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 5, "Play-count reduction applies once per track and includes local plays");
+    adjustmentStore.ReducePlayCounts(new[] { adjustmentId }, 100);
+    Check(adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 0, "Play-count reduction stops at zero");
+    adjustmentStore.RecordPlay(adjustmentId);
+    Check(adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 1, "New plays increment a reduced count");
     var cleanupRoot = Path.Combine(root, "cleanup-managed"); var cleanupAlbum = Path.Combine(cleanupRoot, "Artist", "Album"); Directory.CreateDirectory(cleanupAlbum);
     var deletedPath = Path.Combine(cleanupAlbum, "track.flac"); File.WriteAllText(deletedPath, "x"); File.Delete(deletedPath);
     EmptyManagedFolders.RemoveForDeletedFile(cleanupRoot, deletedPath);

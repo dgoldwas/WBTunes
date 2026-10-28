@@ -939,6 +939,25 @@ public partial class MainWindow : Window
             row.IsSelected = true;
         }
     }
+    async void ReducePlayCount_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only."; return; }
+        var ids = Selection().Select(t => t.Id).Distinct().ToArray();
+        if (ids.Length == 0) return;
+        string input = "1";
+        while (true)
+        {
+            var value = Dialogs.Text(this, "Reduce play count", $"Subtract this many plays from each of {ids.Length:N0} selected tracks. Counts cannot go below zero.", input);
+            if (value == null) return;
+            if (long.TryParse(value, NumberStyles.None, CultureInfo.CurrentCulture, out var amount) && amount > 0)
+            {
+                await RunJob("Reducing play counts…", () => Task.Run(() => { store.ReducePlayCounts(ids, amount); }));
+                return;
+            }
+            MessageBox.Show(this, "Enter a positive whole number.", "Reduce play count", MessageBoxButton.OK, MessageBoxImage.Information);
+            input = value;
+        }
+    }
     async void RemoveFromLibrary_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }

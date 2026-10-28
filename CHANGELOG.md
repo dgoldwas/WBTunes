@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.50 — 2026-10-28
+
+- Reduce play counts by an entered amount from the track context menu.
+
 ## 0.3.49 — 2026-10-28
 
 - Display last-played timestamps in the local time zone.
