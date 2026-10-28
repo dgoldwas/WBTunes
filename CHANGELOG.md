@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.46 — 2026-10-28
+
+- Avoid repeated full-library scans when assigning RadioStudio export IDs, making the first XML export practical for large libraries.
+
 ## 0.3.45 — 2026-10-27
 
 - Added stable phone-compatible track and playlist identities to the library XML export.

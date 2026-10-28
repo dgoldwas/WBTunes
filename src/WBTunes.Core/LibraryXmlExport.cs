@@ -166,20 +166,20 @@ public sealed partial class LibraryStore
     {
         using var query = connection.CreateCommand();
         query.Transaction = tx;
-        query.CommandText = $"SELECT s.id,s.persistent_id FROM {source} s LEFT JOIN {mapping} e ON e.{foreignKey}=s.id WHERE e.{foreignKey} IS NULL ORDER BY s.id";
+        query.CommandText = $"SELECT s.id,s.persistent_id,e.{foreignKey} FROM {source} s LEFT JOIN {mapping} e ON e.{foreignKey}=s.id ORDER BY s.id";
         var rows = new List<(long Id, string Source)>();
-        using (var reader = query.ExecuteReader()) while (reader.Read()) rows.Add((reader.GetInt64(0), reader.GetString(1)));
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using (var reader = query.ExecuteReader()) while (reader.Read())
+        {
+            var id = reader.GetString(1);
+            counts[id] = counts.GetValueOrDefault(id) + 1;
+            if (reader.IsDBNull(2)) rows.Add((reader.GetInt64(0), id));
+        }
         foreach (var row in rows)
         {
             var candidate = row.Source.ToUpperInvariant();
             var valid = candidate.Length == 16 && candidate.All(c => (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'));
-            if (valid)
-            {
-                using var count = connection.CreateCommand(); count.Transaction = tx;
-                count.CommandText = $"SELECT count(*) FROM {source} WHERE upper(persistent_id)=$id";
-                count.Parameters.AddWithValue("$id", candidate);
-                valid = Convert.ToInt64(count.ExecuteScalar()) == 1;
-            }
+            if (valid) valid = counts[row.Source] == 1;
             while (true)
             {
                 if (!valid) candidate = Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
