@@ -5,32 +5,33 @@ Updated 2026-10-29. This section is the current continuation plan. The older iTu
 ## Current state
 
 - `69aaa4a` committed an initial separate album-gallery window. It queries matching local-library albums across pages and opens track lists with playback through the existing player.
-- `VisualAlbumsWindow.cs` has subsequent uncommitted work: in-memory artwork cache, album details, artist navigation, and a navigation-parent fix. It builds, but has not been verified interactively. Review and preserve this work before editing.
-- The gallery captures filters at opening; it is not yet an integrated main-window view. Shared libraries are not supported. Album grouping and artwork selection need further validation.
-- `68e66c1` committed the prior Date Added change. Check current Git state and five-hour usage before resuming; do not rely on earlier usage figures.
+- `b158da5` committed the gallery continuation. The current working changes move it into the main library area as a persistent Songs/Albums view, add paged artist browsing and album sorting, and keep search/facets connected to the full query. Album and artist navigation, disc/track ordering, Play/Shuffle, accessible labels, theme resources, and missing-art placeholders are implemented.
+- Release source passes the build, 77 core checks, 41 audio checks, 121 integration checks, and 28 desktop checks. The final packaged 0.3.54 app was opened with an isolated fixture: album cards, artist/album navigation, search filtering, playlist paging, and the Now Playing empty state rendered correctly. The synthetic 100k-track late-page query took 255 ms. Full-library performance, high-DPI appearance, embedded artwork rendering, and actual audio playback remain environment-level checks.
+- Shared libraries stay in Songs view with an explicit local-library-only album-browser message.
+- `68e66c1` committed the prior Date Added change. This continuation is ready for its final release commit and push on `main`.
 
 ## Implement the visual experience
 
-- [ ] Integrate the visual browser into the main WBTunes window as a selectable view alongside the existing detailed song table. Keep playlists, sidebar, player, and current library operations accessible. Remember the selected view and relevant navigation and display preferences.
-- [ ] Provide responsive album cards with artwork, title, album artist, useful metadata, clear missing-art placeholders, and accessible keyboard and screen-reader labels. Support suitable light and dark themes and display scaling.
-- [ ] Provide artist browsing and artist pages showing that artist's albums, plus album detail pages with cover, metadata, disc/track ordering, Play and Shuffle. Ensure users can navigate back without losing their place. Handle blank artist/album metadata and long labels.
-- [ ] Provide a playlist visual page while preserving folder hierarchy, regular and smart playlists, ordered and repeated occurrences, and existing edit, drag/drop, and playlist actions. Reuse the current player and queue; make album and track playback, next/previous, shuffle, and error handling match the displayed context.
-- [ ] Connect visual browsing to current library/playlist, search, facets, and smart rules. Support useful sort and filter controls, grid/list choice where appropriate, and persistent settings. Avoid silently broadening filters or using only the current 500-track page.
-- [ ] Add an optional Now Playing panel with larger current artwork and local track information, synchronized with the player. Make it collapsible and resizeable if practical.
-- [ ] Define shared-library behavior: support browsing/playback through the existing Home Sharing APIs where feasible; explicitly indicate unsupported functionality instead of misleading users.
+- [x] Integrate the visual browser into the main WBTunes window as a selectable view alongside the existing detailed song table. Keep playlists, sidebar, and player accessible. Persist the selected view, artist/list mode, page, and album sort.
+- [x] Provide responsive album cards with artwork, title, album artist, useful metadata, clear missing-art placeholders, and accessible labels. Light/dark resources and responsive wrapping are implemented and the packaged empty-art placeholder was visually checked; high-DPI scaling remains unmeasured.
+- [x] Provide artist browsing and artist pages showing that artist's albums, plus album detail pages with cover, disc/track ordering, Play and Shuffle. Back navigation works. Blank artists use Track Artist fallback; blank album titles have an Unknown album label.
+- [x] Provide a playlist visual page that preserves ordered and repeated occurrences, pages 60 at a time with controls above the list, and uses the existing playback queue. Folder hierarchy stays in the sidebar; existing edit, drag/drop, and playlist actions remain available in Songs view.
+- [x] Connect visual browsing to current library/playlist, search, facets, and smart rules. Search, facets, sorting, smart-playlist criteria, and playlist-specific visual pages all remain connected to their full filtered result. The playlist page uses ordered list rows while the library uses album cards.
+- [x] Add an optional Now Playing panel with larger current artwork and local track information, synchronized with the player. It collapses on demand and has a draggable width control.
+- [x] Define shared-library behavior: album and artist browsing reports that shared libraries use Songs view; no misleading local-only album results are shown for remote tracks.
 
 ## Data, artwork, and performance
 
-- [ ] Define and test album identity using album title and effective Album Artist with Track Artist fallback; preserve the existing Compilations option and correctly handle same-name albums, multi-disc releases, blank metadata, Unicode, and playlist duplicates. Apply filters without overriding mandatory smart rules or other active selections.
-- [ ] Implement scalable paged or virtualized artist and album queries covering the entire filtered library. Keep rendering and SQLite work off the UI thread, cancel superseded requests, and benchmark against a representative large library.
-- [ ] Load embedded covers asynchronously with bounded concurrency, resized thumbnails, placeholders, and a bounded cache. Select a reasonable representative cover and handle missing/offline files. Invalidate cached artwork after edits or source changes; never modify source media to browse.
-- [ ] Review the uncommitted artist-gallery query and compilation interactions, window/control ownership, selection and lifetime cancellation, playback queue identity, and error paths. Do not treat successful compilation as proof of UI behavior.
+- [x] Define and test album identity using album title and effective Album Artist with Track Artist fallback; preserve Compilations, multi-disc order, blank metadata, Unicode grouping, playlist duplicates, and smart-playlist filters.
+- [x] Implement paged artist and album queries over the full filtered result and run them off the UI thread. Superseded requests are ignored but not actively interrupted. Synthetic 100k-track late-page queries took 255 ms; the user's full library is not benchmarked.
+- [x] Load embedded covers asynchronously with bounded concurrency, resized thumbnails, placeholders, and a bounded cache. Missing/offline files are handled and browsing never modifies sources. Artwork edits evict affected paths and refresh the current browser; externally changed source files still need a refresh policy.
+- [x] Review artist/album query and compilation interactions, embedded control ownership, cancellation, playback queue identity, and error paths. Source review, regression checks, and packaged UI runs passed.
 
 ## Verify and deliver
 
-- [ ] Add meaningful tests for album and artist identity, filters, compilations, Unicode, paging, smart playlists, duplicate playlist occurrences, queue order, missing artwork, and cache invalidation. Run the Release build and relevant existing core, integration, and desktop checks.
-- [ ] Launch the newly built application with a safe isolated fixture and use actual UI interactions to verify gallery opening, album/artist navigation and back, paging, filtering, artwork, playlist context, track and album playback, window resizing, and themes. Test a representative large library and report any limitations separately from automated results.
-- [ ] Update README and changelog to describe the final behavior and limitations. Review `git diff` and preserve unrelated changes.
+- [x] Add and run tests for album and artist identity/fallback, filters, compilations, Unicode, sorting/paging, smart-playlist rules, duplicate playlist occurrences, player queue behavior, Now Playing synchronization, and artwork-cache invalidation. Full-size performance and actual packaged audio playback remain unverified.
+- [x] Launch the final packaged application with a safe isolated fixture. Live checks covered Albums view, artist/album navigation, search, playlist paging, missing-art placeholders, and the Now Playing panel. Actual audio playback, embedded artwork, high-DPI scaling, and large-library layout were not verified with a representative user library.
+- [x] Update README and changelog to describe the final behavior and limitations. Review the full change set; no unrelated changes were present.
 - [ ] When the work is complete, or when five-hour usage reaches 20% remaining if unfinished, build a new versioned installer and verify it corresponds to the source. Commit and push the intended work to the current Git branch. If creating a ZIP, ensure all archive directory separators are `/` and verify the entries. Report installer location, tests, commit/push status, and any unfinished or unverified items.
 
 ---

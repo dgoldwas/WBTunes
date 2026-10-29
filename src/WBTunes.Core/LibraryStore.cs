@@ -635,7 +635,25 @@ public sealed partial class LibraryStore
     }
     public sealed record VisualAlbum(string Album, string Artist, bool Compilation, string ArtworkPath, long TrackCount);
 
-    public IReadOnlyList<VisualAlbum> QueryVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken = default)
+    public IReadOnlyList<string> QueryVisualArtists(TrackQuery query, int offset, int limit, CancellationToken cancellationToken = default)
+    {
+        using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        var q = ExpandSmart(query, c);
+        using var cmd = c.CreateCommand();
+        var where = Filter(q, cmd);
+        const string effectiveArtist = "coalesce(nullif(trim(t.album_artist),''),t.artist)";
+        cmd.CommandText = $"SELECT DISTINCT {effectiveArtist} FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} AND trim({effectiveArtist})<>'' ORDER BY 1 COLLATE WBTUNES_NOCASE LIMIT $visual_limit OFFSET $visual_offset";
+        cmd.Parameters.AddWithValue("$visual_limit", Math.Clamp(limit, 1, 500));
+        cmd.Parameters.AddWithValue("$visual_offset", Math.Max(0, offset));
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<string>();
+        while (reader.Read()) rows.Add(reader.GetString(0));
+        return rows;
+    }
+
+    public IReadOnlyList<VisualAlbum> QueryVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken = default, string sortBy = "Artist")
     {
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested();
@@ -645,7 +663,14 @@ public sealed partial class LibraryStore
         var where = Filter(q, cmd);
         var artist = groupCompilations ? "CASE WHEN t.compilation!=0 THEN 'Compilations' ELSE coalesce(nullif(trim(t.album_artist),''),t.artist) END" : "coalesce(nullif(trim(t.album_artist),''),t.artist)";
         var compilation = groupCompilations ? "CASE WHEN t.compilation!=0 THEN 1 ELSE 0 END" : "0";
-        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation ORDER BY album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE LIMIT $visual_limit OFFSET $visual_offset";
+        var ordering = sortBy switch
+        {
+            "Album" => "t.album COLLATE WBTUNES_NOCASE,album_owner COLLATE WBTUNES_NOCASE",
+            "Tracks" => "count(*) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
+            "Year" => "max(t.year) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
+            _ => "album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE"
+        };
+        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
         cmd.Parameters.AddWithValue("$visual_limit", Math.Clamp(limit, 1, 500));
         cmd.Parameters.AddWithValue("$visual_offset", Math.Max(0, offset));
         using var reader = cmd.ExecuteReader();

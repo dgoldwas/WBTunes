@@ -36,6 +36,18 @@ internal static class Program
                 Console.WriteLine("PASS Column headers have a dedicated context menu separate from track actions");
                 if (grid.ContextMenu == null || !grid.ContextMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Remove from library…"))) throw new Exception("Remove from library action is missing");
                 Console.WriteLine("PASS Track menu exposes removal from the library");
+                var songsView = (Button)window.FindName("SongsViewButton");
+                var albumsView = (Button)window.FindName("AlbumsViewButton");
+                var tracksView = (FrameworkElement)window.FindName("TracksView");
+                var visualHost = (ContentControl)window.FindName("VisualLibraryHost");
+                albumsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(100); window.UpdateLayout();
+                if (tracksView.Visibility != Visibility.Collapsed || visualHost.Visibility != Visibility.Visible || visualHost.Content is not UserControl || songsView.IsEnabled == false)
+                    throw new Exception("Albums view did not replace the song table with an embedded visual browser");
+                Console.WriteLine("PASS Albums view is embedded beside the existing song table");
+                songsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); window.UpdateLayout();
+                if (tracksView.Visibility != Visibility.Visible || visualHost.Visibility != Visibility.Collapsed || albumsView.IsEnabled == false)
+                    throw new Exception("Songs view did not restore the song table");
+                Console.WriteLine("PASS Songs and Albums view selection restores the matching library pane");
                 header.ApplyTemplate();
                 var gripper = (Thumb?)header.Template.FindName("PART_RightHeaderGripper", header);
                 if (!grid.CanUserResizeColumns || gripper == null || gripper.Width < 8 || gripper.ToolTip == null) throw new Exception("Column resize grip is unavailable or not discoverable");
@@ -104,6 +116,54 @@ internal static class Program
                 var tree = (TreeView)window.FindName("PlaylistsTree");
                 TreeViewItem Node(long id) => tree.Items.OfType<TreeViewItem>().First(x => x.Tag is Playlist p && p.Id == id);
                 Node(playlistA).IsSelected = true; await Task.Delay(400);
+                var visualType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.VisualAlbumsWindow", throwOnError: true)!;
+                var noOpPlay = new Func<TrackQuery, QueueEntry, bool, Task>((_, _, _) => Task.CompletedTask);
+                var visualControl = Activator.CreateInstance(visualType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                    new object?[] { liveStore, new TrackQuery(), true, noOpPlay, "Artist", (Action<string>)(_ => { }), null, false, 0, (Action<string?, bool, int>)((_, _, _) => { }) }, null)!;
+                var artworkCache = (System.Collections.IDictionary)visualType.GetField("artworkCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
+                var artworkBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=");
+                var cachedCover = new System.Windows.Media.Imaging.BitmapImage(); using (var artworkStream = new System.IO.MemoryStream(artworkBytes)) { cachedCover.BeginInit(); cachedCover.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; cachedCover.StreamSource = artworkStream; cachedCover.EndInit(); cachedCover.Freeze(); }
+                visualType.GetMethod("UpdateNowPlaying")!.Invoke(visualControl, new object?[] { "Synchronized visual track", "Visual artist · Visual album", artworkBytes });
+                var nowPlayingPanel = (Border)visualType.GetField("nowPlayingPanel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
+                var nowPlayingToggle = (Button)visualType.GetField("nowPlayingToggle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
+                if (((TextBlock)visualType.GetField("nowPlayingTitle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!).Text != "Synchronized visual track") throw new Exception("Now Playing panel did not update its current track");
+                nowPlayingToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var nowPlayingColumn = (ColumnDefinition)visualType.GetField("nowPlayingColumn", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
+                if (nowPlayingPanel.Visibility != Visibility.Visible || nowPlayingColumn.Width.Value < 225) throw new Exception("Now Playing panel did not open with a resizable column");
+                nowPlayingToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (nowPlayingPanel.Visibility != Visibility.Collapsed || nowPlayingColumn.Width.Value != 0) throw new Exception("Now Playing panel did not collapse");
+                Console.WriteLine("PASS Now Playing panel syncs track and artwork state and collapses on demand");
+                var artworkPath = System.IO.Path.Combine(App.DataDirectory, "cached-cover.mp3"); var unrelatedArtworkPath = System.IO.Path.Combine(App.DataDirectory, "other-cover.mp3");
+                artworkCache[artworkPath] = cachedCover; artworkCache[unrelatedArtworkPath] = cachedCover;
+                visualType.GetMethod("InvalidateArtwork")!.Invoke(visualControl, new object[] { new[] { artworkPath } });
+                var invalidationPassed = !artworkCache.Contains(artworkPath) && artworkCache.Contains(unrelatedArtworkPath);
+                visualType.GetMethod("Shutdown")!.Invoke(visualControl, null);
+                if (!invalidationPassed) throw new Exception("Artwork invalidation did not evict only the edited source");
+                Console.WriteLine("PASS Artwork edits evict only affected album-cover cache entries");
+                var firstPlaylistFile = System.IO.Path.Combine(App.DataDirectory, "playlist-first.mp3");
+                var secondPlaylistFile = System.IO.Path.Combine(App.DataDirectory, "playlist-second.mp3");
+                System.IO.File.WriteAllText(firstPlaylistFile, "test fixture"); System.IO.File.WriteAllText(secondPlaylistFile, "test fixture");
+                var firstPlaylistTrack = liveStore.AddTrack(new WBTunes.Core.Track { Title = "First occurrence", Artist = "Playlist artist", Album = "Playlist album", Location = firstPlaylistFile });
+                var secondPlaylistTrack = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Second occurrence", Artist = "Playlist artist", Album = "Playlist album", Location = secondPlaylistFile });
+                liveStore.AddToPlaylist(playlistA, new[] { firstPlaylistTrack, secondPlaylistTrack, firstPlaylistTrack });
+                liveStore.AddToPlaylist(playlistA, Enumerable.Repeat(firstPlaylistTrack, 60));
+                var playlistOccurrenceCountBeforeShare = liveStore.CountTracks(new TrackQuery { PlaylistId = playlistA });
+                await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                ((Button)window.FindName("AlbumsViewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(200); window.UpdateLayout();
+                var playlistEntryNames = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).Where(n => n.StartsWith("Playlist position ", StringComparison.Ordinal)).ToArray();
+                if (playlistEntryNames.Length != 60 || !playlistEntryNames.Take(3).SequenceEqual(new[] { "Playlist position 1, First occurrence, Playlist artist", "Playlist position 2, Second occurrence, Playlist artist", "Playlist position 3, First occurrence, Playlist artist" }))
+                    throw new Exception("Visual playlist did not preserve the first page of ordered duplicate occurrences");
+                var visualButtons = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().ToArray();
+                var nextVisualPage = visualButtons.Single(button => Equals(button.Content, "Next →"));
+                if (Array.IndexOf(visualButtons, nextVisualPage) > Array.FindIndex(visualButtons, button => System.Windows.Automation.AutomationProperties.GetName(button).StartsWith("Playlist position ", StringComparison.Ordinal)))
+                    throw new Exception("Playlist paging controls are below the occurrence list");
+                if (!nextVisualPage.IsEnabled) throw new Exception("Visual playlist did not enable the next page");
+                nextVisualPage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(150); window.UpdateLayout();
+                playlistEntryNames = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).Where(n => n.StartsWith("Playlist position ", StringComparison.Ordinal)).ToArray();
+                if (!playlistEntryNames.SequenceEqual(new[] { "Playlist position 61, First occurrence, Playlist artist", "Playlist position 62, First occurrence, Playlist artist", "Playlist position 63, First occurrence, Playlist artist" }))
+                    throw new Exception("Visual playlist did not preserve occurrence identities on the next page");
+                Console.WriteLine("PASS Visual playlist pages ordered repeated occurrences without building the full list UI");
+                ((Button)window.FindName("SongsViewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(100);
                 var dropData = new DataObject(); dropData.SetData(DataFormats.FileDrop, new[] { @"C:\example\album" });
                 var dragConstructor = typeof(DragEventArgs).GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single();
                 DragEventArgs DragArgs(DependencyObject target) { var value = (DragEventArgs)dragConstructor.Invoke(new object[] { dropData, DragDropKeyStates.LeftMouseButton, DragDropEffects.Copy, target, new Point() }); value.RoutedEvent = DragDrop.DragOverEvent; value.Source = target; return value; }
@@ -241,7 +301,7 @@ internal static class Program
                     if (remoteLibraryDrop.Effects != DragDropEffects.Copy || remotePlaylistDrop.Effects != DragDropEffects.Copy) throw new Exception("Remote tracks cannot be dragged to local targets");
                     var previousRoot = currentSettings.MediaRoot; currentSettings.MediaRoot = System.IO.Path.Combine(App.DataDirectory, "shared-test-managed");
                     await (Task)windowType.GetMethod("ImportRemoteAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object?[] { drag, playlistA })!;
-                    if (!sharingStore.HasSharedTrack(ticket.LibraryId, sampleId) || sharingStore.CountTracks(new TrackQuery { PlaylistId = playlistA }) != 1 || !System.IO.File.Exists(sampleFile)) throw new Exception("Remote drop did not copy into local playlist or changed source");
+                    if (!sharingStore.HasSharedTrack(ticket.LibraryId, sampleId) || sharingStore.CountTracks(new TrackQuery { PlaylistId = playlistA }) != playlistOccurrenceCountBeforeShare + 1 || !System.IO.File.Exists(sampleFile)) throw new Exception("Remote drop did not copy into local playlist or changed source");
                     currentSettings.MediaRoot = previousRoot;
                     Console.WriteLine("PASS Shared library mounts, blocks deletion, and copies remote tracks to a local playlist");
                     var libraryButton = (Button)window.FindName("LibraryRootButton"); libraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(300);

@@ -66,6 +66,31 @@ try
     var visualGroups = visualStore.QueryVisualAlbums(new TrackQuery(), 0, 10, true);
     Check(visualGroups.Count == 3 && visualGroups.Single(x => x.Compilation).TrackCount == 2, "Album gallery separates album artists and groups compilation tracks");
     Check(visualStore.QueryVisualAlbums(new TrackQuery(), 1, 1, true).Single() == visualGroups[1], "Album gallery pages through the complete result");
+    visualStore.AddTrack(new Track { Album = "Été", Artist = "Björk", AlbumArtist = "Álbum", Location = Path.Combine(root, "unicode-a.mp3") });
+    visualStore.AddTrack(new Track { Album = "été", Artist = "Björk", AlbumArtist = "álbum", Location = Path.Combine(root, "unicode-b.mp3") });
+    var unicodeAlbums = visualStore.QueryVisualAlbums(new TrackQuery { Search = "Björk" }, 0, 10, false);
+    Check(unicodeAlbums.Count == 1 && unicodeAlbums[0].TrackCount == 2, "Album gallery groups Unicode case variants by effective artist");
+    var trackSortedAlbums = visualStore.QueryVisualAlbums(new TrackQuery(), 0, 10, true, sortBy: "Tracks");
+    Check(trackSortedAlbums.Zip(trackSortedAlbums.Skip(1), (left, right) => left.TrackCount >= right.TrackCount).All(ordered => ordered), "Album gallery track-count sorting is descending");
+    var visualSmart = visualStore.CreateSmartPlaylist("Visual artist rule", new TrackQuery { Artist = "Singer A" });
+    var smartAlbums = visualStore.QueryVisualAlbums(new TrackQuery { PlaylistId = visualSmart }, 0, 10, false);
+    Check(smartAlbums.Count == 2 && smartAlbums.All(album => album.TrackCount == 1), "Album gallery preserves mandatory live smart-playlist rules");
+    var largeVisualPath = Path.Combine(root, "large-visual.db"); var largeVisualStore = new LibraryStore(largeVisualPath);
+    using (var largeDb = new SqliteConnection($"Data Source={largeVisualPath}"))
+    {
+        largeDb.Open(); var compareInfo = System.Globalization.CultureInfo.InvariantCulture.CompareInfo; largeDb.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, System.Globalization.CompareOptions.IgnoreCase));
+        using var transaction = largeDb.BeginTransaction(); using var insert = largeDb.CreateCommand(); insert.Transaction = transaction;
+        insert.CommandText = "INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,location) VALUES('VISUAL-BENCH',$id,'Track '||$id,'Artist '||($id%500),'','Album '||($id%5000),'visual-bench/'||$id)";
+        var idParameter = insert.Parameters.Add("$id", SqliteType.Integer);
+        for (var id = 1; id <= 100000; id++) { idParameter.Value = id; insert.ExecuteNonQuery(); }
+        transaction.Commit();
+    }
+    var visualBenchTimer = Stopwatch.StartNew();
+    var largeArtistPage = largeVisualStore.QueryVisualArtists(new TrackQuery(), 420, 61);
+    var largeAlbumPage = largeVisualStore.QueryVisualAlbums(new TrackQuery(), 4900, 61, false, sortBy: "Album");
+    visualBenchTimer.Stop();
+    Check(largeArtistPage.Count == 61 && largeAlbumPage.Count == 61, "Album and artist visual paging reaches late pages in a synthetic 100k-track catalog");
+    Console.WriteLine($"INFO Synthetic 100k visual artist/album page queries: {visualBenchTimer.ElapsedMilliseconds} ms; not a benchmark of the user's full library.");
     using (var share = new HomeShareServer(store))
     {
         var ticket = share.Ticket("127.0.0.1");

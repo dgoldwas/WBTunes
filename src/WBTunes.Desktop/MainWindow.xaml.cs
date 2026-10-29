@@ -57,6 +57,8 @@ public partial class MainWindow : Window
     Dictionary<string, List<string>> pendingFacetSelections = new(StringComparer.Ordinal);
     static readonly (string Field, string Label)[] FacetOptions = { ("Genre", "Genre"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("Year", "Year"), ("TrackNumber", "Track number"), ("DiscNumber", "Disc number"), ("Rating", "Rating"), ("PlayCount", "Play count"), ("SkipCount", "Skip count"), ("Compilation", "Compilation"), ("Enabled", "Enabled"), ("Kind", "Media kind"), ("DateAdded", "Date added"), ("LastPlayed", "Last played") };
     Settings settings = new();
+    VisualAlbumsWindow? visualLibrary;
+    byte[]? playerArtwork;
     readonly HomeSharingSession sharingSession = new();
     ShareTicket? remoteTicket; HomeShareClient? remoteClient;
     readonly Dictionary<long, SharedTrack> remoteRows = new();
@@ -133,7 +135,7 @@ public partial class MainWindow : Window
                 failedQueueTracks.Add(playbackTrack.TrackId);
                 Status.Text = $"Playback failed for {Path.GetFileName(e.SourcePath)}; skipping to the next track. {e.Exception.Message}";
                 if (failedQueueTracks.Count < queue.Select(item => item.TrackId).Distinct().Count()) await AdvanceAsync(1);
-                else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; await RefreshAsync(); }
+                else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; SetPlayerArtwork(null); await RefreshAsync(); }
             }
             else { Status.Text = $"Playback failed: {e.Exception.Message}"; ShowNotice($"Playback error: {e.Exception.Message}", warning: true); }
         });
@@ -172,6 +174,8 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
         searchTimer.Stop(); changing = false;
         await RefreshAsync();
+        if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
+        else SetLibraryView(false, save: false);
     }
     TrackQuery Query(bool paged = true)
     {
@@ -201,6 +205,11 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded || closing)
             return;
+        if (RemoteView && settings.VisualLibraryView)
+        {
+            SetLibraryView(false);
+            Status.Text = "Album and artist browsing is available for the local library. The shared library is shown in Songs view.";
+        }
         refreshCancellation?.Cancel();
         var refreshSource = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         refreshCancellation = refreshSource;
@@ -209,6 +218,8 @@ public partial class MainWindow : Window
         var databaseVersion = xmlMonitor?.Version ?? -1;
         var restorePendingSelections = false;
         var q = Query();
+        if (visualLibrary != null && settings.VisualLibraryView && !RemoteView)
+            visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
         var useAlbumArtists = UseAlbumArtists.IsChecked == true;
         var groupCompilations = GroupCompilations.IsChecked == true;
         var groupField = SelectedGroupField();
@@ -1312,6 +1323,7 @@ public partial class MainWindow : Window
         var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return;
         await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); });
+        if (result.ArtworkChanged) visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
     }
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
     async void Artwork_Click(object sender, RoutedEventArgs e)
@@ -1325,13 +1337,15 @@ public partial class MainWindow : Window
         var result = ArtworkEditor.Show(this, existing, tracks.Count == 1 ? $"Artwork — {tracks[0].Title}" : $"Artwork for {tracks.Count:N0} selected tracks");
         if (!result.Accepted) return;
         await RunJob("Writing album artwork…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); try { AudioTagWriter.WriteArtwork(track.Location, result.Image); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Artwork updated in {tracks.Count - failures.Count:N0} files; {failures.Count:N0} failed. {string.Join("; ", failures.Take(5))}", warning: true); });
+        visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
         if (current != null && tracks.Any(t => t.Id == current.Id)) SetPlayerArtwork(result.Image);
     }
     void SetPlayerArtwork(byte[]? bytes)
     {
+        playerArtwork = bytes;
         NowArtwork.Source = null;
-        if (bytes == null) return;
-        try { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); NowArtwork.Source = bitmap; } catch { NowArtwork.Source = null; }
+        if (bytes != null) try { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); NowArtwork.Source = bitmap; } catch { NowArtwork.Source = null; }
+        visualLibrary?.UpdateNowPlaying(NowTitle.Text, NowArtist.Text, bytes);
     }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
@@ -1516,20 +1530,50 @@ public partial class MainWindow : Window
     }
     void VisualAlbums_Click(object sender, RoutedEventArgs e)
     {
-        if (RemoteView) { Status.Text = "Album gallery is available for the local library."; return; }
-        var gallery = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, async (albumQuery, entry) =>
+        if (RemoteView) { Status.Text = "Album browsing is available for the local library."; return; }
+        if (visualLibrary == null)
         {
-            sharedPlaybackClient = null; sharedPlaybackId = 0;
-            var request = ++playRequest;
-            var matching = await Task.Run(() => store.QueryQueue(albumQuery));
-            if (request != playRequest || closing) return;
-            queue = matching; failedQueueTracks.Clear();
-            queueIndex = -1;
-            for (var i = 0; i < queue.Count; i++)
-                if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
-            await PlayAvailableFromCurrentAsync();
-        });
-        gallery.Owner = this; gallery.Show();
+            visualLibrary = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, async (albumQuery, entry, shuffle) =>
+            {
+                sharedPlaybackClient = null; sharedPlaybackId = 0;
+                var request = ++playRequest;
+                var matching = await Task.Run(() => store.QueryQueue(albumQuery));
+                if (request != playRequest || closing) return;
+                if (shuffle)
+                {
+                    matching = matching.OrderBy(_ => Random.Shared.Next()).ToArray();
+                    if (matching.Count > 1 && matching[0] == entry)
+                        matching = matching.Skip(1).Append(matching[0]).ToArray();
+                    entry = matching[0];
+                }
+                queue = matching; failedQueueTracks.Clear();
+                queueIndex = -1;
+                for (var i = 0; i < queue.Count; i++)
+                    if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
+                await PlayAvailableFromCurrentAsync();
+            }, settings.VisualAlbumSort, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
+            {
+                if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
+                settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
+            });
+            VisualLibraryHost.Content = visualLibrary;
+            visualLibrary.UpdateNowPlaying(NowTitle.Text, NowArtist.Text, playerArtwork);
+        }
+        visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
+        SetLibraryView(true);
+    }
+    void SongsView_Click(object sender, RoutedEventArgs e) => SetLibraryView(false);
+    void SetLibraryView(bool visual, bool save = true)
+    {
+        settings.VisualLibraryView = visual;
+        TracksView.Visibility = visual ? Visibility.Collapsed : Visibility.Visible;
+        VisualLibraryHost.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
+        SongsViewButton.IsEnabled = visual;
+        AlbumsViewButton.IsEnabled = !visual;
+        var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
+        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = ArtworkButton.Visibility = ConvertButton.Visibility = OrganizeButton.Visibility = songActions;
+        GroupByActions.Visibility = songActions;
+        if (save) SaveSettings();
     }
     async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectionAsync();
     async void Tracks_DoubleClick(object sender, MouseButtonEventArgs e)
@@ -1663,7 +1707,7 @@ public partial class MainWindow : Window
                 while (queueIndex < queue.Count && failedQueueTracks.Contains(queue[queueIndex].TrackId)) queueIndex++;
             }
         }
-        current = null; player.Stop(); NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; await RefreshAsync();
+        current = null; player.Stop(); NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; SetPlayerArtwork(null); await RefreshAsync();
     }
     async Task AdvanceAsync(int step, bool ended = false)
     {
@@ -1691,6 +1735,7 @@ public partial class MainWindow : Window
             player.Stop();
             NowTitle.Text = "Queue finished";
             NowArtist.Text = "Select a track to start listening";
+            SetPlayerArtwork(null);
             await RefreshAsync();
             return;
         }
@@ -1718,9 +1763,10 @@ public partial class MainWindow : Window
     {
         playRequest++;
         sharedPlaybackClient = null; sharedPlaybackId = 0; current = null;
-        player.Stop(); PauseButton.Content = "▶"; SetPlayerArtwork(null);
+        player.Stop(); PauseButton.Content = "▶";
         NowTitle.Text = "Nothing playing";
         NowArtist.Text = "Select a track to start listening";
+        SetPlayerArtwork(null);
     }
     bool isSeeking;
     void Seek_Pressed(object sender, MouseButtonEventArgs e)
@@ -1921,7 +1967,7 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); sharingSession.Dispose(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
@@ -1939,6 +1985,11 @@ public partial class MainWindow : Window
         public float Volume { get; set; } = 0.65f;
         public bool Muted { get; set; }
         public bool DarkMode { get; set; }
+        public bool VisualLibraryView { get; set; }
+        public string VisualAlbumSort { get; set; } = "Artist";
+        public string? VisualArtist { get; set; }
+        public bool VisualArtistMode { get; set; }
+        public int VisualAlbumOffset { get; set; }
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
         public double SidebarWidth { get; set; } = 248;

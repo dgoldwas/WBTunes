@@ -74,6 +74,11 @@ try
     {
         Artist = "Other"
     }).SequenceEqual(new[] { "Other Album" }), "Cascading browser facets respect filters");
+    var visualArtistPage = store.QueryVisualArtists(new(), 0, 1);
+    var visualArtistNextPage = store.QueryVisualArtists(new(), 1, 1);
+    Check(visualArtistPage.SequenceEqual(new[] { "Album Artist" }) && visualArtistNextPage.SequenceEqual(new[] { "Other" }), "Visual artist paging uses album artist with track artist fallback");
+    var fallbackArtistAlbum = store.QueryVisualAlbums(new() { AlbumArtists = new() { "Other" } }, 0, 10, false);
+    Check(fallbackArtistAlbum.Count == 1 && fallbackArtistAlbum[0].Album == "Other Album" && fallbackArtistAlbum[0].Artist == "Other" && fallbackArtistAlbum[0].TrackCount == 1, "Visual album queries preserve effective artist identity and filtered track counts");
     var playlists = store.GetPlaylists();
     var p = playlists.Single(x => x.PersistentId == "P");
     var items = store.QueryTracks(new()

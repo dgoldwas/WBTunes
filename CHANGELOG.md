@@ -4,6 +4,14 @@
 
 - Show Date Added in local time with both the date and time in the song list.
 
+## 0.3.54 — 2026-10-29
+
+- Add an embedded Albums view with paged artist and album browsing, search/filter integration, persistent sort/navigation, and album Play/Shuffle actions.
+- Use album artist with track artist fallback for visual artist identity and preserve album disc/track order.
+- Add a visual playlist page that preserves ordered duplicate occurrences and uses the existing playback queue.
+- Page long playlist views in batches of 60 and refresh album covers after artwork edits.
+- Add a collapsible, resizable Now Playing panel with larger artwork and synchronized track details.
+
 ## 0.3.53 — 2026-10-28
 
 - Reuse a current library XML snapshot when closing, while refreshing changed and time-sensitive playlists.
