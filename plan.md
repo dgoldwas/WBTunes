@@ -1,3 +1,40 @@
+# Spotify-inspired visual library: implementation plan
+
+Updated 2026-10-29. This section is the current continuation plan. The older iTunes plan below is historical; its 50% checkpoint, version numbers, paths, and status are not current instructions. The user requested continued implementation until complete or the five-hour usage window reaches 20% remaining, then an installer and Git push.
+
+## Current state
+
+- `69aaa4a` committed an initial separate album-gallery window. It queries matching local-library albums across pages and opens track lists with playback through the existing player.
+- `VisualAlbumsWindow.cs` has subsequent uncommitted work: in-memory artwork cache, album details, artist navigation, and a navigation-parent fix. It builds, but has not been verified interactively. Review and preserve this work before editing.
+- The gallery captures filters at opening; it is not yet an integrated main-window view. Shared libraries are not supported. Album grouping and artwork selection need further validation.
+- `68e66c1` committed the prior Date Added change. Check current Git state and five-hour usage before resuming; do not rely on earlier usage figures.
+
+## Implement the visual experience
+
+- [ ] Integrate the visual browser into the main WBTunes window as a selectable view alongside the existing detailed song table. Keep playlists, sidebar, player, and current library operations accessible. Remember the selected view and relevant navigation and display preferences.
+- [ ] Provide responsive album cards with artwork, title, album artist, useful metadata, clear missing-art placeholders, and accessible keyboard and screen-reader labels. Support suitable light and dark themes and display scaling.
+- [ ] Provide artist browsing and artist pages showing that artist's albums, plus album detail pages with cover, metadata, disc/track ordering, Play and Shuffle. Ensure users can navigate back without losing their place. Handle blank artist/album metadata and long labels.
+- [ ] Provide a playlist visual page while preserving folder hierarchy, regular and smart playlists, ordered and repeated occurrences, and existing edit, drag/drop, and playlist actions. Reuse the current player and queue; make album and track playback, next/previous, shuffle, and error handling match the displayed context.
+- [ ] Connect visual browsing to current library/playlist, search, facets, and smart rules. Support useful sort and filter controls, grid/list choice where appropriate, and persistent settings. Avoid silently broadening filters or using only the current 500-track page.
+- [ ] Add an optional Now Playing panel with larger current artwork and local track information, synchronized with the player. Make it collapsible and resizeable if practical.
+- [ ] Define shared-library behavior: support browsing/playback through the existing Home Sharing APIs where feasible; explicitly indicate unsupported functionality instead of misleading users.
+
+## Data, artwork, and performance
+
+- [ ] Define and test album identity using album title and effective Album Artist with Track Artist fallback; preserve the existing Compilations option and correctly handle same-name albums, multi-disc releases, blank metadata, Unicode, and playlist duplicates. Apply filters without overriding mandatory smart rules or other active selections.
+- [ ] Implement scalable paged or virtualized artist and album queries covering the entire filtered library. Keep rendering and SQLite work off the UI thread, cancel superseded requests, and benchmark against a representative large library.
+- [ ] Load embedded covers asynchronously with bounded concurrency, resized thumbnails, placeholders, and a bounded cache. Select a reasonable representative cover and handle missing/offline files. Invalidate cached artwork after edits or source changes; never modify source media to browse.
+- [ ] Review the uncommitted artist-gallery query and compilation interactions, window/control ownership, selection and lifetime cancellation, playback queue identity, and error paths. Do not treat successful compilation as proof of UI behavior.
+
+## Verify and deliver
+
+- [ ] Add meaningful tests for album and artist identity, filters, compilations, Unicode, paging, smart playlists, duplicate playlist occurrences, queue order, missing artwork, and cache invalidation. Run the Release build and relevant existing core, integration, and desktop checks.
+- [ ] Launch the newly built application with a safe isolated fixture and use actual UI interactions to verify gallery opening, album/artist navigation and back, paging, filtering, artwork, playlist context, track and album playback, window resizing, and themes. Test a representative large library and report any limitations separately from automated results.
+- [ ] Update README and changelog to describe the final behavior and limitations. Review `git diff` and preserve unrelated changes.
+- [ ] When the work is complete, or when five-hour usage reaches 20% remaining if unfinished, build a new versioned installer and verify it corresponds to the source. Commit and push the intended work to the current Git branch. If creating a ZIP, ensure all archive directory separators are `/` and verify the entries. Report installer location, tests, commit/push status, and any unfinished or unverified items.
+
+---
+
 # WBTunes implementation and continuation plan
 
 Date: 2026-10-26. Status: working Windows 0.1 development preview; **not yet a complete iTunes replacement**.
