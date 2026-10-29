@@ -4,6 +4,11 @@
 
 - Show Date Added in local time with both the date and time in the song list.
 
+## 0.3.55 — 2026-10-29
+
+- Move Songs and Albums into the left sidebar as clean navigation items and add a Recently Added album gallery sorted by each album’s earliest Date Added track.
+- Add a Views menu toggle for the column browser; keep it hidden by default in Albums and open the visual library once after upgrading.
+
 ## 0.3.54 — 2026-10-29
 
 - Add an embedded Albums view with paged artist and album browsing, search/filter integration, persistent sort/navigation, and album Play/Shuffle actions.

@@ -92,8 +92,13 @@ public partial class MainWindow : Window
             settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new();
         }
         catch { }
+        if (settings.VisualLayoutVersion < 1)
+        {
+            settings.VisualLibraryView = true;
+            settings.VisualLayoutVersion = 1;
+        }
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) settings.MediaRoot = Path.Combine(App.DataDirectory, "Media");
-        ThemePalette.Apply(settings.DarkMode);
+        ThemePalette.Apply(settings.DarkMode, settings.VisualLibraryView);
         InitializeComponent();
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
@@ -176,6 +181,7 @@ public partial class MainWindow : Window
         await RefreshAsync();
         if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
         else SetLibraryView(false, save: false);
+        SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
     }
     TrackQuery Query(bool paged = true)
     {
@@ -407,6 +413,8 @@ public partial class MainWindow : Window
         finally { changing = false; }
     }
     async void AllAudio_Click(object sender, RoutedEventArgs e)
+        => await ShowAllAudioAsync();
+    async Task ShowAllAudioAsync()
     {
         RememberViewSort();
         playlistId = null; remoteTicket = null; remoteClient = null; remoteRows.Clear();
@@ -1460,7 +1468,7 @@ public partial class MainWindow : Window
     void DarkMode_Click(object sender, RoutedEventArgs e)
     {
         settings.DarkMode = DarkModeMenu.IsChecked;
-        ThemePalette.Apply(settings.DarkMode);
+        ThemePalette.Apply(settings.DarkMode, settings.VisualLibraryView);
         SaveSettings();
     }
     void Settings_Click(object sender, RoutedEventArgs e)
@@ -1528,6 +1536,7 @@ public partial class MainWindow : Window
         if (t != null && File.Exists(t.Location))
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
     }
+    void SongsView_Click(object sender, RoutedEventArgs e) => SetLibraryView(false);
     void VisualAlbums_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Album browsing is available for the local library."; return; }
@@ -1551,7 +1560,7 @@ public partial class MainWindow : Window
                 for (var i = 0; i < queue.Count; i++)
                     if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
                 await PlayAvailableFromCurrentAsync();
-            }, settings.VisualAlbumSort, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
+            }, settings.VisualAlbumSort, settings.VisualRecentlyAdded, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, recent => { settings.VisualRecentlyAdded = recent; SelectLibrarySection(recent ? "RecentlyAdded" : "Albums"); SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
             {
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
@@ -1562,17 +1571,61 @@ public partial class MainWindow : Window
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
         SetLibraryView(true);
     }
-    void SongsView_Click(object sender, RoutedEventArgs e) => SetLibraryView(false);
+    async void LibraryNavigation_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (changing || LibraryNavigation.SelectedItem is not ListBoxItem item) return;
+        if (playlistId.HasValue || RemoteView) await ShowAllAudioAsync();
+        switch (item.Tag as string)
+        {
+            case "Songs":
+                settings.VisualRecentlyAdded = false;
+                SetLibraryView(false);
+                break;
+            case "Albums":
+                settings.VisualRecentlyAdded = false;
+                if (visualLibrary != null) visualLibrary.SetRecentlyAdded(false);
+                VisualAlbums_Click(this, new RoutedEventArgs());
+                break;
+            case "RecentlyAdded":
+                settings.VisualRecentlyAdded = true;
+                settings.VisualArtist = null; settings.VisualArtistMode = false; settings.VisualAlbumOffset = 0;
+                if (visualLibrary != null) visualLibrary.SetRecentlyAdded(true);
+                VisualAlbums_Click(this, new RoutedEventArgs());
+                break;
+        }
+    }
+    void SelectLibrarySection(string section)
+    {
+        var item = LibraryNavigation.Items.OfType<ListBoxItem>().FirstOrDefault(x => Equals(x.Tag, section));
+        if (item == null || LibraryNavigation.SelectedItem == item) return;
+        changing = true; LibraryNavigation.SelectedItem = item; changing = false;
+    }
+    void ColumnBrowserMenu_Click(object sender, RoutedEventArgs e)
+    {
+        SetColumnBrowserVisible(ColumnBrowserMenu.IsChecked);
+        SaveSettings();
+    }
+    void SetColumnBrowserVisible(bool visible)
+    {
+        ColumnBrowserMenu.IsChecked = visible;
+        ColumnBrowserBar.Visibility = FacetScroller.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        MainContentGrid.RowDefinitions[3].Height = visible ? new GridLength(180) : new GridLength(0);
+        if (settings.VisualLibraryView) settings.ColumnBrowserVisibleAlbums = visible;
+        else settings.ColumnBrowserVisibleSongs = visible;
+    }
     void SetLibraryView(bool visual, bool save = true)
     {
         settings.VisualLibraryView = visual;
+        ThemePalette.Apply(settings.DarkMode, visual);
         TracksView.Visibility = visual ? Visibility.Collapsed : Visibility.Visible;
         VisualLibraryHost.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         SongsViewButton.IsEnabled = visual;
         AlbumsViewButton.IsEnabled = !visual;
+        SetColumnBrowserVisible(visual ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs);
         var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
         PlaySelectionButton.Visibility = EditDetailsButton.Visibility = ArtworkButton.Visibility = ConvertButton.Visibility = OrganizeButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
+        SelectLibrarySection(visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
         if (save) SaveSettings();
     }
     async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectionAsync();
@@ -1986,6 +2039,10 @@ public partial class MainWindow : Window
         public bool Muted { get; set; }
         public bool DarkMode { get; set; }
         public bool VisualLibraryView { get; set; }
+        public int VisualLayoutVersion { get; set; }
+        public bool VisualRecentlyAdded { get; set; }
+        public bool ColumnBrowserVisibleSongs { get; set; } = true;
+        public bool ColumnBrowserVisibleAlbums { get; set; }
         public string VisualAlbumSort { get; set; } = "Artist";
         public string? VisualArtist { get; set; }
         public bool VisualArtistMode { get; set; }

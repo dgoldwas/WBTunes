@@ -633,7 +633,7 @@ public sealed partial class LibraryStore
         }
         return result;
     }
-    public sealed record VisualAlbum(string Album, string Artist, bool Compilation, string ArtworkPath, long TrackCount);
+    public sealed record VisualAlbum(string Album, string Artist, bool Compilation, string ArtworkPath, string DateAdded, long TrackCount);
 
     public IReadOnlyList<string> QueryVisualArtists(TrackQuery query, int offset, int limit, CancellationToken cancellationToken = default)
     {
@@ -668,14 +668,15 @@ public sealed partial class LibraryStore
             "Album" => "t.album COLLATE WBTUNES_NOCASE,album_owner COLLATE WBTUNES_NOCASE",
             "Tracks" => "count(*) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
             "Year" => "max(t.year) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
+            "RecentlyAdded" => "min(coalesce(t.date_added,'')) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
             _ => "album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE"
         };
-        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
+        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, min(coalesce(t.date_added,'')), count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
         cmd.Parameters.AddWithValue("$visual_limit", Math.Clamp(limit, 1, 500));
         cmd.Parameters.AddWithValue("$visual_offset", Math.Max(0, offset));
         using var reader = cmd.ExecuteReader();
         var rows = new List<VisualAlbum>();
-        while (reader.Read()) rows.Add(new VisualAlbum(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.IsDBNull(4) ? "" : reader.GetString(4), reader.GetInt64(5)));
+        while (reader.Read()) rows.Add(new VisualAlbum(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.IsDBNull(4) ? "" : reader.GetString(4), reader.IsDBNull(5) ? "" : reader.GetString(5), reader.GetInt64(6)));
         reader.Close();
         return rows;
     }
