@@ -32,7 +32,7 @@ Updated 2026-10-29. This section is the current continuation plan. The older iTu
 - [x] Add and run tests for album and artist identity/fallback, filters, compilations, Unicode, sorting/paging, smart-playlist rules, duplicate playlist occurrences, player queue behavior, Now Playing synchronization, and artwork-cache invalidation. Full-size performance and actual packaged audio playback remain unverified.
 - [x] Launch the final packaged application with a safe isolated fixture. Live checks covered Albums view, artist/album navigation, search, playlist paging, missing-art placeholders, and the Now Playing panel. Actual audio playback, embedded artwork, high-DPI scaling, and large-library layout were not verified with a representative user library.
 - [x] Update README and changelog to describe the final behavior and limitations. Review the full change set; no unrelated changes were present.
-- [ ] When the work is complete, or when five-hour usage reaches 20% remaining if unfinished, build a new versioned installer and verify it corresponds to the source. Commit and push the intended work to the current Git branch. If creating a ZIP, ensure all archive directory separators are `/` and verify the entries. Report installer location, tests, commit/push status, and any unfinished or unverified items.
+- [x] Built and verified the versioned 0.3.54 installer against the release source, committed the work, and pushed `main` to `origin`. No ZIP was created; the ZIP builder continues to normalize and verify `/` entry separators. Remaining limits are full-library performance, high-DPI appearance, representative embedded artwork, and packaged audio playback.
 
 ---
 
