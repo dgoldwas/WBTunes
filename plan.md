@@ -18,7 +18,7 @@ The 0.3.54 Albums pane was technically present but too visually close to the for
 - [x] Give album covers more space and add a Views menu toggle for the column browser; Albums hides it by default while Songs keeps it visible by default.
 - [x] Move Songs and Albums into clean left-sidebar list items, add Recently Added, and show Albums once after upgrading while respecting the saved choice afterward. Recently Added groups by album and sorts on the earliest track Date Added in that album, so later-added tracks do not move an existing album.
 - [x] Build and launch the 0.3.55 package with a safe isolated fixture; confirm the visible layout, Recently Added, sidebar navigation, and column browser toggle in both directions.
-- [ ] Package the installer, commit and push the follow-up, and update release notes.
+- [x] Package the 0.3.55 installer, update release notes, commit the follow-up as `e5311a5`, and push it to `origin/main`.
 ## Implement the visual experience
 
 - [x] Integrate the visual browser into the main WBTunes window as a selectable view alongside the existing detailed song table. Keep playlists, sidebar, and player accessible. Persist the selected view, artist/list mode, page, and album sort.
