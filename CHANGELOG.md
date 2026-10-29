@@ -4,6 +4,22 @@
 
 - Show Date Added in local time with both the date and time in the song list.
 
+## 0.3.59 — 2026-10-29
+
+- Fix dark mode title bar and menu dropdown colors and checkmarks.
+
+## 0.3.58 — 2026-10-29
+
+- Apply Light or Dark mode across every library view, match the menu bar to the theme, and simplify Albums by removing its view buttons and Now Playing panel.
+
+## 0.3.57 — 2026-10-29
+
+- Move library search beside the player, remove the duplicate library heading, and place the library summary in a bottom status bar.
+
+## 0.3.56 — 2026-10-29
+
+- Use a monochrome accent in the visual library and bring its dark palette to Songs and application dialogs when Dark mode is enabled. Restyle Preferences tabs to match.
+
 ## 0.3.55 — 2026-10-29
 
 - Move Songs and Albums into the left sidebar as clean navigation items and add a Recently Added album gallery sorted by each album’s earliest Date Added track.

@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,6 +20,15 @@ using WBTunes.Core;
 namespace WBTunes.Desktop;
 public partial class MainWindow : Window
 {
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    void UpdateTitleBarTheme()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero || !OperatingSystem.IsWindows()) return;
+        var enabled = settings.DarkMode ? 1 : 0;
+        try { DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)); } catch (DllNotFoundException) { }
+    }
     sealed record FacetChoice(string Label, string? Value, bool IsAll = false);
     readonly LibraryStore store;
     readonly AudioPlayer player = new();
@@ -98,8 +109,9 @@ public partial class MainWindow : Window
             settings.VisualLayoutVersion = 1;
         }
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) settings.MediaRoot = Path.Combine(App.DataDirectory, "Media");
-        ThemePalette.Apply(settings.DarkMode, settings.VisualLibraryView);
+        ThemePalette.Apply(settings.DarkMode);
         InitializeComponent();
+        SourceInitialized += (_, _) => UpdateTitleBarTheme();
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
@@ -1353,7 +1365,6 @@ public partial class MainWindow : Window
         playerArtwork = bytes;
         NowArtwork.Source = null;
         if (bytes != null) try { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); NowArtwork.Source = bitmap; } catch { NowArtwork.Source = null; }
-        visualLibrary?.UpdateNowPlaying(NowTitle.Text, NowArtist.Text, bytes);
     }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
@@ -1468,7 +1479,8 @@ public partial class MainWindow : Window
     void DarkMode_Click(object sender, RoutedEventArgs e)
     {
         settings.DarkMode = DarkModeMenu.IsChecked;
-        ThemePalette.Apply(settings.DarkMode, settings.VisualLibraryView);
+        ThemePalette.Apply(settings.DarkMode);
+        UpdateTitleBarTheme();
         SaveSettings();
     }
     void Settings_Click(object sender, RoutedEventArgs e)
@@ -1566,7 +1578,6 @@ public partial class MainWindow : Window
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
             });
             VisualLibraryHost.Content = visualLibrary;
-            visualLibrary.UpdateNowPlaying(NowTitle.Text, NowArtist.Text, playerArtwork);
         }
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
         SetLibraryView(true);
@@ -1616,7 +1627,7 @@ public partial class MainWindow : Window
     void SetLibraryView(bool visual, bool save = true)
     {
         settings.VisualLibraryView = visual;
-        ThemePalette.Apply(settings.DarkMode, visual);
+        ThemePalette.Apply(settings.DarkMode);
         TracksView.Visibility = visual ? Visibility.Collapsed : Visibility.Visible;
         VisualLibraryHost.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         SongsViewButton.IsEnabled = visual;
