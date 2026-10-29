@@ -1,5 +1,9 @@
 # Update log
 
+## Unreleased
+
+- Show Date Added in local time with both the date and time in the song list.
+
 ## 0.3.53 — 2026-10-28
 
 - Reuse a current library XML snapshot when closing, while refreshing changed and time-sensitive playlists.
