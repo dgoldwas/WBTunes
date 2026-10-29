@@ -55,6 +55,17 @@ try
     Check(imported.Title == "Integration Title" && imported.Artist == "Integration Artist" && imported.TrackNumber == 2, "Converted audio imports into database with metadata");
     Check(imported.DurationMs == metadata.DurationMs && imported.Location == output, "Converted duration and file location persist");
     Check(store.AddTrack(track) == imported.Id && store.CountTracks() == 1, "Re-adding the same converted file preserves track identity");
+    var visualAlbums = store.QueryVisualAlbums(new TrackQuery { Search = "Integration" }, 0, 10, true);
+    Check(visualAlbums.Count == 1 && visualAlbums[0].Album == "Integration Album" && visualAlbums[0].Artist == "Integration Album Artist" && visualAlbums[0].ArtworkPath == output, "Album gallery groups filtered tracks and selects a local cover source");
+    Check(store.QueryVisualAlbums(new TrackQuery { Search = "no-such-album" }, 0, 10, true).Count == 0, "Album gallery honors search filters");
+    var visualStore = new LibraryStore(Path.Combine(root, "visual.db"));
+    visualStore.AddTrack(new Track { Album = "Shared", Artist = "Singer A", AlbumArtist = "", Location = Path.Combine(root, "a.mp3") });
+    visualStore.AddTrack(new Track { Album = "Shared", Artist = "Singer B", AlbumArtist = "", Location = Path.Combine(root, "b.mp3") });
+    visualStore.AddTrack(new Track { Album = "Collection", Artist = "Singer A", Compilation = true, Location = Path.Combine(root, "c.mp3") });
+    visualStore.AddTrack(new Track { Album = "Collection", Artist = "Singer B", Compilation = true, Location = Path.Combine(root, "d.mp3") });
+    var visualGroups = visualStore.QueryVisualAlbums(new TrackQuery(), 0, 10, true);
+    Check(visualGroups.Count == 3 && visualGroups.Single(x => x.Compilation).TrackCount == 2, "Album gallery separates album artists and groups compilation tracks");
+    Check(visualStore.QueryVisualAlbums(new TrackQuery(), 1, 1, true).Single() == visualGroups[1], "Album gallery pages through the complete result");
     using (var share = new HomeShareServer(store))
     {
         var ticket = share.Ticket("127.0.0.1");

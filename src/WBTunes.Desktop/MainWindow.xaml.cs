@@ -1514,6 +1514,23 @@ public partial class MainWindow : Window
         if (t != null && File.Exists(t.Location))
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
     }
+    void VisualAlbums_Click(object sender, RoutedEventArgs e)
+    {
+        if (RemoteView) { Status.Text = "Album gallery is available for the local library."; return; }
+        var gallery = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, async (albumQuery, entry) =>
+        {
+            sharedPlaybackClient = null; sharedPlaybackId = 0;
+            var request = ++playRequest;
+            var matching = await Task.Run(() => store.QueryQueue(albumQuery));
+            if (request != playRequest || closing) return;
+            queue = matching; failedQueueTracks.Clear();
+            queueIndex = -1;
+            for (var i = 0; i < queue.Count; i++)
+                if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
+            await PlayAvailableFromCurrentAsync();
+        });
+        gallery.Owner = this; gallery.Show();
+    }
     async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectionAsync();
     async void Tracks_DoubleClick(object sender, MouseButtonEventArgs e)
     {
