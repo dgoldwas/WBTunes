@@ -10,7 +10,17 @@ using WBTunes.Core;
 
 namespace WBTunes.Audio;
 
-public sealed record ShareTicket(string Address, int Port, string Secret, string Fingerprint, string LibraryId, string LibraryName = "");
+public sealed record ShareTicket(string Address, int Port, string Secret, string Fingerprint, string LibraryId, string LibraryName = "", string HostName = "");
+public static class HomeShareStorage
+{
+    public static T? Read<T>(LibraryStore store, string key)
+    {
+        var value = store.GetSetting(key);
+        return string.IsNullOrEmpty(value) ? default : JsonSerializer.Deserialize<T>(ProtectedData.Unprotect(Convert.FromBase64String(value), null, DataProtectionScope.CurrentUser));
+    }
+    public static void Write<T>(LibraryStore store, string key, T value) => store.SetSetting(key, Convert.ToBase64String(ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(value), null, DataProtectionScope.CurrentUser)));
+}
+internal sealed record ShareIdentity(string Secret, string Certificate, int Port);
 public static class HomeShareCode
 {
     public static ShareTicket Parse(string? code)
@@ -41,24 +51,31 @@ public sealed class HomeShareServer : IDisposable
     private readonly TcpListener listener;
     private readonly X509Certificate2 certificate;
     private readonly CancellationTokenSource stopped = new();
-    private readonly string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private readonly string secret;
     private readonly string libraryId;
     private readonly string libraryName;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
-    public HomeShareServer(LibraryStore library, string name = "")
+    public HomeShareServer(LibraryStore library, string name = "", bool persistent = false)
     {
         store = library; libraryName = name;
         libraryId = library.GetSetting("home-share-id") ?? Guid.NewGuid().ToString("N");
         library.SetSetting("home-share-id", libraryId);
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=WBTunes Home Sharing", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var temporaryCertificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
-        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-        certificate = new X509Certificate2(temporaryCertificate.Export(X509ContentType.Pfx, password), password, X509KeyStorageFlags.UserKeySet);
-        listener = new TcpListener(IPAddress.Any, 0); listener.Start();
+        var identity = persistent ? HomeShareStorage.Read<ShareIdentity>(store, "home-share-identity-v1") : null;
+        if (identity == null)
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=WBTunes Home Sharing", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var temporaryCertificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(20));
+            identity = new ShareIdentity(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Convert.ToBase64String(temporaryCertificate.Export(X509ContentType.Pfx)), 0);
+        }
+        secret = identity.Secret;
+        certificate = new X509Certificate2(Convert.FromBase64String(identity.Certificate), (string?)null, X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable);
+        listener = new TcpListener(IPAddress.Any, identity.Port); listener.Start();
+        if (persistent && identity.Port == 0) HomeShareStorage.Write(store, "home-share-identity-v1", identity with { Port = Port });
         _ = AcceptAsync();
     }
-    public ShareTicket Ticket(string address) => new(address, Port, secret, Convert.ToHexString(SHA256.HashData(certificate.RawData)), libraryId, libraryName);
+    public ShareTicket Ticket(string address) => new(address, Port, secret, Convert.ToHexString(SHA256.HashData(certificate.RawData)), libraryId, libraryName,
+        IPAddress.TryParse(address, out var ip) && IPAddress.IsLoopback(ip) ? "" : Dns.GetHostName());
     private async Task AcceptAsync()
     {
         while (!stopped.IsCancellationRequested)
@@ -82,7 +99,8 @@ public sealed class HomeShareServer : IDisposable
                 var request = await ShareWire.ReadAsync<ShareRequest>(tls, timeout.Token);
                 if (request == null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Secret ?? ""), Encoding.UTF8.GetBytes(secret)))
                 { await ShareWire.WriteAsync(tls, new ShareResponse(false, "Pairing code rejected."), timeout.Token); return; }
-                if (request.Operation == "list")
+                if (request.Operation == "ping") await ShareWire.WriteAsync(tls, new ShareResponse(true), timeout.Token);
+                else if (request.Operation == "list")
                 {
                     var tracks = store.QueryTracks(new TrackQuery { Offset = Math.Max(0, request.Offset), Limit = 500, Search = request.Search ?? "" });
                     var results = tracks.Select(t => { var ext = Path.GetExtension(t.Location); t.Location = ""; t.SourceLocation = ""; return new SharedTrack(t.Id, ext, t); }).ToList();
@@ -130,13 +148,28 @@ public sealed class HomeShareClient
         var client = new TcpClient();
         try
         {
-            await client.ConnectAsync(ticket.Address, ticket.Port, cancellationToken);
+            // A machine name can follow DHCP address changes; retain the original address as a fallback.
+            if (!string.IsNullOrWhiteSpace(ticket.HostName) && ticket.HostName != ticket.Address)
+            {
+                try { await client.ConnectAsync(ticket.HostName, ticket.Port, cancellationToken); }
+                catch (SocketException) { client.Dispose(); client = new TcpClient(); await client.ConnectAsync(ticket.Address, ticket.Port, cancellationToken); }
+            }
+            else await client.ConnectAsync(ticket.Address, ticket.Port, cancellationToken);
             var tls = new SslStream(client.GetStream(), false, (_, cert, _, _) => cert != null &&
                 CryptographicOperations.FixedTimeEquals(SHA256.HashData(cert.GetRawCertData()), Convert.FromHexString(ticket.Fingerprint)));
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "WBTunes Home Sharing", EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 }, cancellationToken);
             return (client, tls);
         }
         catch { client.Dispose(); throw; }
+    }
+    public async Task PingAsync(CancellationToken token = default)
+    {
+        var (client, tls) = await ConnectAsync(token); using (client) using (tls)
+        {
+            await ShareWire.WriteAsync(tls, new ShareRequest(ticket.Secret, "ping"), token);
+            var response = await ShareWire.ReadAsync<ShareResponse>(tls, token);
+            if (response?.Success != true) throw new IOException(response?.Error ?? "Invalid sharing response.");
+        }
     }
     public async Task<IReadOnlyList<SharedTrack>> ListPageAsync(int offset, string search = "", CancellationToken cancellationToken = default)
     {

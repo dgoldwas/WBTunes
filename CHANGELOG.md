@@ -1,8 +1,9 @@
 # Update log
 
-## Unreleased
+## 0.3.63 — 2026-10-31
 
 - Show Date Added in local time with both the date and time in the song list.
+- Remember Home Sharing connections and restore online libraries automatically after a restart; disconnect and forget a computer when desired.
 
 ## 0.3.62 — 2026-10-30
 

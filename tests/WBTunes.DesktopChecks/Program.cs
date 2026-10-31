@@ -282,13 +282,31 @@ internal static class Program
                 await new HomeShareClient(HomeShareCode.Parse(shareCode)).ListPageAsync(0);
                 sessionType.GetMethod("Stop")!.Invoke(sharedSession, null);
                 Console.WriteLine("PASS Sharing remains active after its setup window closes");
+                var restartStore = new LibraryStore(System.IO.Path.Combine(App.DataDirectory, "sharing-restart.db"));
+                var firstSession = Activator.CreateInstance(sessionType, true)!;
+                sessionType.GetMethod("Initialize")!.Invoke(firstSession, new object[] { restartStore });
+                sessionType.GetMethod("Start")!.Invoke(firstSession, new object[] { restartStore, "127.0.0.1" });
+                var restartCode = (string)sessionType.GetProperty("Code")!.GetValue(firstSession)!;
+                ((IDisposable)firstSession).Dispose();
+                var secondSession = Activator.CreateInstance(sessionType, true)!;
+                sessionType.GetMethod("Initialize")!.Invoke(secondSession, new object[] { restartStore });
+                if (!(bool)sessionType.GetProperty("IsSharing")!.GetValue(secondSession)! || (string)sessionType.GetProperty("Code")!.GetValue(secondSession)! != restartCode) throw new Exception("Sharing did not resume with the same code after restart");
+                await new HomeShareClient(HomeShareCode.Parse(restartCode)).PingAsync();
+                sessionType.GetMethod("Stop")!.Invoke(secondSession, null); ((IDisposable)secondSession).Dispose();
+                var thirdSession = Activator.CreateInstance(sessionType, true)!;
+                sessionType.GetMethod("Initialize")!.Invoke(thirdSession, new object[] { restartStore });
+                if ((bool)sessionType.GetProperty("IsSharing")!.GetValue(thirdSession)!) throw new Exception("Explicitly stopped sharing restarted");
+                ((IDisposable)thirdSession).Dispose();
+                Console.WriteLine("PASS Sharing resumes after restart and stays stopped after an explicit stop");
                 var sampleFile = System.IO.Path.Combine(App.DataDirectory, "shared-test.mp3"); System.IO.File.WriteAllText(sampleFile, "fixture");
                 var sampleId = sharingStore.AddTrack(new WBTunes.Core.Track { Title = "Remote fixture", Artist = "Remote artist", Album = "Remote album", Location = sampleFile });
-                using (var server = new HomeShareServer(sharingStore))
+                using (var server = new HomeShareServer(sharingStore, persistent: true))
                 {
                     var ticket = server.Ticket("127.0.0.1");
-                    windowType.GetMethod("MountSharedLibrary", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { ticket });
+                    sessionType.GetMethod("Remember")!.Invoke(sharedSession, new object[] { ticket });
                     var sharedPanel = (StackPanel)window.FindName("SharedLibrariesPanel");
+                    for (var retry = 0; retry < 50 && sharedPanel.Children.Count == 0; retry++) await Task.Delay(100);
+                    if (sharedPanel.Children.Count != 1) throw new Exception("Remembered online computer did not appear in the sidebar");
                     var sharedButton = sharedPanel.Children.OfType<Button>().Single();
                     sharedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     for (var retry = 0; retry < 50 && !grid.Items.OfType<MainWindow.TrackRow>().Any(r => r.Title == "Remote fixture"); retry++) await Task.Delay(100);
@@ -312,6 +330,20 @@ internal static class Program
                     Console.WriteLine("PASS Shared library mounts, blocks deletion, and copies remote tracks to a local playlist");
                     var libraryButton = (Button)window.FindName("LibraryRootButton"); libraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(300);
                 }
+                await (Task)windowType.GetMethod("CheckSharedLibrariesAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                if (((StackPanel)window.FindName("SharedLibrariesPanel")).Children.Count != 0) throw new Exception("Offline shared library remained in the sidebar");
+                var rememberedPeers = (System.Collections.IEnumerable)sessionType.GetProperty("Remembered")!.GetValue(sharedSession)!;
+                var rememberedPeer = rememberedPeers.Cast<ShareTicket>().Single();
+                using (var reconnectedServer = new HomeShareServer(sharingStore, persistent: true))
+                {
+                    await (Task)windowType.GetMethod("CheckSharedLibrariesAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                    if (((StackPanel)window.FindName("SharedLibrariesPanel")).Children.Count != 1) throw new Exception("Shared library did not reappear after reconnecting");
+                    sessionType.GetMethod("Forget")!.Invoke(sharedSession, new object[] { rememberedPeer.LibraryId });
+                    await Task.Delay(100);
+                    await (Task)windowType.GetMethod("CheckSharedLibrariesAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                    if (((System.Collections.IEnumerable)sessionType.GetProperty("Remembered")!.GetValue(sharedSession)!).Cast<ShareTicket>().Any() || ((StackPanel)window.FindName("SharedLibrariesPanel")).Children.Count != 0) throw new Exception("Disconnected computer was not forgotten");
+                }
+                Console.WriteLine("PASS Remembered shares reappear after reconnecting and stay forgotten after disconnect");
                 var type = typeof(MainWindow);
                 var job = type.GetMethod("RunJob", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 var report = type.GetMethod("SetJobProgress", BindingFlags.NonPublic | BindingFlags.Instance)!;

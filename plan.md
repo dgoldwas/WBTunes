@@ -1,5 +1,11 @@
 # Spotify-inspired visual library: implementation plan
 
+## Home Sharing continuation — 2026-10-31
+
+- Persist the host identity and trusted peer credentials using Windows user protection; restore sharing and check remembered peers for availability.
+- Hide unreachable computers and offer an explicit disconnect action for online or offline peers. Reconnection requires both apps to be open and network reachability; there is no internet relay.
+- Isolated integration and desktop checks cover restart, offline detection, sidebar reappearance, explicit stop, and disconnect. Real two-computer and cross-network acceptance remain to be checked.
+
 ## Current continuation — 2026-10-30
 
 The 0.3.59 release includes theme selection across library views, the relocated search and status bar, and removal of the Now Playing panel and Albums/Artists buttons. The older checked items below describe earlier versions and should not be read as the current UI contract.

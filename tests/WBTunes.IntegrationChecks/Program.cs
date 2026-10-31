@@ -132,6 +132,23 @@ try
         try { await new HomeShareClient(ticket with { Fingerprint = new string('0', 64) }).ListAsync(); throw new Exception("Bad certificate accepted"); }
         catch (System.Security.Authentication.AuthenticationException) { Check(true, "Home Sharing rejects untrusted certificates"); }
     }
+    var persistentStore = new LibraryStore(Path.Combine(root, "persistent-sharing.db"));
+    ShareTicket persistentTicket;
+    using (var firstServer = new HomeShareServer(persistentStore, "Persistent test", persistent: true))
+    {
+        persistentTicket = firstServer.Ticket("127.0.0.1") with { HostName = "" };
+        await new HomeShareClient(persistentTicket).PingAsync();
+        HomeShareStorage.Write(persistentStore, "paired-test", new List<ShareTicket> { persistentTicket });
+        Check(HomeShareStorage.Read<List<ShareTicket>>(persistentStore, "paired-test")?.Single() == persistentTicket && !persistentStore.GetSetting("paired-test")!.Contains(persistentTicket.Secret), "Remembered pairing survives storage without plaintext credentials");
+    }
+    try { using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2)); await new HomeShareClient(persistentTicket).PingAsync(deadline.Token); throw new Exception("Stopped share appeared online"); }
+    catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or OperationCanceledException) { Check(true, "A stopped shared computer is detected as offline"); }
+    using (var restartedServer = new HomeShareServer(persistentStore, "Persistent test", persistent: true))
+    {
+        var restartedTicket = restartedServer.Ticket("127.0.0.1") with { HostName = "" };
+        await new HomeShareClient(persistentTicket).PingAsync();
+        Check(restartedTicket == persistentTicket, "Saved pairing reconnects after sharing restarts without a new code");
+    }
     var convertedLibrary = new LibraryStore(Path.Combine(root, "managed-conversion.db"));
     var conversionRoot = Path.Combine(root, "managed-conversion-media"); var conversionStaging = Path.Combine(root, "conversion-staging");
     var managedConversion = new ManagedConversionService(convertedLibrary, conversionRoot, conversionStaging, Path.Combine(root, "conversion-journals"));

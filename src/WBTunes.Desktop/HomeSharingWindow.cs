@@ -44,7 +44,7 @@ internal sealed class HomeSharingWindow : Window
         store = library; mediaRoot = managedRoot;
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
         var header = new StackPanel(); DockPanel.SetDock(header, Dock.Top); panel.Children.Add(header);
-        header.Children.Add(new TextBlock { Text = "On the computer sharing music, start sharing and send its connection code to the other computer. Keep WBTunes open while copying.", TextWrapping = TextWrapping.Wrap });
+        header.Children.Add(new TextBlock { Text = "Start sharing and send the connection code once. Trusted computers reconnect automatically while WBTunes is open and both computers can reach each other.", TextWrapping = TextWrapping.Wrap });
         var shareButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 8) }; header.Children.Add(shareButtons);
         var start = new Button { Content = "Start sharing this library", Padding = new Thickness(10, 4, 10, 4) }; shareButtons.Children.Add(start);
         var stop = new Button { Content = "Stop sharing", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4), IsEnabled = false }; shareButtons.Children.Add(stop);
@@ -61,7 +61,7 @@ internal sealed class HomeSharingWindow : Window
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "Home Sharing"); }
         };
-        stop.Click += (_, _) => { session.Stop(); start.IsEnabled = true; stop.IsEnabled = false; code.Clear(); status.Text = "Sharing stopped."; };
+        stop.Click += (_, _) => { session.Stop(); start.IsEnabled = true; stop.IsEnabled = false; code.Clear(); status.Text = "Sharing stopped. Trusted computers will reconnect if sharing is started again."; };
         header.Children.Add(new TextBlock { Text = "Connection code — paste the code from the sharing computer here", Margin = new Thickness(0, 2, 0, 4) }); header.Children.Add(code);
         var copyCode = new Button { Content = "Copy connection code", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
         var codeButtons = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(codeButtons);
@@ -69,6 +69,12 @@ internal sealed class HomeSharingWindow : Window
         var pasteCode = new Button { Content = "Paste connection code", Margin = new Thickness(8, 6, 0, 0), ToolTip = "Paste the complete code copied from the other computer" };
         pasteCode.Click += (_, _) => { try { if (Clipboard.ContainsText()) { code.Text = Clipboard.GetText().Trim(); code.Focus(); } else status.Text = "The clipboard does not contain a connection code."; } catch (Exception ex) { status.Text = "Could not read the clipboard: " + ex.Message; } };
         codeButtons.Children.Add(pasteCode);
+        var remembered = new ComboBox { MinWidth = 220, Margin = new Thickness(0, 8, 8, 0), DisplayMemberPath = "LibraryName" };
+        var forget = new Button { Content = "Disconnect selected computer", Margin = new Thickness(0, 8, 0, 0) };
+        var rememberedRow = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(rememberedRow); rememberedRow.Children.Add(remembered); rememberedRow.Children.Add(forget);
+        void UpdateRemembered() { remembered.ItemsSource = session.Remembered.ToArray(); if (remembered.Items.Count > 0) remembered.SelectedIndex = 0; forget.IsEnabled = remembered.Items.Count > 0; }
+        forget.Click += (_, _) => { if (remembered.SelectedItem is ShareTicket selected) { session.Forget(selected.LibraryId); UpdateRemembered(); status.Text = "Computer disconnected and forgotten."; } };
+        session.RememberedChanged += UpdateRemembered; UpdateRemembered();
         var actions = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(actions); actions.Children.Add(connect); actions.Children.Add(copy); actions.Children.Add(search);
         actions.Children.Add(find); actions.Children.Add(previous); actions.Children.Add(next);
         find.Click += async (_, _) => { offset = 0; await LoadPageAsync(); };
@@ -80,7 +86,7 @@ internal sealed class HomeSharingWindow : Window
         grid.Columns.Add(new GridViewColumn { Header = "Album", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Album"), Width = 200 }); tracks.View = grid; panel.Children.Add(tracks);
         connect.Click += Connect_Click; copy.Click += Copy_Click;
         if (session.IsSharing) { code.Text = session.Code; start.IsEnabled = false; stop.IsEnabled = true; status.Text = "Sharing is on; WBTunes can remain open while the other computer connects."; }
-        Closed += (_, _) => { closing.Cancel(); if (ownsSession) session.Dispose(); };
+        Closed += (_, _) => { closing.Cancel(); session.RememberedChanged -= UpdateRemembered; if (ownsSession) session.Dispose(); };
     }
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
@@ -102,7 +108,7 @@ internal sealed class HomeSharingWindow : Window
         {
             status.Text = "Loading shared library…";
             var result = await client.ListPageAsync(offset, search.Text.Trim(), closing.Token);
-            if (!announced && ticket != null) { announced = true; Connected?.Invoke(ticket); }
+            if (!announced && ticket != null) { announced = true; session.Remember(ticket); Connected?.Invoke(ticket); }
             tracks.ItemsSource = result; search.IsEnabled = true; find.IsEnabled = true; copy.IsEnabled = result.Count > 0; previous.IsEnabled = offset > 0; next.IsEnabled = result.Count == 500;
             status.Text = $"Connected: showing {offset + (result.Count > 0 ? 1 : 0):N0}–{offset + result.Count:N0}. Select tracks to copy.";
         }
@@ -166,15 +172,45 @@ internal sealed class HomeSharingWindow : Window
 internal sealed class HomeSharingSession : IDisposable
 {
     private HomeShareServer? server;
+    private LibraryStore? store;
+    private List<ShareTicket> remembered = new();
+    public IReadOnlyList<ShareTicket> Remembered => remembered;
+    public event Action? RememberedChanged;
     public string Code { get; private set; } = "";
     public string LibraryName { get; set; } = "";
     public bool IsSharing => server != null;
+    public void Initialize(LibraryStore library)
+    {
+        if (store != null) return;
+        store = library;
+        remembered = HomeShareStorage.Read<List<ShareTicket>>(library, "home-share-peers-v1") ?? new();
+        var address = HomeShareStorage.Read<string>(library, "home-share-active-address-v1");
+        if (!string.IsNullOrWhiteSpace(address)) StartCore(library, address);
+    }
+    public void Remember(ShareTicket ticket)
+    {
+        if (store == null) return;
+        var next = remembered.Where(x => x.LibraryId != ticket.LibraryId).Append(ticket).ToList();
+        HomeShareStorage.Write(store, "home-share-peers-v1", next); remembered = next; RememberedChanged?.Invoke();
+    }
+    public void Forget(string libraryId)
+    {
+        if (store == null) return;
+        var next = remembered.Where(x => x.LibraryId != libraryId).ToList();
+        HomeShareStorage.Write(store, "home-share-peers-v1", next); remembered = next; RememberedChanged?.Invoke();
+    }
     public void Start(LibraryStore store, string address)
     {
         if (server != null) throw new InvalidOperationException("This library is already being shared.");
-        server = new HomeShareServer(store, LibraryName);
+        this.store ??= store;
+        StartCore(store, address);
+        HomeShareStorage.Write(store, "home-share-active-address-v1", address);
+    }
+    private void StartCore(LibraryStore store, string address)
+    {
+        server = new HomeShareServer(store, LibraryName, persistent: true);
         Code = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(server.Ticket(address)));
     }
-    public void Stop() { server?.Dispose(); server = null; Code = ""; }
-    public void Dispose() => Stop();
+    public void Stop() { server?.Dispose(); server = null; Code = ""; if (store != null) HomeShareStorage.Write(store, "home-share-active-address-v1", ""); }
+    public void Dispose() { server?.Dispose(); server = null; Code = ""; }
 }

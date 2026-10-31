@@ -36,6 +36,8 @@ public partial class MainWindow : Window
     readonly DispatcherTimer playerTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     readonly DispatcherTimer xmlTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     readonly DispatcherTimer jobTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    readonly DispatcherTimer shareTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+    bool checkingShares;
     readonly Stopwatch jobElapsed = new();
     readonly Stopwatch phaseElapsed = new();
     long jobCompleted, jobTotal;
@@ -159,6 +161,16 @@ public partial class MainWindow : Window
     }
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        sharingSession.RememberedChanged += SharingPeersChanged;
+        shareTimer.Tick += async (_, _) => await CheckSharedLibrariesAsync();
+        try
+        {
+            sharingSession.LibraryName = settings.LibraryName;
+            sharingSession.Initialize(store);
+        }
+        catch (Exception ex) { ShowNotice($"Home Sharing could not start: {ex.Message}", warning: true); }
+        shareTimer.Start();
+        _ = CheckSharedLibrariesAsync();
         var centeredText = new Style(typeof(TextBlock));
         centeredText.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
         centeredText.Setters.Add(new Setter(TextBlock.MarginProperty, new Thickness(8, 0, 8, 0)));
@@ -749,14 +761,54 @@ public partial class MainWindow : Window
     }
     void MountSharedLibrary(ShareTicket ticket)
     {
-            mountedShares[ticket.LibraryId] = ticket;
-            SharedLibrariesPanel.Children.Clear();
-            foreach (var entry in mountedShares.Values)
+        mountedShares[ticket.LibraryId] = ticket;
+        RenderSharedLibraries();
+    }
+    async void SharingPeersChanged()
+    {
+        var ids = sharingSession.Remembered.Select(x => x.LibraryId).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in mountedShares.Keys.Where(x => !ids.Contains(x)).ToArray()) mountedShares.Remove(id);
+        RenderSharedLibraries();
+        if (remoteTicket != null && !ids.Contains(remoteTicket.LibraryId)) await ShowAllAudioAsync();
+        _ = CheckSharedLibrariesAsync();
+    }
+    void RenderSharedLibraries()
+    {
+        SharedLibrariesPanel.Children.Clear();
+        foreach (var entry in mountedShares.Values.ToArray()) MountSharedLibraryButton(entry);
+    }
+    void MountSharedLibraryButton(ShareTicket entry)
+    {
+        var button = new Button { Content = $"⌂  {(string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName)}", HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "Browse shared library (read-only)" };
+        button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
+        var menu = new ContextMenu(); var disconnect = new MenuItem { Header = "Disconnect and forget" }; disconnect.Click += (_, _) => sharingSession.Forget(entry.LibraryId); menu.Items.Add(disconnect); button.ContextMenu = menu;
+        SharedLibrariesPanel.Children.Add(button);
+    }
+    async Task CheckSharedLibrariesAsync()
+    {
+        if (checkingShares || closing) return;
+        checkingShares = true;
+        try
+        {
+            foreach (var peer in sharingSession.Remembered.ToArray())
             {
-                var button = new Button { Content = $"⌂  {(string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName)}", HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "Browse shared library (read-only)" };
-                button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
-                SharedLibrariesPanel.Children.Add(button);
+                bool online;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                try { await new HomeShareClient(peer).PingAsync(timeout.Token); online = true; }
+                catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException or OperationCanceledException) { online = false; }
+                if (closing) return;
+                if (!sharingSession.Remembered.Any(x => x.LibraryId == peer.LibraryId)) continue;
+                if (online) mountedShares[peer.LibraryId] = peer;
+                else
+                {
+                    mountedShares.Remove(peer.LibraryId);
+                    if (remoteTicket?.LibraryId == peer.LibraryId) { await ShowAllAudioAsync(); Status.Text = "Shared computer is offline; it will reconnect automatically."; }
+                }
+                RenderSharedLibraries();
             }
+        }
+        finally { checkingShares = false; }
     }
     async void ImportXml_Click(object sender, RoutedEventArgs e)
     {
@@ -2031,7 +2083,7 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
