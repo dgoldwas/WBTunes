@@ -1396,7 +1396,31 @@ public partial class MainWindow : Window
         var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return;
         await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); });
+        if (changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Compilation" })) await AutoOrganizeEditedTracksAsync(tracks);
         if (result.ArtworkChanged) visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
+    }
+    async Task AutoOrganizeEditedTracksAsync(IReadOnlyList<Track> tracks)
+    {
+        var root = Path.GetFullPath(settings.MediaRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var managed = tracks.Where(track => { var relative = Path.GetRelativePath(root, Path.GetFullPath(track.Location)); return relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative); }).ToArray();
+        if (managed.Length == 0) return;
+        try
+        {
+            await RunJob("Organizing updated artist folders…", async () =>
+            {
+                var plan = await Task.Run(() => new FileOrganizer().Preview(managed.Select(ToOrganize), root), JobToken);
+                var locations = await new FileOrganizer().ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken);
+                foreach (var track in managed)
+                {
+                    var oldPath = track.Location; var newPath = locations[track.Id];
+                    if (string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    track.Location = newPath; await Task.Run(() => store.SaveTrack(track));
+                    try { File.Delete(oldPath); EmptyManagedFolders.RemoveForDeletedFile(root, oldPath); }
+                    catch (Exception ex) { ShowNotice($"{track.Title} was organized, but the old file remains at {oldPath}: {ex.Message}", warning: true); }
+                }
+            });
+        }
+        catch (Exception ex) { ShowNotice($"Artist metadata was saved, but automatic file organization could not finish: {ex.Message}", warning: true); }
     }
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
     async void Artwork_Click(object sender, RoutedEventArgs e)

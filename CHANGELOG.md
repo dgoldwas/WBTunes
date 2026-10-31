@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.66 — 2026-10-30
+
+- Automatically organize managed audio into artist or album artist folders after metadata changes; compilations remain under Various Artists.
+
 ## 0.3.65 — 2026-10-31
 
 - Fix editing metadata for multiple selected tracks when autocomplete fields are present.
