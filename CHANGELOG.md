@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.65 — 2026-10-31
+
+- Fix editing metadata for multiple selected tracks when autocomplete fields are present.
+
 ## 0.3.64 — 2026-10-31
 
 - Suggest existing artist, album, album artist, composer, grouping, and genre values while editing metadata.

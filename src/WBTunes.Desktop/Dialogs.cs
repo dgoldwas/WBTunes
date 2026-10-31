@@ -85,7 +85,7 @@ internal static class Dialogs
         DockPanel.SetDock(buttons, Dock.Bottom); root.Children.Add(buttons);
         var tabs = new TabControl { Margin = new Thickness(12, 4, 12, 0) };
         var values = new Func<string>[fields.Length];
-        var boxes = new Dictionary<string, TextBox>(StringComparer.Ordinal);
+        var boxes = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
         var details = new Grid { Margin = new Thickness(12) };
         details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) }); details.ColumnDefinitions.Add(new ColumnDefinition());
         void AddLabel(Grid grid, int row, string label)
@@ -103,6 +103,7 @@ internal static class Dialogs
             var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, StaysOpenOnEdit = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 24 };
             foreach (var value in suggestions(facet)) box.Items.Add(value);
             values[index] = () => box.Text;
+            boxes[fields[index].Label] = box;
             return box;
         }
         int Index(string label) => Array.FindIndex(fields, f => f.Label == label);
