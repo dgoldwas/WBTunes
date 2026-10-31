@@ -1,12 +1,14 @@
-# WBTunes 0.3.61 — Windows development preview
+# WBTunes 0.3.62 — Windows development preview
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes.
 
 ## Run
 
-Open `artifacts/WBTunes-0.3.61-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
+Open `artifacts/WBTunes-0.3.62-win-x64/WBTunes.exe` after running `./build.ps1`, or run `WBTunes.exe` from an extracted portable ZIP. The published application includes .NET and the pinned LGPL shared FFmpeg build. Development requires the .NET 8 SDK and Windows.
 
 Playback, metadata reading, and conversion use the FFmpeg and FFprobe programs bundled in `tools/`. WBTunes searches that folder first; `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` environment variables can override the bundled executables when explicitly set. The installer includes the LGPL license and build/source details for its pinned FFmpeg build.
+
+The desktop UI uses per-monitor DPI awareness and sizes album thumbnails for the display scale. Changes to artwork made outside WBTunes may require restarting the app to clear its in-memory cover cache.
 
 The default database, settings, import backups, and organization journals are in your Windows Music folder under `WBTunes`. The default managed audio folder is `Music/WBTunes/Media`, and new installations copy added audio there by default. On first launch, an existing `%LOCALAPPDATA%/WBTunes` library is copied to the new location using a SQLite backup; the original is retained. Existing managed-folder preferences and audio locations stay unchanged. Preferences → Advanced provides controls to run the old per-user uninstaller and to move unchanged, verified old library data to the Recycle Bin; cleanup is blocked when the current library still references files there. If a library database already exists in the Music folder it is used without overwriting it. Use `WBTunes.exe --data C:/some/separate/folder` for an isolated library. Copy the database using Preferences → Advanced → Back up library database, not by copying a live WAL database file on its own.
 
@@ -63,7 +65,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.61-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
+Run `artifacts/WBTunes-0.3.62-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 

@@ -5,12 +5,17 @@
 The 0.3.59 release includes theme selection across library views, the relocated search and status bar, and removal of the Now Playing panel and Albums/Artists buttons. The older checked items below describe earlier versions and should not be read as the current UI contract.
 
 - [x] Fix themed context menus and the compact sidebar so artwork does not displace the playlist list; package 0.3.61 and inspect both changes in isolated previews.
-- [ ] Commit and push those fixes and this updated plan.
-- [ ] Validate browsing, artwork, responsiveness, and performance with the full library using a safe, consistent copy; record data source and results.
-- [ ] Implement and verify high-DPI appearance, including scaling, resizing, menus, and text across representative display scales.
-- [ ] Check packaged audio playback and record what was observed, separating automated output checks from physical listening.
-- [ ] Evaluate and document refresh behavior for artwork changed outside WBTunes.
+- [x] Commit and push those fixes and this updated plan (`47f4de4`).
+- [ ] Validate browsing, artwork, responsiveness, and performance with the full library using a safe, consistent copy. The 321,093-track SQLite backup opened in 0.3.61, rendered album art, displayed Recently Added in date order, and opened an album. A two-word search returned 735 matches; the first 500 rows took 62 ms on the first measured run and 43 ms on the second. Broader browsing and layout still need acceptance.
+- [ ] Implement and verify high-DPI appearance, including scaling, resizing, menus, and text across representative display scales. Per-monitor v2 awareness, layout rounding, DPI-sized cover decoding, and an 860-DIP minimum width are implemented; artwork sizing and the compact player layout are regression checked. Actual multiple-scale and cross-monitor visual acceptance remains outstanding.
+- [ ] Check packaged audio playback and record what was observed, separating automated output checks from physical listening. A real album from the full-library copy played muted and its position advanced; 41 audio checks and 121 integration checks passed with playback. Audible output has not been independently heard.
+- [x] Evaluate and document refresh behavior for artwork changed outside WBTunes. The in-memory cover cache is invalidated by WBTunes artwork edits; externally modified files can remain stale until the app is restarted. A file-watch or modification-stamp policy remains a future enhancement.
 - [ ] Update documentation and package the verified continuation; commit and push the completed work.
+
+Validation notes: the 0.3.61 full-library preview was run against a SQLite backup of the active catalog, not the live database. The real-album playback check was muted; elapsed time advanced to 0:03 before stopping. The desktop checks passed on a fresh isolated rerun after an initial run encountered an access error replacing its temporary settings file. Do not treat the retry as proof that the intermittent error is resolved.
+
+On that 321,093-track copy, one measured album query took 1,602 ms for the first artist-sorted page, 1,760 ms at album offset 6,000, and 2,088 ms for the first Recently Added page. These are single runs while other machine activity was present, not a cold-cache benchmark or a latency guarantee.
+The first two Recently Added pages contained 120 distinct album groups in descending stored-date order.
 
 Updated 2026-10-29. This section is the current continuation plan. The older iTunes plan below is historical; its 50% checkpoint, version numbers, paths, and status are not current instructions. The user requested continued implementation until complete or the five-hour usage window reaches 20% remaining, then an installer and Git push.
 

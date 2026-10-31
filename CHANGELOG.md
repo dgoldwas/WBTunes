@@ -4,6 +4,10 @@
 
 - Show Date Added in local time with both the date and time in the song list.
 
+## 0.3.62 — 2026-10-30
+
+- Improve per-monitor DPI rendering and load album artwork at a resolution suited to the current display scale.
+
 ## 0.3.61 — 2026-10-29
 
 - Keep playlists visible when selected artwork is shown by fitting artwork to the available sidebar height.

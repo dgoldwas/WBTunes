@@ -38,6 +38,7 @@ internal sealed class VisualAlbumsWindow : UserControl
     string standardAlbumSortBy;
     readonly SemaphoreSlim artworkGate = new(4);
     readonly Dictionary<string, BitmapImage> artworkCache = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<Image, string> visibleArtwork = new();
     const int PageSize = 60;
 
     public VisualAlbumsWindow(LibraryStore store, TrackQuery query, bool groupCompilations, Func<TrackQuery, QueueEntry, bool, Task> play, string sortBy, Action<string> saveSort, string? selectedArtist, bool artistMode, int pageOffset, Action<string?, bool, int> saveNavigation)
@@ -109,7 +110,7 @@ internal sealed class VisualAlbumsWindow : UserControl
     {
         var token = lifetime.Token; var request = ++generation;
         heading.Text = playlistMode ? playlistHeading : artistMode ? "Your artists" : selectedArtist ?? (recentlyAddedMode ? "Recently Added" : "Your albums");
-        root.Children.Clear(); cards.Children.Clear(); playlistRows.Children.Clear();
+        visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); playlistRows.Children.Clear();
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
         if (playlistMode) root.Children.Add(navigation);
         if (!playlistMode && selectedArtist != null && !artistMode)
@@ -214,14 +215,16 @@ internal sealed class VisualAlbumsWindow : UserControl
     {
         try
         {
-            if (artworkCache.TryGetValue(path, out var cached)) { target.Source = cached; if (target.Tag is TextBlock cachedPlaceholder) cachedPlaceholder.Visibility = Visibility.Collapsed; return; }
+            visibleArtwork[target] = path;
+            var pixels = ArtworkPixels(target);
+            if (artworkCache.TryGetValue(path, out var cached) && cached.DecodePixelWidth >= pixels) { target.Source = cached; if (target.Tag is TextBlock cachedPlaceholder) cachedPlaceholder.Visibility = Visibility.Collapsed; return; }
             await artworkGate.WaitAsync(token);
             BitmapImage? bitmap;
             try { bitmap = await Task.Run(() => {
                 token.ThrowIfCancellationRequested(); var bytes = AudioTagWriter.ReadArtwork(path); if (bytes == null) return null;
-                using var stream = new MemoryStream(bytes); var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = 288; image.StreamSource = stream; image.EndInit(); image.Freeze(); return image;
+                using var stream = new MemoryStream(bytes); var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = pixels; image.StreamSource = stream; image.EndInit(); image.Freeze(); return image;
             }, token); } finally { artworkGate.Release(); }
-            if (!token.IsCancellationRequested && request == generation && bitmap != null)
+            if (!token.IsCancellationRequested && request == generation && bitmap != null && pixels == ArtworkPixels(target))
             {
                 if (artworkCache.Count >= 240) artworkCache.Clear();
                 artworkCache[path] = bitmap;
@@ -230,11 +233,19 @@ internal sealed class VisualAlbumsWindow : UserControl
         }
         catch (Exception) { /* Missing or unreadable artwork keeps its placeholder. */ }
     }
+    static int ArtworkPixels(Image target) => ArtworkPixelWidth(target.Width, VisualTreeHelper.GetDpi(target).DpiScaleX);
+    internal static int ArtworkPixelWidth(double width, double scale) => Math.Clamp((int)Math.Ceiling(Math.Max(160, width) * scale / 64) * 64, 192, 768);
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (!IsLoaded || lifetime.IsCancellationRequested) return;
+        foreach (var entry in visibleArtwork.ToArray()) _ = LoadArtworkAsync(entry.Value, entry.Key, generation, lifetime.Token);
+    }
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
         var token = lifetime.Token; var request = ++generation;
         heading.Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
-        root.Children.Clear();
+        visibleArtwork.Clear(); root.Children.Clear();
         var back = new Button { Content = selectedArtist == null ? "← All albums" : "← " + selectedArtist, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6) };
         back.Click += async (_, _) => await ShowAlbumsAsync(); root.Children.Add(back);
         var albumHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 16) };

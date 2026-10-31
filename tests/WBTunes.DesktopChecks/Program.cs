@@ -30,6 +30,15 @@ internal static class Program
             {
                 window.UpdateLayout();
                 await Task.Delay(200);
+                var originalWindowWidth = window.Width;
+                var originalWindowHeight = window.Height;
+                window.Width = 860; window.Height = 700; window.UpdateLayout();
+                var compactSearch = (TextBox)window.FindName("SearchBox");
+                var compactSeek = (Slider)window.FindName("SeekBar");
+                var compactPlaylists = (TreeView)window.FindName("PlaylistsTree");
+                if (compactSearch.ActualWidth < 90 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception("Player or playlist controls are clipped at a compact logical size");
+                window.Width = originalWindowWidth; window.Height = originalWindowHeight; window.UpdateLayout();
+                Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");
                 var grid = (DataGrid)window.FindName("TracksGrid");
                 var header = Descendants(grid).OfType<DataGridColumnHeader>().FirstOrDefault(h => h.Column != null);
                 if (header?.ContextMenu == null || ReferenceEquals(header.ContextMenu, grid.ContextMenu)) throw new Exception("Column header did not get its own context menu");
@@ -117,22 +126,19 @@ internal static class Program
                 TreeViewItem Node(long id) => tree.Items.OfType<TreeViewItem>().First(x => x.Tag is Playlist p && p.Id == id);
                 Node(playlistA).IsSelected = true; await Task.Delay(400);
                 var visualType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.VisualAlbumsWindow", throwOnError: true)!;
+                var dpiWidth = visualType.GetMethod("ArtworkPixelWidth", BindingFlags.Static | BindingFlags.NonPublic)!;
+                int Pixels(double scale) => (int)dpiWidth.Invoke(null, new object[] { 184d, scale })!;
+                if (Pixels(1) != 192 || Pixels(1.5) != 320 || Pixels(2) != 384 || Pixels(8) != 768) throw new Exception("Artwork decode size does not follow DPI or the memory cap");
+                Console.WriteLine("PASS Album artwork decode resolution follows DPI with a memory cap");
                 var noOpPlay = new Func<TrackQuery, QueueEntry, bool, Task>((_, _, _) => Task.CompletedTask);
                 var visualControl = Activator.CreateInstance(visualType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
                     new object?[] { liveStore, new TrackQuery(), true, noOpPlay, "Artist", (Action<string>)(_ => { }), null, false, 0, (Action<string?, bool, int>)((_, _, _) => { }) }, null)!;
                 var artworkCache = (System.Collections.IDictionary)visualType.GetField("artworkCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
                 var artworkBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=");
                 var cachedCover = new System.Windows.Media.Imaging.BitmapImage(); using (var artworkStream = new System.IO.MemoryStream(artworkBytes)) { cachedCover.BeginInit(); cachedCover.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; cachedCover.StreamSource = artworkStream; cachedCover.EndInit(); cachedCover.Freeze(); }
-                visualType.GetMethod("UpdateNowPlaying")!.Invoke(visualControl, new object?[] { "Synchronized visual track", "Visual artist · Visual album", artworkBytes });
-                var nowPlayingPanel = (Border)visualType.GetField("nowPlayingPanel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
-                var nowPlayingToggle = (Button)visualType.GetField("nowPlayingToggle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
-                if (((TextBlock)visualType.GetField("nowPlayingTitle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!).Text != "Synchronized visual track") throw new Exception("Now Playing panel did not update its current track");
-                nowPlayingToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var nowPlayingColumn = (ColumnDefinition)visualType.GetField("nowPlayingColumn", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(visualControl)!;
-                if (nowPlayingPanel.Visibility != Visibility.Visible || nowPlayingColumn.Width.Value < 225) throw new Exception("Now Playing panel did not open with a resizable column");
-                nowPlayingToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (nowPlayingPanel.Visibility != Visibility.Collapsed || nowPlayingColumn.Width.Value != 0) throw new Exception("Now Playing panel did not collapse");
-                Console.WriteLine("PASS Now Playing panel syncs track and artwork state and collapses on demand");
+                if (visualType.GetMethod("UpdateNowPlaying") != null || visualType.GetField("nowPlayingPanel", BindingFlags.Instance | BindingFlags.NonPublic) != null)
+                    throw new Exception("Removed Now Playing panel is still present");
+                Console.WriteLine("PASS Visual library does not expose a redundant Now Playing panel");
                 var artworkPath = System.IO.Path.Combine(App.DataDirectory, "cached-cover.mp3"); var unrelatedArtworkPath = System.IO.Path.Combine(App.DataDirectory, "other-cover.mp3");
                 artworkCache[artworkPath] = cachedCover; artworkCache[unrelatedArtworkPath] = cachedCover;
                 visualType.GetMethod("InvalidateArtwork")!.Invoke(visualControl, new object[] { new[] { artworkPath } });
