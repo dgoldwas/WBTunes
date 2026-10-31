@@ -58,7 +58,7 @@ internal static class Dialogs
         return w.ShowDialog() == true ? values.Select(value => value()).ToArray() : null;
     }
     internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics);
-    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields)
+    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions)
     {
         var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var root = new DockPanel();
@@ -98,6 +98,13 @@ internal static class Dialogs
             var field = fields[index]; var box = new TextBox { Text = field.Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = field.Label == "Comments" ? 45 : 0, AcceptsReturn = field.Label == "Comments", TextWrapping = field.Label == "Comments" ? TextWrapping.Wrap : TextWrapping.NoWrap };
             values[index] = () => box.Text; boxes[field.Label] = box; return box;
         }
+        ComboBox MakeSuggestedBox(int index, string facet)
+        {
+            var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, StaysOpenOnEdit = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 24 };
+            foreach (var value in suggestions(facet)) box.Items.Add(value);
+            values[index] = () => box.Text;
+            return box;
+        }
         int Index(string label) => Array.FindIndex(fields, f => f.Label == label);
         var order = new[] { "Title", "Artist", "Album", "Album artist", "Composer", "Grouping", "Genre", "Year", "Track number", "Disc number", "Part of a compilation", "Rating (0–100)", "Comments" };
         foreach (var label in order)
@@ -110,7 +117,16 @@ internal static class Dialogs
                 values[index] = () => check.IsChecked.HasValue ? check.IsChecked.Value.ToString() : field.Value; Grid.SetRow(check, row); Grid.SetColumn(check, 1); details.Children.Add(check); continue;
             }
             AddLabel(details, row, label == "Title" ? "Song" : label);
-            UIElement control = MakeBox(index);
+            UIElement control = label switch
+            {
+                "Artist" => MakeSuggestedBox(index, "Artist"),
+                "Album" => MakeSuggestedBox(index, "Album"),
+                "Album artist" => MakeSuggestedBox(index, "AlbumArtist"),
+                "Composer" => MakeSuggestedBox(index, "Composer"),
+                "Grouping" => MakeSuggestedBox(index, "Grouping"),
+                "Genre" => MakeSuggestedBox(index, "Genre"),
+                _ => MakeBox(index)
+            };
             if (label is "Track number" or "Disc number")
             {
                 var totalIndex = Index(label == "Track number" ? "Track total" : "Disc total");

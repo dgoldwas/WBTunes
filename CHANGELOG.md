@@ -1,5 +1,9 @@
 # Update log
 
+## 0.3.64 — 2026-10-31
+
+- Suggest existing artist, album, album artist, composer, grouping, and genre values while editing metadata.
+
 ## 0.3.63 — 2026-10-31
 
 - Show Date Added in local time with both the date and time in the song list.

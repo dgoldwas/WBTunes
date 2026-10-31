@@ -1363,7 +1363,8 @@ public partial class MainWindow : Window
             if (tracks.Count > 1 && tracks.Skip(1).Any(track => !Equals(properties[i].GetValue(track), properties[i].GetValue(t)))) value = "(Multiple values)";
             return (s.Item2, value);
         }).ToArray();
-        var result = Dialogs.TrackDetails(this, tracks, fields);
+        var suggestionFields = new HashSet<string>(new[] { "Artist", "Album", "AlbumArtist", "Composer", "Grouping", "Genre" }, StringComparer.Ordinal);
+        var result = Dialogs.TrackDetails(this, tracks, fields, field => suggestionFields.Contains(field) ? store.GetFacets(field) : Array.Empty<string>());
         if (result == null) return;
         var values = result.Values;
         var parsed = new object[values.Length];
