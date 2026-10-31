@@ -1530,8 +1530,8 @@ public partial class MainWindow : Window
     void SidebarRoot_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSidebarArtworkSize();
     void UpdateSidebarArtworkSize()
     {
-        if (SelectedArtworkPanel != null && SidebarRoot != null && SidebarRoot.ActualWidth > 0)
-            SelectedArtworkPanel.Height = Math.Min(260, Math.Max(0, SidebarRoot.ActualWidth - 32));
+        if (SelectedArtworkPanel != null && SidebarRoot != null && SidebarContent != null && SidebarRoot.ActualWidth > 0)
+            SelectedArtworkPanel.Height = Math.Min(Math.Min(260, Math.Max(0, SidebarRoot.ActualWidth - 32)), Math.Max(0, SidebarContent.ActualHeight - 130));
     }
     void SaveViewSettings()
     {

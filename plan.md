@@ -1,5 +1,17 @@
 # Spotify-inspired visual library: implementation plan
 
+## Current continuation — 2026-10-30
+
+The 0.3.59 release includes theme selection across library views, the relocated search and status bar, and removal of the Now Playing panel and Albums/Artists buttons. The older checked items below describe earlier versions and should not be read as the current UI contract.
+
+- [x] Fix themed context menus and the compact sidebar so artwork does not displace the playlist list; package 0.3.61 and inspect both changes in isolated previews.
+- [ ] Commit and push those fixes and this updated plan.
+- [ ] Validate browsing, artwork, responsiveness, and performance with the full library using a safe, consistent copy; record data source and results.
+- [ ] Implement and verify high-DPI appearance, including scaling, resizing, menus, and text across representative display scales.
+- [ ] Check packaged audio playback and record what was observed, separating automated output checks from physical listening.
+- [ ] Evaluate and document refresh behavior for artwork changed outside WBTunes.
+- [ ] Update documentation and package the verified continuation; commit and push the completed work.
+
 Updated 2026-10-29. This section is the current continuation plan. The older iTunes plan below is historical; its 50% checkpoint, version numbers, paths, and status are not current instructions. The user requested continued implementation until complete or the five-hour usage window reaches 20% remaining, then an installer and Git push.
 
 ## Current state
