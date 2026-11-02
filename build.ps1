@@ -51,13 +51,15 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'CHANGELOG.md') -Destination $pub
 Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md') -Destination $publishRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $publishRoot -Recurse -Force
 if ($Zip) {
-  Add-Type -AssemblyName System.IO.Compression
+  # ZipFile lives in a separate assembly on Windows PowerShell 5.1, which also lacks Path.GetRelativePath.
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $entryRoot = (Resolve-Path -LiteralPath $publishRoot).Path.TrimEnd('\') + '\'
   $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.68-win-x64.zip'
   if (Test-Path -LiteralPath $zipPath) { throw 'Archive already exists; rename it before building another.' }
   $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
   try {
     Get-ChildItem -LiteralPath $publishRoot -Recurse -File | ForEach-Object {
-      $entry = [System.IO.Path]::GetRelativePath($publishRoot, $_.FullName).Replace('\', '/')
+      $entry = $_.FullName.Substring($entryRoot.Length).Replace('\', '/')
       [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
     }
   } finally { $archive.Dispose() }
