@@ -58,23 +58,30 @@ public sealed partial class LibraryStore
                 identity.CommandText = "INSERT INTO settings(key,value) VALUES('xml-library-id',$id) ON CONFLICT(key) DO NOTHING";
                 identity.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N")[..16].ToUpperInvariant()); identity.ExecuteNonQuery();
             }
-            using var transaction = connection.BeginTransaction();
+            // Only the short bookkeeping below takes the write lock. Writing the file can take tens of seconds on a large
+            // library, so it reads from a separate snapshot and never blocks edits or play counts.
             string libraryId;
-            using (var cmd = connection.CreateCommand()) { cmd.Transaction = transaction; cmd.CommandText = "SELECT value FROM settings WHERE key='xml-library-id'"; libraryId = (string)cmd.ExecuteScalar()!; }
-            if (libraryId.Length != 16 || libraryId.Any(c => !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))))
-                throw new InvalidDataException("The WBTunes library persistent ID must be 16 uppercase hexadecimal characters. Restore the original database identity before exporting.");
-            if (File.Exists(path) && !IsOwnExport(path, libraryId))
-                throw new IOException($"The existing XML is not this library's generated export: {path}. Choose a different file or move the existing file before publishing.");
-            AssignExportIds(connection, transaction, "tracks", "export_track_ids", "track_id");
-            AssignExportIds(connection, transaction, "playlists", "export_playlist_ids", "playlist_id");
-            using (var registration = connection.CreateCommand())
-            {
-                registration.Transaction = transaction;
-                registration.CommandText = "INSERT INTO radiostudio_exports(xml_path,library_id) VALUES($path,$id) ON CONFLICT(xml_path) DO UPDATE SET library_id=excluded.library_id WHERE radiostudio_exports.library_id<>excluded.library_id";
-                registration.Parameters.AddWithValue("$path", path); registration.Parameters.AddWithValue("$id", libraryId); registration.ExecuteNonQuery();
-            }
             long generation;
-            using (var version = connection.CreateCommand()) { version.Transaction = transaction; version.CommandText = "SELECT value FROM radiostudio_generation WHERE id=1"; generation = Convert.ToInt64(version.ExecuteScalar()); }
+            using (var bookkeeping = connection.BeginTransaction())
+            {
+                using (var cmd = connection.CreateCommand()) { cmd.Transaction = bookkeeping; cmd.CommandText = "SELECT value FROM settings WHERE key='xml-library-id'"; libraryId = (string)cmd.ExecuteScalar()!; }
+                if (libraryId.Length != 16 || libraryId.Any(c => !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))))
+                    throw new InvalidDataException("The WBTunes library persistent ID must be 16 uppercase hexadecimal characters. Restore the original database identity before exporting.");
+                if (File.Exists(path) && !IsOwnExport(path, libraryId))
+                    throw new IOException($"The existing XML is not this library's generated export: {path}. Choose a different file or move the existing file before publishing.");
+                AssignExportIds(connection, bookkeeping, "tracks", "export_track_ids", "track_id");
+                AssignExportIds(connection, bookkeeping, "playlists", "export_playlist_ids", "playlist_id");
+                using (var registration = connection.CreateCommand())
+                {
+                    registration.Transaction = bookkeeping;
+                    registration.CommandText = "INSERT INTO radiostudio_exports(xml_path,library_id) VALUES($path,$id) ON CONFLICT(xml_path) DO UPDATE SET library_id=excluded.library_id WHERE radiostudio_exports.library_id<>excluded.library_id";
+                    registration.Parameters.AddWithValue("$path", path); registration.Parameters.AddWithValue("$id", libraryId); registration.ExecuteNonQuery();
+                }
+                // Recorded with the IDs, so a change made while the file is written still counts as newer than this export.
+                using (var version = connection.CreateCommand()) { version.Transaction = bookkeeping; version.CommandText = "SELECT value FROM radiostudio_generation WHERE id=1"; generation = Convert.ToInt64(version.ExecuteScalar()); }
+                bookkeeping.Commit();
+            }
+            using var transaction = connection.BeginTransaction(deferred: true);
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072))
             using (var writer = XmlWriter.Create(file, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false, CloseOutput = false }))
             {
@@ -91,12 +98,12 @@ public sealed partial class LibraryStore
                 var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 using (var cmd = connection.CreateCommand())
                 {
-                    cmd.Transaction = transaction; cmd.CommandText = "SELECT t.*, e.export_id FROM tracks t JOIN export_track_ids e ON e.track_id=t.id ORDER BY t.id";
-                    using var reader = cmd.ExecuteReader();
+                    cmd.Transaction = transaction; cmd.CommandText = $"SELECT {TrackColumns}, e.export_id, CASE WHEN json_valid(t.raw_metadata) AND json_type(t.raw_metadata,'$.Protected')='true' THEN 1 ELSE 0 END AS is_protected FROM tracks t JOIN export_track_ids e ON e.track_id=t.id ORDER BY t.id";
+                    using var reader = cmd.ExecuteReader(); var readTrack = TrackReader(reader); int exportIdColumn = reader.GetOrdinal("export_id"), protectedColumn = reader.GetOrdinal("is_protected");
                     while (reader.Read())
                     {
-                        cancellationToken.ThrowIfCancellationRequested(); var track = ReadTrack(reader);
-                        var exportId = S(reader, "export_id");
+                        cancellationToken.ThrowIfCancellationRequested(); var track = readTrack(reader);
+                        var exportId = reader.GetString(exportIdColumn);
                         if (!identities.Add(exportId)) throw new InvalidDataException("Duplicate track export ID.");
                         writer.WriteElementString("key", track.Id.ToString(CultureInfo.InvariantCulture)); writer.WriteStartElement("dict");
                         Number("Track ID", track.Id); String("Persistent ID", exportId);
@@ -110,8 +117,7 @@ public sealed partial class LibraryStore
                             if (!Path.IsPathFullyQualified(track.Location)) throw new InvalidDataException($"The track location is not an absolute path: {track.Location}");
                             String("Location", new Uri(Path.GetFullPath(track.Location)).AbsoluteUri);
                         }
-                        var raw = S(reader, "raw_metadata");
-                        if (!string.IsNullOrWhiteSpace(raw)) { using var json = JsonDocument.Parse(raw); if (json.RootElement.TryGetProperty("Protected", out var protectedValue) && protectedValue.ValueKind == JsonValueKind.True) Boolean("Protected", true); }
+                        Boolean("Protected", reader.GetInt64(protectedColumn) != 0);
                         writer.WriteEndElement();
                     }
                 }
@@ -139,12 +145,12 @@ public sealed partial class LibraryStore
                         using var cmd = connection.CreateCommand(); cmd.Transaction = transaction;
                         if (string.IsNullOrEmpty(playlist.Rules))
                         {
-                            cmd.CommandText = "SELECT track_id FROM playlist_items WHERE playlist_id=$p ORDER BY position"; cmd.Parameters.AddWithValue("$p", playlist.Id);
+                            cmd.CommandText = "SELECT pi.track_id FROM playlist_items pi JOIN export_track_ids e ON e.track_id=pi.track_id WHERE pi.playlist_id=$p ORDER BY pi.position"; cmd.Parameters.AddWithValue("$p", playlist.Id);
                         }
                         else
                         {
                             var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.Rules) ?? new(); rule.PlaylistId = null;
-                            var where = Filter(rule, cmd); cmd.CommandText = $"SELECT t.id FROM tracks t WHERE {where} ORDER BY {SortExpression(rule)}";
+                            var where = Filter(rule, cmd); cmd.CommandText = $"SELECT t.id FROM tracks t JOIN export_track_ids e ON e.track_id=t.id WHERE {where} ORDER BY {SortExpression(rule)}";
                         }
                         using var reader = cmd.ExecuteReader();
                         while (reader.Read()) { cancellationToken.ThrowIfCancellationRequested(); writer.WriteStartElement("dict"); Number("Track ID", reader.GetInt64(0)); writer.WriteEndElement(); }

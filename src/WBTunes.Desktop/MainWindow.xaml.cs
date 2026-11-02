@@ -69,6 +69,10 @@ public partial class MainWindow : Window
     long xmlFileLength = -1;
     DateTime xmlRetryAfter = DateTime.MinValue;
     DateTime xmlRelativeCheckAfter = DateTime.MinValue;
+    // Changes publish after the library has been quiet for a while, so a burst of edits or play counts produces one export rather than many.
+    static readonly TimeSpan XmlQuietPeriod = TimeSpan.FromSeconds(15);
+    long xmlPendingVersion = -1;
+    DateTime xmlPendingSince;
     int xmlBusyFailures;
     bool allowClose;
     string xmlError = "";
@@ -77,7 +81,7 @@ public partial class MainWindow : Window
     readonly CancellationTokenSource lifetime = new();
     CancellationTokenSource? refreshCancellation;
     readonly Dictionary<string, IReadOnlyList<string>> facetCache = new();
-    long facetCacheVersion = -1;
+    string facetCacheVersion = "";
     CancellationTokenSource? jobCancellation;
     string jobMediaRoot = ""; bool jobManageImports;
     CancellationToken JobToken => jobCancellation?.Token ?? lifetime.Token;
@@ -280,17 +284,29 @@ public partial class MainWindow : Window
             if (version != refreshVersion)
                 return;
             var selectedClient = remoteClient;
-            if (databaseVersion != facetCacheVersion) { facetCache.Clear(); facetCacheVersion = databaseVersion; }
+            // Play counts do not change the browser lists unless a visible list, the search or a smart playlist depends on plays,
+            // so the cache follows catalog edits only and survives playback.
+            var playDependent = facetFields.Any(field => field is "PlayCount" or "SkipCount" or "LastPlayed")
+                || !string.IsNullOrWhiteSpace(q.Search) && q.SearchField is "All" or "Play count" or "Skip count" or "Last played"
+                || playlists.Any(p => p.Id == q.PlaylistId && p.IsSmart);
         var data = await Task.Run(async () =>
             {
+                if (selectedClient == null && databaseVersion >= 0)
+                {
+                    var cacheVersion = playDependent ? $"data:{databaseVersion}" : $"catalog:{store.GetCatalogVersion()}";
+                    if (cacheVersion != facetCacheVersion) { facetCache.Clear(); facetCacheVersion = cacheVersion; }
+                }
                 var remotePage = selectedClient == null ? default : await selectedClient.BrowseAsync(q, lifetime.Token);
-                var summary = selectedClient == null ? store.GetSummary(q, token) : remotePage.Summary;
-                var tracks = selectedClient == null ? store.QueryTracks(q, token).ToList() : remotePage.Tracks.Select(x => x.Metadata).ToList();
+                // Local queries use separate connections and run side by side; WAL lets them read together.
+                var summaryTask = selectedClient == null ? Task.Run(() => store.GetSummary(q, token), token) : Task.FromResult(remotePage.Summary);
+                var tracksTask = selectedClient == null ? Task.Run(() => store.QueryTracks(q, token).ToList(), token) : Task.FromResult(remotePage.Tracks.Select(x => x.Metadata).ToList());
                 var sharedTracks = selectedClient == null ? Array.Empty<SharedTrack>() : remotePage.Tracks.ToArray();
                 var groupColumn = groupField == "Artist" && useAlbumArtists ? "AlbumArtist" : groupField;
-                var groups = groupColumn == "None" ? new Dictionary<string, long>() : selectedClient == null ? store.GetGroupCounts(groupColumn, q, token) : await selectedClient.GetGroupsAsync(groupColumn, q, lifetime.Token);
+                var groupsTask = groupColumn == "None" ? Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>())
+                    : selectedClient == null ? Task.Run(() => store.GetGroupCounts(groupColumn, q, token), token) : selectedClient.GetGroupsAsync(groupColumn, q, lifetime.Token);
                 var facets = new Dictionary<string, IReadOnlyList<string>>();
-                var compilationBucketAvailable = false;
+                var facetTasks = new List<(string Field, string CacheKey, Task<IReadOnlyList<string>> Values)>();
+                var compilationTask = Task.FromResult(false);
                 foreach (var f in facetFields)
                 {
                     var fq = CopyQuery(q);
@@ -304,21 +320,23 @@ public partial class MainWindow : Window
                         fq.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 0 };
                         var compilationQuery = CopyQuery(fq);
                         compilationQuery.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 1 };
-                        compilationBucketAvailable = selectedClient == null ? store.GetSummary(compilationQuery, token).Tracks > 0 : (await selectedClient.BrowseAsync(compilationQuery, lifetime.Token)).Summary.Tracks > 0;
+                        compilationTask = selectedClient == null ? Task.Run(() => store.GetSummary(compilationQuery, token).Tracks > 0, token) : Task.FromResult((await selectedClient.BrowseAsync(compilationQuery, lifetime.Token)).Summary.Tracks > 0);
                     }
                     token.ThrowIfCancellationRequested();
                     // Sorting and pagination do not affect facet membership.
                     fq.Offset = 0; fq.Limit = 1; fq.SortBy = "Title"; fq.Desc = false; fq.Sorts.Clear();
                     var cacheKey = filterName + JsonSerializer.Serialize(fq);
                     if (selectedClient == null && databaseVersion >= 0 && facetCache.TryGetValue(cacheKey, out var cached)) facets[f] = cached;
-                    else
-                    {
-                        var values = selectedClient == null ? store.GetFacets(filterName, fq, token) : await selectedClient.GetFacetsAsync(filterName, fq, token);
-                        facets[f] = values;
-                        if (selectedClient == null && databaseVersion >= 0) { if (facetCache.Count >= 128) facetCache.Clear(); facetCache[cacheKey] = values; }
-                    }
+                    else if (selectedClient == null) facetTasks.Add((f, cacheKey, Task.Run(() => store.GetFacets(filterName, fq, token), token)));
+                    else facets[f] = await selectedClient.GetFacetsAsync(filterName, fq, token);
                 }
-                return (summary, tracks, facets, groups, groupColumn, compilationBucketAvailable, sharedTracks);
+                await Task.WhenAll(facetTasks.Select(task => (Task)task.Values).Append(summaryTask).Append(tracksTask).Append(groupsTask).Append(compilationTask));
+                foreach (var (field, cacheKey, values) in facetTasks)
+                {
+                    facets[field] = values.Result;
+                    if (databaseVersion >= 0) { if (facetCache.Count >= 128) facetCache.Clear(); facetCache[cacheKey] = values.Result; }
+                }
+                return (summary: summaryTask.Result, tracks: tracksTask.Result, facets, groups: groupsTask.Result, groupColumn, compilationBucketAvailable: compilationTask.Result, sharedTracks);
             });
             if (version != refreshVersion || closing)
                 return;
@@ -2015,6 +2033,12 @@ public partial class MainWindow : Window
                     xmlTask = CheckRelativeXmlAsync(version);
                 }
                 return;
+            }
+            // A missing file is published right away; otherwise wait until the version stops changing.
+            if (File.Exists(XmlLibraryPath))
+            {
+                if (version != xmlPendingVersion) { xmlPendingVersion = version; xmlPendingSince = DateTime.UtcNow; return; }
+                if (DateTime.UtcNow - xmlPendingSince < XmlQuietPeriod) return;
             }
             xmlTask = PublishXmlAsync(version);
         }

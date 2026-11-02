@@ -185,6 +185,10 @@ try
     var legacyId = kindLegacyStore.AddTrack(new Track { Title = "Legacy", Location = source });
     kindLegacyStore = new LibraryStore(Path.Combine(root, "legacy-kind.db"));
     Check(kindLegacyStore.GetTrack(legacyId)!.Kind == "FLAC", "Existing empty Kind is filled from the filename without opening audio");
+    var catalogBeforePlay = kindLegacyStore.GetCatalogVersion(); kindLegacyStore.RecordPlay(legacyId);
+    Check(kindLegacyStore.GetCatalogVersion() == catalogBeforePlay, "Recording a play leaves the browser cache version unchanged");
+    var recatalogued = kindLegacyStore.GetTrack(legacyId)!; recatalogued.Genre = "Recatalogued"; kindLegacyStore.SaveTrack(recatalogued);
+    Check(kindLegacyStore.GetCatalogVersion() > catalogBeforePlay, "Editing track metadata advances the browser cache version");
     var artworkTrack = dropStore.QueryTracks(new() { Limit = 10 }).Single(t => t.SourceLocation == dropOne);
     Check(AudioTagWriter.ReadArtwork(artworkTrack.Location)!.SequenceEqual(cover), "FLAC artwork survives managed import and can be read from the library copy");
     Check(dropUpdates.Any(x => x.Phase == "Scan") && dropUpdates.Last().Completed == 2 && File.ReadAllText(dropResult.LogPath).Contains("Unsupported file"), "Dropped imports report progress and log skipped files");
