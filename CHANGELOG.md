@@ -1,6 +1,6 @@
 # Update log
 
-## 0.3.66 — 2026-10-30
+## 0.3.66 — 2026-10-31
 
 - Automatically organize managed audio into artist or album artist folders after metadata changes; compilations remain under Various Artists.
 
