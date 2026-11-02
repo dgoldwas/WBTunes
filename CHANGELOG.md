@@ -1,5 +1,13 @@
 # Update log
 
+## 0.3.68 — 2026-11-02
+
+- Refreshed interface: roomier playlist sidebar with icons and folder chevrons, a cleaner player bar with search placeholder and field picker, one toolbar with a More menu, and a single status bar.
+- Edit artwork directly on the Song Info Artwork tab (choose, drop or remove); shared artwork shows when editing several songs from one album.
+- Monochrome colour palette with alternating rows and dark title bars in dark mode; browser lists no longer turn white while closing.
+- Faster browsing on large libraries: views, totals and browser lists refresh in parallel and use new indexes.
+- The library XML export no longer blocks edits or play counts while it runs, and waits for a quiet moment before publishing.
+
 ## 0.3.67 — 2026-11-02
 
 - Fix running `build.ps1` under Windows PowerShell 5.1.
