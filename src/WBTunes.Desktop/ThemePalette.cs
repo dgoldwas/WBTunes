@@ -21,6 +21,9 @@ internal static class ThemePalette
         }
         resources["Accent"] = new SolidColorBrush(spotify ? Color.FromRgb(190, 190, 190) : Color.FromRgb(51, 51, 51));
         resources["AccentText"] = new SolidColorBrush(spotify ? Color.FromRgb(18, 18, 18) : Colors.White);
+        // Sidebar rows need hover and selection shades that stay distinct from the sidebar background in both themes.
+        resources["SidebarHover"] = new SolidColorBrush(spotify ? Color.FromRgb(52, 52, 52) : Color.FromRgb(228, 228, 228));
+        resources["SidebarSelected"] = new SolidColorBrush(spotify ? Color.FromRgb(66, 66, 66) : Color.FromRgb(217, 217, 217));
         var windowBrush = new SolidColorBrush(spotify ? Color.FromRgb(18, 18, 18) : dark ? Color.FromRgb(32, 32, 32) : Colors.White);
         var textBrush = new SolidColorBrush(spotify || dark ? Color.FromRgb(242, 242, 242) : Colors.Black);
         resources[SystemColors.WindowBrushKey] = windowBrush;

@@ -30,6 +30,30 @@ public partial class MainWindow : Window
         try { DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)); } catch (DllNotFoundException) { }
     }
     sealed record FacetChoice(string Label, string? Value, bool IsAll = false);
+    // Segoe Fluent Icons / Segoe MDL2 Assets code points shared by the sidebar and player controls.
+    const string LibraryGlyph = "", SharedLibraryGlyph = "", FolderGlyph = "", PlaylistGlyph = "", SmartPlaylistGlyph = "";
+    const string PlayGlyph = "", PauseGlyph = "", VolumeGlyph = "", MutedGlyph = "", ShowPaneGlyph = "", HidePaneGlyph = "";
+    static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    static FrameworkElement SidebarLabel(string glyph, string text)
+    {
+        var icon = new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 13, Width = 24, VerticalAlignment = VerticalAlignment.Center };
+        icon.SetResourceReference(TextBlock.ForegroundProperty, "Tone777777");
+        var label = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var panel = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(icon, Dock.Left); panel.Children.Add(icon); panel.Children.Add(label);
+        return panel;
+    }
+    void OpenButtonMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button) return;
+        menu.PlacementTarget = button; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; menu.IsOpen = true;
+    }
+    void UpdateSearchPlaceholder()
+    {
+        var field = SearchField.SelectedItem as ComboBoxItem;
+        SearchPlaceholder.Text = field == null || (string?)field.Tag == "All" ? "Search" : $"Search {field.Content.ToString()!.ToLowerInvariant()}";
+        SearchField.ToolTip = $"Searching: {field?.Content ?? "All fields"}";
+    }
     readonly LibraryStore store;
     readonly AudioPlayer player = new();
     readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -117,7 +141,7 @@ public partial class MainWindow : Window
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
-        LibraryRootButton.Content = $"♫   {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName)}";
+        LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName);
         ViewTitle.Text = settings.LibraryName;
         VersionLabel.Text = $"WBTunes {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
         VolumeBar.Value = settings.Volume; UpdateMute();
@@ -127,9 +151,10 @@ public partial class MainWindow : Window
         RestoreViewSort();
         UpdateSortControls();
         if (SearchField.Items.Count > 0) SearchField.SelectedIndex = Math.Clamp(Array.FindIndex(SearchField.Items.Cast<ComboBoxItem>().ToArray(), item => (string?)item.Tag == settings.SearchField), 0, SearchField.Items.Count - 1);
+        UpdateSearchPlaceholder();
         RebuildFacets();
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
-        playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? "Ⅱ" : "▶"; };
+        playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; };
         playerTimer.Start();
         jobTimer.Tick += (_, _) => UpdateJobTiming();
         try { xmlMonitor = new LibraryChangeMonitor(store.DatabasePath); xmlTimer.Tick += (_, _) => CheckXmlExport(); xmlTimer.Start(); CheckXmlExport(); }
@@ -316,7 +341,7 @@ public partial class MainWindow : Window
                     if (old.Count == 0 && pendingFacetSelections.TryGetValue(field, out var pending)) old = pending;
                     var values = data.facets.GetValueOrDefault(field) ?? Array.Empty<string>();
                     var choices = new[] { new FacetChoice($"All ({FacetCount(values) + (field == "Artist" && data.compilationBucketAvailable ? 1 : 0):N0})", null, true) }
-                        .Concat(values.Select(value => new FacetChoice(value, value)))
+                        .Concat(values.Select(value => new FacetChoice(string.IsNullOrWhiteSpace(value) ? "(Blank)" : value, value)))
                         .Concat(field == "Artist" && data.compilationBucketAvailable ? new[] { new FacetChoice("Compilations", CompilationFacetValue) } : Array.Empty<FacetChoice>()).ToArray();
                     list.ItemsSource = choices;
                     list.SelectedItems.Clear();
@@ -401,13 +426,13 @@ public partial class MainWindow : Window
             PlaylistsTree.Items.Clear();
             var nodes = playlists.ToDictionary(p => p.Id, p => new TreeViewItem
             {
-                Header = $"{(p.IsFolder ? "▱" : p.IsSmart ? "◇" : "♫")}  {p.Name}",
+                Header = SidebarLabel(p.IsFolder ? FolderGlyph : p.IsSmart ? SmartPlaylistGlyph : PlaylistGlyph, p.Name),
                 Tag = p,
-                ToolTip = p.IsSmart
+                ToolTip = p.Name + "\n" + (p.IsSmart
                     ? string.IsNullOrEmpty(p.SmartQueryJson)
                         ? "Imported iTunes smart playlist — shows its saved membership; original rules are preserved but not evaluated."
                         : "WBTunes smart playlist — updates from its saved filters."
-                    : p.IsFolder ? "Playlist folder" : "Playlist",
+                    : p.IsFolder ? "Playlist folder" : "Playlist"),
                 AllowDrop = true
             });
             foreach (var p in playlists)
@@ -479,6 +504,7 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded) return;
         settings.SearchField = SearchField.SelectedItem is ComboBoxItem item ? (string)item.Tag : "All";
+        UpdateSearchPlaceholder();
         SaveViewSettings(); offset = 0; await RefreshAsync();
     }
     async void Facet_Changed(object sender, SelectionChangedEventArgs e)
@@ -779,7 +805,7 @@ public partial class MainWindow : Window
     }
     void MountSharedLibraryButton(ShareTicket entry)
     {
-        var button = new Button { Content = $"⌂  {(string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName)}", HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "Browse shared library (read-only)" };
+        var button = new Button { Content = SidebarLabel(SharedLibraryGlyph, string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName), Style = (Style)FindResource("SidebarButton"), ToolTip = "Browse shared library (read-only)" };
         button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
         var menu = new ContextMenu(); var disconnect = new MenuItem { Header = "Disconnect and forget" }; disconnect.Click += (_, _) => sharingSession.Forget(entry.LibraryId); menu.Items.Add(disconnect); button.ContextMenu = menu;
         SharedLibrariesPanel.Children.Add(button);
@@ -1564,7 +1590,7 @@ public partial class MainWindow : Window
     {
         var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory);
         if (dialog.ShowDialog() != true) return;
-        LibraryRootButton.Content = $"♫   {settings.LibraryName}";
+        LibraryRootButton.Content = SidebarLabel(LibraryGlyph, settings.LibraryName);
         if (playlistId == null && !RemoteView) ViewTitle.Text = settings.LibraryName;
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
         VolumeBar.Value = settings.Volume; UpdateMute();
@@ -1591,10 +1617,10 @@ public partial class MainWindow : Window
         SidebarSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarRoot.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarMenu.IsChecked = !collapsed;
-        SidebarToggleButton.Content = collapsed ? "☰" : "◂";
+        SidebarToggleButton.Content = collapsed ? ShowPaneGlyph : HidePaneGlyph;
         SidebarToggleButton.ToolTip = collapsed ? "Show sidebar" : "Collapse sidebar";
         SidebarToggleButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, collapsed ? "Show sidebar" : "Collapse sidebar");
-        MainContentGrid.Margin = collapsed ? new Thickness(16, 25, 28, 14) : new Thickness(28, 25, 28, 14);
+        MainContentGrid.Margin = collapsed ? new Thickness(14, 12, 20, 8) : new Thickness(8, 12, 20, 8);
         if (save) SaveSettings();
     }
     void SidebarToggle_Click(object sender, RoutedEventArgs e) => SetSidebarCollapsed(!settings.SidebarCollapsed);
@@ -1697,7 +1723,7 @@ public partial class MainWindow : Window
     {
         ColumnBrowserMenu.IsChecked = visible;
         ColumnBrowserBar.Visibility = FacetScroller.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        MainContentGrid.RowDefinitions[3].Height = visible ? new GridLength(180) : new GridLength(0);
+        MainContentGrid.RowDefinitions[2].Height = visible ? new GridLength(180) : new GridLength(0);
         if (settings.VisualLibraryView) settings.ColumnBrowserVisibleAlbums = visible;
         else settings.ColumnBrowserVisibleSongs = visible;
     }
@@ -1711,7 +1737,7 @@ public partial class MainWindow : Window
         AlbumsViewButton.IsEnabled = !visual;
         SetColumnBrowserVisible(visual ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs);
         var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
-        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = ArtworkButton.Visibility = ConvertButton.Visibility = OrganizeButton.Visibility = songActions;
+        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = ArtworkButton.Visibility = MoreActionsButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
         SelectLibrarySection(visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
         if (save) SaveSettings();
@@ -1898,13 +1924,13 @@ public partial class MainWindow : Window
             player.Resume();
         else
             await PlaySelectionAsync();
-        PauseButton.Content = player.WantsPlayback ? "Ⅱ" : "▶";
+        PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph;
     }
     void Stop_Click(object sender, RoutedEventArgs e)
     {
         playRequest++;
         sharedPlaybackClient = null; sharedPlaybackId = 0; current = null;
-        player.Stop(); PauseButton.Content = "▶";
+        player.Stop(); PauseButton.Content = PlayGlyph;
         NowTitle.Text = "Nothing playing";
         NowArtist.Text = "Select a track to start listening";
         SetPlayerArtwork(null);
@@ -1958,7 +1984,7 @@ public partial class MainWindow : Window
     void UpdateMute()
     {
         player.Volume = settings.Muted ? 0 : (float)VolumeBar.Value;
-        MuteButton.Content = settings.Muted ? "🔇" : "🔊";
+        MuteButton.Content = settings.Muted ? MutedGlyph : VolumeGlyph;
         MuteButton.ToolTip = settings.Muted ? "Unmute" : "Mute";
         System.Windows.Automation.AutomationProperties.SetName(MuteButton, settings.Muted ? "Unmute" : "Mute");
     }

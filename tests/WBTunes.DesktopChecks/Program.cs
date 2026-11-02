@@ -39,7 +39,7 @@ internal static class Program
                 var compactSearch = (TextBox)window.FindName("SearchBox");
                 var compactSeek = (Slider)window.FindName("SeekBar");
                 var compactPlaylists = (TreeView)window.FindName("PlaylistsTree");
-                if (compactSearch.ActualWidth < 90 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception("Player or playlist controls are clipped at a compact logical size");
+                if (compactSearch.ActualWidth < 90 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception($"Player or playlist controls are clipped at a compact logical size (search {compactSearch.ActualWidth:0}, seek {compactSeek.ActualWidth:0}, playlists {compactPlaylists.ActualHeight:0})");
                 window.Width = originalWindowWidth; window.Height = originalWindowHeight; window.UpdateLayout();
                 Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");
                 var grid = (DataGrid)window.FindName("TracksGrid");
