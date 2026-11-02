@@ -88,10 +88,11 @@ internal static class Program
                 Console.WriteLine("PASS Sidebar has a visible resize grip and full-width hit target");
                 var darkMenu = (MenuItem)window.FindName("DarkModeMenu");
                 darkMenu.IsChecked = true; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                if (Application.Current.Resources["ToneFFFFFF"] is not SolidColorBrush darkBrush || darkBrush.Color.R > 80) throw new Exception("Dark mode palette did not apply");
+                if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush darkBrush || darkBrush.Color.R > 80) throw new Exception("Dark mode palette did not apply");
+                if (Application.Current.Resources["SurfaceAltBackground"] is not SolidColorBrush darkAlternate || darkAlternate.Color == darkBrush.Color) throw new Exception("Dark mode track rows do not alternate");
                 if (gripBackground.Background is not SolidColorBrush darkGrip || gripMark.Background is not SolidColorBrush darkMark || Math.Abs(darkGrip.Color.R - darkMark.Color.R) < 40) throw new Exception("Sidebar grip lacks contrast in dark mode");
                 darkMenu.IsChecked = false; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                if (Application.Current.Resources["ToneFFFFFF"] is not SolidColorBrush lightBrush || lightBrush.Color.R < 220) throw new Exception("Light mode palette did not restore");
+                if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush lightBrush || lightBrush.Color.R < 220) throw new Exception("Light mode palette did not restore");
                 Console.WriteLine("PASS Dark and light palettes switch at runtime");
                 var groupedRows = new[] { new MainWindow.TrackRow(new WBTunes.Core.Track { Title = "One", Album = "Group A" }, "Album", new Dictionary<string, long>()), new MainWindow.TrackRow(new WBTunes.Core.Track { Title = "Two", Album = "Group A" }, "Album", new Dictionary<string, long>()) };
                 grid.ItemsSource = groupedRows;

@@ -20,24 +20,17 @@ using WBTunes.Core;
 namespace WBTunes.Desktop;
 public partial class MainWindow : Window
 {
-    [DllImport("dwmapi.dll")]
-    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-    void UpdateTitleBarTheme()
-    {
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle == IntPtr.Zero || !OperatingSystem.IsWindows()) return;
-        var enabled = settings.DarkMode ? 1 : 0;
-        try { DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)); } catch (DllNotFoundException) { }
-    }
+    void UpdateTitleBarTheme() => ThemePalette.ApplyTitleBar(this);
     sealed record FacetChoice(string Label, string? Value, bool IsAll = false);
     // Segoe Fluent Icons / Segoe MDL2 Assets code points shared by the sidebar and player controls.
-    const string LibraryGlyph = "", SharedLibraryGlyph = "", FolderGlyph = "", PlaylistGlyph = "", SmartPlaylistGlyph = "";
-    const string PlayGlyph = "", PauseGlyph = "", VolumeGlyph = "", MutedGlyph = "", ShowPaneGlyph = "", HidePaneGlyph = "";
+    static string Glyph(int codePoint) => char.ConvertFromUtf32(codePoint);
+    static readonly string LibraryGlyph = Glyph(0xE8F1), SharedLibraryGlyph = Glyph(0xE968), FolderGlyph = Glyph(0xE8B7), PlaylistGlyph = Glyph(0xE8FD), SmartPlaylistGlyph = Glyph(0xE713);
+    static readonly string PlayGlyph = Glyph(0xE768), PauseGlyph = Glyph(0xE769), VolumeGlyph = Glyph(0xE767), MutedGlyph = Glyph(0xE74F), ShowPaneGlyph = Glyph(0xE8A0), HidePaneGlyph = Glyph(0xE89F);
     static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     static FrameworkElement SidebarLabel(string glyph, string text)
     {
         var icon = new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 13, Width = 24, VerticalAlignment = VerticalAlignment.Center };
-        icon.SetResourceReference(TextBlock.ForegroundProperty, "Tone777777");
+        icon.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
         var label = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var panel = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(icon, Dock.Left); panel.Children.Add(icon); panel.Children.Add(label);
@@ -113,8 +106,8 @@ public partial class MainWindow : Window
     void ShowNotice(string message, bool warning = false)
     {
         Notice.Text = message;
-        NoticeBox.BorderBrush = (Brush)FindResource(warning ? "Tone909090" : "ToneE1E1E1");
-        NoticeBox.Background = (Brush)FindResource(warning ? "ToneEAEAEA" : "ToneF1F1F1");
+        NoticeBox.BorderBrush = (Brush)FindResource(warning ? "BorderHover" : "Border");
+        NoticeBox.Background = (Brush)FindResource(warning ? "HoverBackground" : "SubtleBackground");
         NoticeBox.Visibility = Visibility.Visible;
     }
     void DismissNotice_Click(object sender, RoutedEventArgs e) => NoticeBox.Visibility = Visibility.Collapsed;
@@ -626,10 +619,10 @@ public partial class MainWindow : Window
             {
                 FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(9), MinWidth = 9, MaxWidth = 9 });
                 var splitter = new GridSplitter { Width = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ShowsPreview = false, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "Drag to resize browser columns" };
-                splitter.MouseEnter += (_, _) => splitter.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#909090")!;
-                splitter.MouseLeave += (_, _) => splitter.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString("#DADADA")!;
+                splitter.MouseEnter += (_, _) => splitter.SetResourceReference(Control.BackgroundProperty, "BorderHover");
+                splitter.MouseLeave += (_, _) => splitter.SetResourceReference(Control.BackgroundProperty, "WindowBackground");
                 Grid.SetColumn(splitter, i * 2 + 1); FacetGrid.Children.Add(splitter);
-                splitter.SetResourceReference(Control.BackgroundProperty, "ToneDADADA");
+                splitter.SetResourceReference(Control.BackgroundProperty, "WindowBackground");
                 splitter.DragCompleted += (_, _) =>
                 {
                     for (var j = 0; j < fields.Count; j++) settings.FacetWidths[fields[j]] = FacetGrid.ColumnDefinitions[j * 2].ActualWidth;
@@ -1236,9 +1229,9 @@ public partial class MainWindow : Window
         public bool Insertion { get; } = insertion; public bool After { get; } = after;
         protected override void OnRender(DrawingContext dc)
         {
-            var rect = new Rect(AdornedElement.RenderSize); var pen = new Pen(Brushes.Black, Insertion ? 2 : 1);
-            if (Insertion) { var y = After ? Math.Max(1, rect.Height - 1.5) : 1.5; dc.DrawLine(new Pen(Brushes.White, 4), new Point(0, y), new Point(rect.Width, y)); dc.DrawLine(pen, new Point(0, y), new Point(rect.Width, y)); }
-            else dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(100, 255, 255, 255)), pen, new Rect(1, 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2)), 3, 3);
+            var rect = new Rect(AdornedElement.RenderSize); var ink = Application.Current.TryFindResource("TextPrimary") as Brush ?? Brushes.Black; var halo = Application.Current.TryFindResource("SurfaceBackground") as Brush ?? Brushes.White; var pen = new Pen(ink, Insertion ? 2 : 1);
+            if (Insertion) { var y = After ? Math.Max(1, rect.Height - 1.5) : 1.5; dc.DrawLine(new Pen(halo, 4), new Point(0, y), new Point(rect.Width, y)); dc.DrawLine(pen, new Point(0, y), new Point(rect.Width, y)); }
+            else dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(60, 128, 128, 128)), pen, new Rect(1, 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2)), 3, 3);
         }
     }
     void Tracks_DragOver(object sender, DragEventArgs e)
@@ -1373,7 +1366,9 @@ public partial class MainWindow : Window
         }
         return null;
     }
-    async void Edit_Click(object sender, RoutedEventArgs e)
+    async void Edit_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: false);
+    async void EditArtwork_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: true);
+    async Task EditDetailsAsync(bool openArtwork)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
         var tracks = Selection();
@@ -1390,7 +1385,7 @@ public partial class MainWindow : Window
             return (s.Item2, value);
         }).ToArray();
         var suggestionFields = new HashSet<string>(new[] { "Artist", "Album", "AlbumArtist", "Composer", "Grouping", "Genre" }, StringComparer.Ordinal);
-        var result = Dialogs.TrackDetails(this, tracks, fields, field => suggestionFields.Contains(field) ? store.GetFacets(field) : Array.Empty<string>());
+        var result = Dialogs.TrackDetails(this, tracks, fields, field => suggestionFields.Contains(field) ? store.GetFacets(field) : Array.Empty<string>(), openArtwork);
         if (result == null) return;
         var values = result.Values;
         var parsed = new object[values.Length];
@@ -1449,20 +1444,6 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowNotice($"Artist metadata was saved, but automatic file organization could not finish: {ex.Message}", warning: true); }
     }
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
-    async void Artwork_Click(object sender, RoutedEventArgs e)
-    {
-        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var tracks = Selection();
-        if (tracks.Count == 0) return;
-        byte[]? existing = null;
-        try { existing = await Task.Run(() => AudioTagWriter.ReadArtwork(tracks[0].Location)); }
-        catch (Exception ex) { ShowNotice($"Could not read artwork from {tracks[0].Title}: {ex.Message}", warning: true); return; }
-        var result = ArtworkEditor.Show(this, existing, tracks.Count == 1 ? $"Artwork — {tracks[0].Title}" : $"Artwork for {tracks.Count:N0} selected tracks");
-        if (!result.Accepted) return;
-        await RunJob("Writing album artwork…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); try { AudioTagWriter.WriteArtwork(track.Location, result.Image); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Artwork updated in {tracks.Count - failures.Count:N0} files; {failures.Count:N0} failed. {string.Join("; ", failures.Take(5))}", warning: true); });
-        visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
-        if (current != null && tracks.Any(t => t.Id == current.Id)) SetPlayerArtwork(result.Image);
-    }
     void SetPlayerArtwork(byte[]? bytes)
     {
         playerArtwork = bytes;
@@ -1737,7 +1718,7 @@ public partial class MainWindow : Window
         AlbumsViewButton.IsEnabled = !visual;
         SetColumnBrowserVisible(visual ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs);
         var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
-        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = ArtworkButton.Visibility = MoreActionsButton.Visibility = songActions;
+        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
         SelectLibrarySection(visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
         if (save) SaveSettings();

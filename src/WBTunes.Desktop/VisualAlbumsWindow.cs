@@ -51,7 +51,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         standardAlbumSortBy = new[] { "Artist", "Album", "Tracks", "Year" }.Contains(sortBy) ? sortBy : "Artist";
         recentlyAddedMode = recentlyAdded; albumSortBy = recentlyAdded ? "RecentlyAdded" : standardAlbumSortBy;
         System.Windows.Automation.AutomationProperties.SetName(sortBox, "Sort albums");
-        SetResourceReference(BackgroundProperty, "ToneFFFFFF"); SetResourceReference(ForegroundProperty, "Tone222222");
+        SetResourceReference(BackgroundProperty, "SurfaceBackground"); SetResourceReference(ForegroundProperty, "TextPrimary");
         var layout = new Grid { Margin = new Thickness(26, 24, 24, 20) };
         var outer = new DockPanel(); layout.Children.Add(outer); Content = layout;
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); outer.Children.Add(top);
@@ -72,7 +72,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         viewButtons.Children.Add(new TextBlock { Text = "Sort", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         viewButtons.Children.Add(sortBox);
         var helper = new TextBlock { Text = "Browse albums in your current library view", Margin = new Thickness(0, 0, 0, 14) };
-        helper.SetResourceReference(ForegroundProperty, "Tone777777"); top.Children.Add(helper);
+        helper.SetResourceReference(ForegroundProperty, "TextMuted"); top.Children.Add(helper);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root }; outer.Children.Add(scroll);
         Loaded += async (_, _) => await ShowAlbumsAsync();
         previous.Click += async (_, _) => { offset = Math.Max(0, offset - PageSize); SaveNavigation(); await ShowAlbumsAsync(); };
@@ -185,23 +185,23 @@ internal sealed class VisualAlbumsWindow : UserControl
             {
                 var cover = new Image { Width = 184, Height = 184, Stretch = Stretch.UniformToFill };
                 var placeholder = new TextBlock { Text = "♫", FontSize = 52, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                placeholder.SetResourceReference(ForegroundProperty, "Tone777777");
+                placeholder.SetResourceReference(ForegroundProperty, "TextMuted");
                 var coverContent = new Grid(); coverContent.Children.Add(placeholder); coverContent.Children.Add(cover); cover.Tag = placeholder;
                 var panel = new StackPanel();
                 var frame = new Border { Width = 184, Height = 184, Child = coverContent, ClipToBounds = true, CornerRadius = new CornerRadius(4) };
-                frame.SetResourceReference(BackgroundProperty, "ToneE3E3E3");
+                frame.SetResourceReference(BackgroundProperty, "TrackBackground");
                 panel.Children.Add(frame);
                 var title = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, Width = 184, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 12, 0, 0) };
-                title.SetResourceReference(ForegroundProperty, "Tone222222"); panel.Children.Add(title);
+                title.SetResourceReference(ForegroundProperty, "TextPrimary"); panel.Children.Add(title);
                 var artistName = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist, Width = 184, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 5, 0, 0) };
-                artistName.SetResourceReference(ForegroundProperty, "Tone777777"); panel.Children.Add(artistName);
+                artistName.SetResourceReference(ForegroundProperty, "TextMuted"); panel.Children.Add(artistName);
                 if (recentlyAddedMode && DateTimeOffset.TryParse(album.DateAdded, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var added))
                 {
                     var addedDate = new TextBlock { Text = "Added " + added.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture), Width = 184, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 6, 0, 0) };
-                    addedDate.SetResourceReference(ForegroundProperty, "Tone777777"); panel.Children.Add(addedDate);
+                    addedDate.SetResourceReference(ForegroundProperty, "TextMuted"); panel.Children.Add(addedDate);
                 }
                 var button = new Button { Content = panel, Width = 212, Padding = new Thickness(14), Margin = new Thickness(0, 0, 12, 14), BorderThickness = new Thickness(0), ToolTip = $"{album.TrackCount:N0} tracks" };
-                button.SetResourceReference(BackgroundProperty, "ToneF5F5F5");
+                button.SetResourceReference(BackgroundProperty, "SurfaceAltBackground");
                 System.Windows.Automation.AutomationProperties.SetName(button, $"{album.Album}, {album.Artist}, {album.TrackCount} tracks");
                 button.Click += async (_, _) => await ShowAlbumAsync(album);
                 cards.Children.Add(button);
@@ -251,18 +251,18 @@ internal sealed class VisualAlbumsWindow : UserControl
         var albumHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 16) };
         var albumCover = new Image { Width = 160, Height = 160, Stretch = Stretch.UniformToFill };
         var albumPlaceholder = new TextBlock { Text = "♫", FontSize = 48, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        albumPlaceholder.SetResourceReference(ForegroundProperty, "Tone777777");
+        albumPlaceholder.SetResourceReference(ForegroundProperty, "TextMuted");
         var albumCoverContent = new Grid(); albumCoverContent.Children.Add(albumPlaceholder); albumCoverContent.Children.Add(albumCover); albumCover.Tag = albumPlaceholder;
         var coverFrame = new Border { Width = 160, Height = 160, Child = albumCoverContent, ClipToBounds = true };
-        coverFrame.SetResourceReference(BackgroundProperty, "ToneE3E3E3"); albumHeader.Children.Add(coverFrame);
+        coverFrame.SetResourceReference(BackgroundProperty, "TrackBackground"); albumHeader.Children.Add(coverFrame);
         var albumInfo = new StackPanel { Margin = new Thickness(18, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var albumTitle = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, FontSize = 24, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-        albumTitle.SetResourceReference(ForegroundProperty, "Tone222222"); albumInfo.Children.Add(albumTitle);
+        albumTitle.SetResourceReference(ForegroundProperty, "TextPrimary"); albumInfo.Children.Add(albumTitle);
         var albumMetadata = new TextBlock { Text = $"{(string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist)} · {album.TrackCount:N0} tracks", FontSize = 15, Margin = new Thickness(0, 8, 0, 0) };
-        albumMetadata.SetResourceReference(ForegroundProperty, "Tone777777"); albumInfo.Children.Add(albumMetadata);
+        albumMetadata.SetResourceReference(ForegroundProperty, "TextMuted"); albumInfo.Children.Add(albumMetadata);
         albumHeader.Children.Add(albumInfo); root.Children.Add(albumHeader);
         _ = LoadArtworkAsync(album.ArtworkPath, albumCover, request, token);
-        var message = new TextBlock { Text = "Loading tracks…" }; message.SetResourceReference(ForegroundProperty, "Tone777777"); root.Children.Add(message);
+        var message = new TextBlock { Text = "Loading tracks…" }; message.SetResourceReference(ForegroundProperty, "TextMuted"); root.Children.Add(message);
         try
         {
             var query = System.Text.Json.JsonSerializer.Deserialize<TrackQuery>(System.Text.Json.JsonSerializer.Serialize(baseQuery))!;
@@ -274,7 +274,7 @@ internal sealed class VisualAlbumsWindow : UserControl
             var tracks = await Task.Run(() => store.QueryTracks(query, token), token);
             if (token.IsCancellationRequested || request != generation) return;
             root.Children.Remove(message);
-            if (tracks.Count == 0) { var empty = new TextBlock { Text = "No matching tracks." }; empty.SetResourceReference(ForegroundProperty, "Tone777777"); root.Children.Add(empty); return; }
+            if (tracks.Count == 0) { var empty = new TextBlock { Text = "No matching tracks." }; empty.SetResourceReference(ForegroundProperty, "TextMuted"); root.Children.Add(empty); return; }
             var playAll = new Button { Content = "▶ Play album", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 0, 12) };
             playAll.SetResourceReference(BackgroundProperty, "Accent");
             playAll.SetResourceReference(ForegroundProperty, "AccentText");

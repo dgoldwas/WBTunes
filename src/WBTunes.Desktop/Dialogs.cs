@@ -58,11 +58,11 @@ internal static class Dialogs
         return w.ShowDialog() == true ? values.Select(value => value()).ToArray() : null;
     }
     internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics);
-    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions)
+    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false)
     {
         var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var root = new DockPanel();
-        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "ToneF5F5F5");
+        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "SurfaceAltBackground");
         var cover = new System.Windows.Controls.Image { Width = 78, Height = 78, Margin = new Thickness(14, 12, 14, 12), Stretch = System.Windows.Media.Stretch.Uniform };
         byte[]? artwork = null; var artworkChanged = false;
         if (tracks.Count == 1)
@@ -77,7 +77,7 @@ internal static class Dialogs
         DockPanel.SetDock(cover, Dock.Left); header.Children.Add(cover);
         var description = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         description.Children.Add(new TextBlock { Text = tracks.Count == 1 ? tracks[0].Title : $"{tracks.Count:N0} selected songs", FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (tracks.Count == 1) { description.Children.Add(new TextBlock { Text = tracks[0].Artist, Foreground = System.Windows.Media.Brushes.DimGray }); description.Children.Add(new TextBlock { Text = tracks[0].Album, Foreground = System.Windows.Media.Brushes.DimGray }); }
+        if (tracks.Count == 1) foreach (var line in new[] { tracks[0].Artist, tracks[0].Album }) { var text = new TextBlock { Text = line, TextTrimming = TextTrimming.CharacterEllipsis }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); description.Children.Add(text); }
         header.Children.Add(description); DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
         var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) }; save.Click += (_, _) => window.DialogResult = true;
@@ -148,19 +148,51 @@ internal static class Dialogs
             var sortBox = MakeBox(Index(sort)); Grid.SetRow(sortBox, row + 1); Grid.SetColumn(sortBox, 1); sorting.Children.Add(sortBox);
         }
         tabs.Items.Add(new TabItem { Header = "Details", Content = new ScrollViewer { Content = details, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
-        var artworkPage = new DockPanel { Margin = new Thickness(12) };
-        var artworkButton = new Button { Content = "Add or remove artwork…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
-        DockPanel.SetDock(artworkButton, Dock.Bottom); artworkPage.Children.Add(artworkButton);
-        var artworkPreview = new System.Windows.Controls.Image { Stretch = System.Windows.Media.Stretch.Uniform, Source = cover.Source };
-        artworkPage.Children.Add(artworkPreview);
-        artworkButton.Click += (_, _) =>
+        var artworkPage = new DockPanel { Margin = new Thickness(12), AllowDrop = true, Background = System.Windows.Media.Brushes.Transparent };
+        var artworkActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        var chooseArtwork = new Button { Content = "Choose image…", Margin = new Thickness(0, 0, 8, 0) };
+        var removeArtwork = new Button { Content = "Remove artwork" };
+        artworkActions.Children.Add(chooseArtwork); artworkActions.Children.Add(removeArtwork);
+        DockPanel.SetDock(artworkActions, Dock.Bottom); artworkPage.Children.Add(artworkActions);
+        var artworkHint = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) }; artworkHint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+        DockPanel.SetDock(artworkHint, Dock.Top); artworkPage.Children.Add(artworkHint);
+        var artworkPreview = new System.Windows.Controls.Image { Stretch = System.Windows.Media.Stretch.Uniform, Source = cover.Source, Margin = new Thickness(10) };
+        var artworkEmpty = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20) }; artworkEmpty.SetResourceReference(TextBlock.ForegroundProperty, "TextFaint");
+        var artworkFrame = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Child = new Grid { Children = { artworkEmpty, artworkPreview } } };
+        artworkFrame.SetResourceReference(Border.BorderBrushProperty, "Border"); artworkFrame.SetResourceReference(Border.BackgroundProperty, "SurfaceAltBackground");
+        artworkPage.Children.Add(artworkFrame);
+        void UpdateArtworkPage()
         {
-            var result = ArtworkEditor.Show(window, artwork, "Album Artwork");
-            if (!result.Accepted) return;
-            artwork = result.Image; artworkChanged = true; artworkPreview.Source = null;
-            if (artwork != null) { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = new System.IO.MemoryStream(artwork); bitmap.EndInit(); bitmap.Freeze(); artworkPreview.Source = bitmap; }
-        };
-        tabs.Items.Add(new TabItem { Header = "Artwork", Content = artworkPage });
+            var multipleUnchanged = tracks.Count > 1 && !artworkChanged;
+            artworkHint.Text = tracks.Count > 1 ? $"A new image or removal applies to all {tracks.Count:N0} selected songs. Drop an image here or choose a file." : "Drop an image here or choose a file.";
+            artworkEmpty.Text = multipleUnchanged ? "Each song keeps its current artwork unless you change it here." : "No artwork";
+            artworkEmpty.Visibility = artworkPreview.Source == null ? Visibility.Visible : Visibility.Collapsed;
+            removeArtwork.IsEnabled = artwork != null || multipleUnchanged;
+        }
+        void SetArtwork(byte[]? bytes)
+        {
+            System.Windows.Media.Imaging.BitmapImage? bitmap = null;
+            if (bytes != null) { bitmap = new System.Windows.Media.Imaging.BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = new System.IO.MemoryStream(bytes); bitmap.EndInit(); bitmap.Freeze(); }
+            artwork = bytes; artworkChanged = true; artworkPreview.Source = bitmap; cover.Source = bitmap; UpdateArtworkPage();
+        }
+        void LoadArtwork(string path)
+        {
+            try
+            {
+                var info = new System.IO.FileInfo(path);
+                if (!info.Exists || info.Length > 20 * 1024 * 1024) throw new System.IO.InvalidDataException("Choose an image smaller than 20 MB.");
+                SetArtwork(System.IO.File.ReadAllBytes(path));
+            }
+            catch (Exception ex) { MessageBox.Show(window, ex.Message, "Artwork"); }
+        }
+        chooseArtwork.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Artwork images|*.jpg;*.jpeg;*.png;*.bmp;*.gif|All files|*.*" }; if (picker.ShowDialog(window) == true) LoadArtwork(picker.FileName); };
+        removeArtwork.Click += (_, _) => SetArtwork(null);
+        artworkPage.DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        artworkPage.Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files) LoadArtwork(files[0]); };
+        UpdateArtworkPage();
+        var artworkTab = new TabItem { Header = "Artwork", Content = artworkPage };
+        tabs.Items.Add(artworkTab);
+        if (openArtwork) tabs.SelectedItem = artworkTab;
         string initialLyrics = ""; var lyricsReadable = tracks.Count == 1;
         if (lyricsReadable) try { initialLyrics = WBTunes.Audio.AudioTagWriter.ReadLyrics(tracks[0].Location); } catch { lyricsReadable = false; }
         var lyricsBox = new TextBox { Text = initialLyrics, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(12), IsEnabled = lyricsReadable };
