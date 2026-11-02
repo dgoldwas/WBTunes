@@ -150,15 +150,15 @@ try
         Check(restartedTicket == persistentTicket, "Saved pairing reconnects after sharing restarts without a new code");
     }
     var convertedLibrary = new LibraryStore(Path.Combine(root, "managed-conversion.db"));
-    var conversionRoot = Path.Combine(root, "managed-conversion-media"); var conversionStaging = Path.Combine(root, "conversion-staging");
-    var managedConversion = new ManagedConversionService(convertedLibrary, conversionRoot, conversionStaging, Path.Combine(root, "conversion-journals"));
+    var conversionRoot = Path.Combine(root, "managed-conversion-media");
+    var managedConversion = new ManagedConversionService(convertedLibrary, conversionRoot, Path.Combine(root, "conversion-journals"));
     var conversionSource = new Track { Title = "Test conversion", Artist = "Track Artist", AlbumArtist = "Album Artist", Album = "Test Album", TrackNumber = 2, Location = source, Rating = 80 };
     var conversionResult = await managedConversion.ConvertAsync(conversionSource, "aac", new ConversionOptions { RateMode = "vbr", BitRateKbps = 192, Channels = 2 });
     Check(AudioTagWriter.ReadArtwork(conversionResult.Location)!.SequenceEqual(conversionCover), "Managed FLAC to AAC conversion preserves embedded artwork");
     var storedConversion = convertedLibrary.GetTrack(conversionResult.TrackId)!;
     Check(storedConversion.BitRateKbps > 0 && storedConversion.SampleRate > 0, "Managed conversion stores audio bitrate and sample rate");
     Check(storedConversion.Location.StartsWith(conversionRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(storedConversion.Location) && storedConversion.Rating == 80, "Conversion is imported directly into the managed library with metadata");
-    Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source) && conversionResult.RetainedStagingPath == null && !Directory.Exists(conversionStaging), "Managed conversion writes directly into organized media, preserves its source and avoids staging copies");
+    Check(storedConversion.Location.Contains(Path.Combine("Album Artist", "Test Album")) && File.Exists(source), "Managed conversion writes directly into organized media and preserves its source");
     foreach (var artworkFormat in new[] { "mp3", "flac", "wav", "aiff" })
     {
         var artworkOutput = await new ConversionService().ConvertAsync(source, Path.Combine(root, "artwork-" + artworkFormat), artworkFormat);

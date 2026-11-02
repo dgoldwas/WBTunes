@@ -1470,7 +1470,7 @@ public partial class MainWindow : Window
         SaveSettings();
         await RunJob("Converting audio…", async () =>
         {
-            var service = new ManagedConversionService(store, jobMediaRoot, Path.Combine(App.DataDirectory, "Conversion Staging"), Path.Combine(App.DataDirectory, "journals"));
+            var service = new ManagedConversionService(store, jobMediaRoot, Path.Combine(App.DataDirectory, "journals"));
             var converted = 0; var failedCount = 0; var completed = 0; var failed = new List<string>(); var failureLock = new object();
             var workerCount = Math.Min(2, Math.Max(1, Environment.ProcessorCount / 2));
             using var parallel = new SemaphoreSlim(workerCount, workerCount);

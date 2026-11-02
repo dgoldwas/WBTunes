@@ -3,10 +3,10 @@ using WBTunes.Core;
 
 namespace WBTunes.Audio;
 
-public sealed record ManagedConversionResult(long TrackId, string Location, string? RetainedStagingPath);
+public sealed record ManagedConversionResult(long TrackId, string Location);
 
 /// <summary>Creates converted copies directly in the organized managed folder and registers each once.</summary>
-public sealed class ManagedConversionService(LibraryStore store, string mediaRoot, string stagingRoot, string journalDirectory)
+public sealed class ManagedConversionService(LibraryStore store, string mediaRoot, string journalDirectory)
 {
     private readonly object destinationLock = new();
     private readonly HashSet<string> reservedDestinations = new(StringComparer.OrdinalIgnoreCase);
@@ -14,7 +14,6 @@ public sealed class ManagedConversionService(LibraryStore store, string mediaRoo
 
     public async Task<ManagedConversionResult> ConvertAsync(Track source, string format, ConversionOptions options, CancellationToken cancellationToken = default)
     {
-        _ = stagingRoot; // Kept in the constructor for settings/call-site compatibility; outputs no longer stage there.
         if (string.IsNullOrWhiteSpace(mediaRoot)) throw new InvalidOperationException("Choose a managed music folder in Preferences.");
         var extension = format.ToLowerInvariant() switch { "aac" or "alac" => ".m4a", "mp3" => ".mp3", "flac" => ".flac", "wav" => ".wav", "aiff" => ".aiff", _ => throw new ArgumentException("Unsupported conversion format.", nameof(format)) };
         var planTrack = new OrganizeTrack(source.Id, source.Location, source.Title, source.Artist, source.Album,
@@ -52,7 +51,7 @@ public sealed class ManagedConversionService(LibraryStore store, string mediaRoo
             try { id = store.AddTrack(copy); }
             finally { registrationGate.Release(); }
             await File.AppendAllTextAsync(journal, JsonSerializer.Serialize(new { action = "complete", utc = DateTime.UtcNow, trackId = id, output = destination }) + "\n", CancellationToken.None).ConfigureAwait(false);
-            return new(id, destination, null);
+            return new(id, destination);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
