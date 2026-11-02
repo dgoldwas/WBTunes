@@ -21,6 +21,9 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
+        // App.DataDirectory defaults to the user's real Music/WBTunes library. Never run checks there:
+        // without an explicit --data, relaunch against a disposable library and remove it afterwards.
+        if (Array.IndexOf(Environment.GetCommandLineArgs(), "--data") < 0) return RunIsolated();
         var application = new Application();
         var window = new MainWindow { ShowActivated = false, Opacity = 0, ShowInTaskbar = false };
         int exitCode = 1;
@@ -374,5 +377,23 @@ internal static class Program
         };
         application.Run(window);
         return exitCode;
+    }
+    private static int RunIsolated()
+    {
+        var dataDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes.DesktopChecks-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(dataDirectory);
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+            start.ArgumentList.Add("--data"); start.ArgumentList.Add(dataDirectory);
+            using var child = System.Diagnostics.Process.Start(start)!;
+            child.WaitForExit();
+            return child.ExitCode;
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(dataDirectory, true); }
+            catch (Exception error) { Console.Error.WriteLine($"Could not remove disposable library {dataDirectory}: {error.Message}"); }
+        }
     }
 }
