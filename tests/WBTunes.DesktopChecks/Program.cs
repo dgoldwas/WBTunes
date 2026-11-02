@@ -25,6 +25,8 @@ internal static class Program
         // without an explicit --data, relaunch against a disposable library and remove it afterwards.
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "--data") < 0) return RunIsolated();
         var application = new Application();
+        // Load the same app-wide styles the real App merges, so checks exercise them.
+        application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/WBTunes;component/Theme.xaml") });
         var window = new MainWindow { ShowActivated = false, Opacity = 0, ShowInTaskbar = false };
         int exitCode = 1;
         window.Loaded += async (_, _) =>
@@ -90,6 +92,10 @@ internal static class Program
                 darkMenu.IsChecked = true; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush darkBrush || darkBrush.Color.R > 80) throw new Exception("Dark mode palette did not apply");
                 if (Application.Current.Resources["SurfaceAltBackground"] is not SolidColorBrush darkAlternate || darkAlternate.Color == darkBrush.Color) throw new Exception("Dark mode track rows do not alternate");
+                window.IsEnabled = false; window.UpdateLayout();
+                var disabledFacet = Descendants((DependencyObject)window.FindName("FacetGrid")).OfType<ListBox>().First();
+                if (Descendants(disabledFacet).OfType<Border>().FirstOrDefault()?.Background is not SolidColorBrush disabledFacetBrush || disabledFacetBrush.Color != darkBrush.Color) throw new Exception("Column browser lists lose the dark theme while the window is disabled");
+                window.IsEnabled = true;
                 if (gripBackground.Background is not SolidColorBrush darkGrip || gripMark.Background is not SolidColorBrush darkMark || Math.Abs(darkGrip.Color.R - darkMark.Color.R) < 40) throw new Exception("Sidebar grip lacks contrast in dark mode");
                 darkMenu.IsChecked = false; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush lightBrush || lightBrush.Color.R < 220) throw new Exception("Light mode palette did not restore");
