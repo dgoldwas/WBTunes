@@ -64,20 +64,28 @@ internal static class Dialogs
         var root = new DockPanel();
         var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "SurfaceAltBackground");
         var cover = new System.Windows.Controls.Image { Width = 78, Height = 78, Margin = new Thickness(14, 12, 14, 12), Stretch = System.Windows.Media.Stretch.Uniform };
-        byte[]? artwork = null; var artworkChanged = false;
-        if (tracks.Count == 1)
+        // Selections share one artwork when every file holds identical image bytes (or none); larger selections skip the comparison.
+        const int SharedArtworkLimit = 200;
+        byte[]? artwork = null; var artworkChanged = false; var artworkVaries = tracks.Count > 1;
+        if (tracks.Count <= SharedArtworkLimit)
         {
             try
             {
-                var bytes = WBTunes.Audio.AudioTagWriter.ReadArtwork(tracks[0].Location); artwork = bytes;
-                if (bytes != null) { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = new System.IO.MemoryStream(bytes); bitmap.EndInit(); bitmap.Freeze(); cover.Source = bitmap; }
+                var first = WBTunes.Audio.AudioTagWriter.ReadArtwork(tracks[0].Location);
+                var shared = tracks.Skip(1).All(track => WBTunes.Audio.AudioTagWriter.ReadArtwork(track.Location) is var next && (first == null ? next == null : next != null && first.AsSpan().SequenceEqual(next)));
+                if (shared)
+                {
+                    artwork = first; artworkVaries = false;
+                    if (first != null) { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = new System.IO.MemoryStream(first); bitmap.EndInit(); bitmap.Freeze(); cover.Source = bitmap; }
+                }
             }
             catch { /* Artwork is optional and must not prevent editing metadata. */ }
         }
         DockPanel.SetDock(cover, Dock.Left); header.Children.Add(cover);
         var description = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         description.Children.Add(new TextBlock { Text = tracks.Count == 1 ? tracks[0].Title : $"{tracks.Count:N0} selected songs", FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (tracks.Count == 1) foreach (var line in new[] { tracks[0].Artist, tracks[0].Album }) { var text = new TextBlock { Text = line, TextTrimming = TextTrimming.CharacterEllipsis }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); description.Children.Add(text); }
+        string? Shared(Func<Track, string?> value) => tracks.Select(value).Distinct(StringComparer.Ordinal).Count() == 1 ? value(tracks[0]) : null;
+        foreach (var line in new[] { Shared(track => track.Artist), Shared(track => track.Album) }.Where(line => !string.IsNullOrEmpty(line))) { var text = new TextBlock { Text = line, TextTrimming = TextTrimming.CharacterEllipsis }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); description.Children.Add(text); }
         header.Children.Add(description); DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
         var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) }; save.Click += (_, _) => window.DialogResult = true;
@@ -163,11 +171,13 @@ internal static class Dialogs
         artworkPage.Children.Add(artworkFrame);
         void UpdateArtworkPage()
         {
-            var multipleUnchanged = tracks.Count > 1 && !artworkChanged;
+            var variesUnchanged = artworkVaries && !artworkChanged;
             artworkHint.Text = tracks.Count > 1 ? $"A new image or removal applies to all {tracks.Count:N0} selected songs. Drop an image here or choose a file." : "Drop an image here or choose a file.";
-            artworkEmpty.Text = multipleUnchanged ? "Each song keeps its current artwork unless you change it here." : "No artwork";
+            artworkEmpty.Text = !variesUnchanged ? "No artwork"
+                : tracks.Count > SharedArtworkLimit ? "Each song keeps its current artwork unless you change it here."
+                : "The selected songs have different artwork. Each keeps its own unless you change it here.";
             artworkEmpty.Visibility = artworkPreview.Source == null ? Visibility.Visible : Visibility.Collapsed;
-            removeArtwork.IsEnabled = artwork != null || multipleUnchanged;
+            removeArtwork.IsEnabled = artwork != null || variesUnchanged;
         }
         void SetArtwork(byte[]? bytes)
         {
