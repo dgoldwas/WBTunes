@@ -31,8 +31,12 @@ Get-ChildItem -LiteralPath (Join-Path $ffmpegRoot 'bin') -File | Where-Object { 
   Copy-Item -LiteralPath $_.FullName -Destination $toolsRoot -Force
 }
 Copy-Item -LiteralPath (Join-Path $ffmpegRoot 'LICENSE.txt') -Destination (Join-Path $toolsRoot 'FFmpeg-LICENSE.txt') -Force
-$versionText = (& $ffmpegExe -version 2>&1 | Select-Object -First 1) -join "`n"
-$buildConfig = (& $ffmpegExe -buildconf 2>&1 | Out-String)
+# FFmpeg writes its banner to stderr; Windows PowerShell 5.1 treats redirected stderr as errors under 'Stop'.
+$ErrorActionPreference = 'Continue'
+$versionText = (& $ffmpegExe -version 2>&1 | ForEach-Object { "$_" } | Select-Object -First 1) -join "`n"
+$buildConfig = (& $ffmpegExe -buildconf 2>&1 | ForEach-Object { "$_" } | Out-String)
+$ErrorActionPreference = 'Stop'
+if ($LASTEXITCODE -ne 0) { throw 'FFmpeg build information could not be read' }
 @(
   $versionText
   "Build source: https://github.com/BtbN/FFmpeg-Builds/tree/$ffmpegRelease"
