@@ -14,7 +14,7 @@ public sealed partial class LibraryStore
         if (string.IsNullOrWhiteSpace(item.DeviceId) || item.DeviceId.Length > 200 || string.IsNullOrWhiteSpace(item.EventId) || item.EventId.Length > 200 ||
             item.LibraryId.Length != 16 || item.TrackId.Length != 16 ||
             !item.LibraryId.All(IsUpperHex) || !item.TrackId.All(IsUpperHex) ||
-            (item.Kind != "completed_play" && item.Kind != "skip") ||
+            (item.Kind != "completed_play" && item.Kind != "skip" && item.Kind != "unmark_play") ||
             !DateTimeOffset.TryParse(item.OccurredAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var occurred) || occurred.Offset != TimeSpan.Zero)
             throw new ArgumentException("Invalid RadioStudio listening event.");
         if (!File.Exists(xmlPath) || !IsOwnExport(xmlPath, item.LibraryId))
@@ -42,7 +42,11 @@ public sealed partial class LibraryStore
         using (var update = c.CreateCommand())
         {
             update.Transaction = tx;
-            update.CommandText = "UPDATE tracks SET local_plays=local_plays+$play, skip_count=skip_count+$skip, local_last_played=CASE WHEN julianday(local_last_played) IS NULL OR julianday(local_last_played) < julianday($when) THEN $when ELSE local_last_played END WHERE id=(SELECT track_id FROM export_track_ids WHERE export_id=$track)";
+            // Marking a track unplayed withdraws one play: local plays first, then imported ones, never below zero. The last-played date is left as is.
+            if (item.Kind == "unmark_play")
+                update.CommandText = "UPDATE tracks SET local_plays=local_plays-CASE WHEN local_plays>0 THEN 1 ELSE 0 END, imported_plays=imported_plays-CASE WHEN local_plays<=0 AND imported_plays>0 THEN 1 ELSE 0 END WHERE id=(SELECT track_id FROM export_track_ids WHERE export_id=$track)";
+            else
+                update.CommandText = "UPDATE tracks SET local_plays=local_plays+$play, skip_count=skip_count+$skip, local_last_played=CASE WHEN julianday(local_last_played) IS NULL OR julianday(local_last_played) < julianday($when) THEN $when ELSE local_last_played END WHERE id=(SELECT track_id FROM export_track_ids WHERE export_id=$track)";
             update.Parameters.AddWithValue("$play", item.Kind == "completed_play" ? 1 : 0);
             update.Parameters.AddWithValue("$skip", item.Kind == "skip" ? 1 : 0);
             update.Parameters.AddWithValue("$when", occurred.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture));

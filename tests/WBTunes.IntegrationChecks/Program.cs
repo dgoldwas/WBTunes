@@ -406,6 +406,11 @@ try
     }
     xmlStore.ApplyRadioStudioEvent(xmlPath, interrupted);
     Check(xmlStore.QueryTracks(new TrackQuery { Search = "A & café" }).Single().SkipCount == 2, "Retry after publication failure does not apply the event twice");
+    var unplayed = listening with { EventId = "event-4", Kind = "unmark_play", OccurredAt = "2026-01-02T12:00:00Z" };
+    xmlStore.ApplyRadioStudioEvent(xmlPath, unplayed); xmlStore.ApplyRadioStudioEvent(xmlPath, unplayed);
+    var afterUnplayed = xmlStore.QueryTracks(new TrackQuery { Search = "A & café" }).Single();
+    Check(afterUnplayed.PlayCount == 1 && afterUnplayed.SkipCount == 2, "Marking a track unplayed withdraws one play once, even when retried");
+    xmlStore.ApplyRadioStudioEvent(xmlPath, listening with { EventId = "event-5", OccurredAt = "2026-01-02T12:00:01Z" });
     var rootKeys = document.Root!.Element("dict")!.Elements().Where(e => e.Name.LocalName == "key").Select(e => e.Value).ToArray();
     Check(rootKeys.Contains("Tracks") && rootKeys.Contains("Playlists") && rootKeys.Contains("Library Persistent ID"), "XML export is an iTunes-style property list");
     var copy = new LibraryStore(Path.Combine(root, "xml-roundtrip.db"));
