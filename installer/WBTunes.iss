@@ -1,8 +1,14 @@
-#define AppVersion "2026.11.03.01"
+#ifndef AppVersion
+  #error AppVersion must be supplied by build-installer.ps1
+#endif
+#ifndef PayloadRoot
+  #error PayloadRoot must be supplied by build-installer.ps1
+#endif
 [Setup]
 AppId={{583BB60B-66A2-4605-9DE2-5D75E7725B18}
 AppName=WBTunes
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 AppPublisher=WBTunes
 DefaultDirName={autopf}\WBTunes
 UsePreviousAppDir=no
@@ -19,7 +25,7 @@ SetupIconFile=..\src\WBTunes.Desktop\Assets\WBTunes.ico
 UninstallDisplayIcon={app}\WBTunes.exe
 CloseApplications=yes
 [Files]
-Source: "..\artifacts\WBTunes-2026.11.03.01-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{autoprograms}\WBTunes"; Filename: "{app}\WBTunes.exe"
 Name: "{autodesktop}\WBTunes"; Filename: "{app}\WBTunes.exe"; Tasks: desktopicon

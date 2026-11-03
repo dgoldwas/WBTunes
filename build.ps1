@@ -1,9 +1,15 @@
 param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-2026.11.03.01-win-x64'
-& dotnet publish (Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $publishRoot
+# The desktop project's <Version> is the only place the version is set: YYYY.MM.DD.## (release date, then the build number for that day).
+$project = Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj'
+$version = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if ($version -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{2}$') { throw "The version in $project must be YYYY.MM.DD.##; found '$version'." }
+$publishRoot = Join-Path $projectRoot "artifacts\WBTunes-$version-win-x64"
+& dotnet publish $project -c Release -r win-x64 --self-contained true -o $publishRoot
 if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
+if ((Get-Item -LiteralPath (Join-Path $publishRoot 'WBTunes.exe')).VersionInfo.ProductVersion -ne $version) { throw "The published WBTunes.exe does not report version $version." }
+Set-Content -LiteralPath (Join-Path $publishRoot 'VERSION.txt') -Value $version -NoNewline
 
 # Pinned LGPL shared Windows FFmpeg build used by WBTunes audio conversion.
 $ffmpegRelease = 'autobuild-2026-10-27-18-38'
@@ -54,7 +60,7 @@ if ($Zip) {
   # ZipFile lives in a separate assembly on Windows PowerShell 5.1, which also lacks Path.GetRelativePath.
   Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
   $entryRoot = (Resolve-Path -LiteralPath $publishRoot).Path.TrimEnd('\') + '\'
-  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-2026.11.03.01-win-x64.zip'
+  $zipPath = Join-Path $projectRoot "artifacts\WBTunes-$version-win-x64.zip"
   if (Test-Path -LiteralPath $zipPath) { throw 'Archive already exists; rename it before building another.' }
   $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
   try {

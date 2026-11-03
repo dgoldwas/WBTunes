@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.03.02 — 2026-11-03
+
+- The app now shows its full version (for example 2026.11.03.02) instead of dropping the build number.
+- The version is set once in the project; the build and installer read it from there.
+
 ## 2026.11.03.01 — 2026-11-03
 
 - Closing is faster: the final library export no longer spends about a second on each smart playlist.

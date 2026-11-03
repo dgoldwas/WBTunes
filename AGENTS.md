@@ -1,6 +1,6 @@
 When packaging a zip file always use / rather than \\ for directory structure.
 
-Starting with the next release, use `YYYY.MM.DD.##` for the app version number.
+Version numbering: `YYYY.MM.DD.##` (release date plus a two-digit build number for that day, starting at `01`), as in our other apps. Set it only in `<Version>` in `src/WBTunes.Desktop/WBTunes.Desktop.csproj` and bump it for every release build; `build.ps1` and `build-installer.ps1` read it from there and check that the published executable reports it. `build-installer.ps1 -Install` installs the result through a UAC prompt and refuses while WBTunes is running.
 
 ## Agent skills
 

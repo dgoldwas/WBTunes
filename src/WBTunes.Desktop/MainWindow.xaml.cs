@@ -140,7 +140,8 @@ public partial class MainWindow : Window
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
         LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName);
         ViewTitle.Text = settings.LibraryName;
-        VersionLabel.Text = $"WBTunes {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}";
+        // The informational version keeps the zero-padded YYYY.MM.DD.## form; Assembly.Version would show 2026.11.3.1.
+        VersionLabel.Text = $"WBTunes {System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)?.InformationalVersion}";
         VolumeBar.Value = settings.Volume; UpdateMute();
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
