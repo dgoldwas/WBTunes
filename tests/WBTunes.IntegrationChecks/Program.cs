@@ -380,6 +380,9 @@ try
     var exportedFolder = playlistDicts.Single(x => PlistValue(x, "Name") == "Folder");
     var exportedChild = playlistDicts.Single(x => PlistValue(x, "Name") == "Ordered");
     Check(PlistValue(exportedChild, "Parent Persistent ID") == PlistValue(exportedFolder, "Playlist Persistent ID"), "Folder parent uses the persistent export mapping");
+    var exportedDynamic = playlistDicts.Single(x => PlistValue(x, "Name") == "Dynamic");
+    var dynamicItems = exportedDynamic.Elements().First(x => x.Name.LocalName == "key" && x.Value == "Playlist Items").ElementsAfterSelf().First().Elements("dict").Select(x => long.Parse(PlistValue(x, "Track ID"))).ToArray();
+    Check(dynamicItems.SequenceEqual(xmlStore.QueryTracks(new TrackQuery { RuleArtist = "Artist" }).Select(t => t.Id)), "Smart playlist exports keep the library's sort order");
     var libraryId = PlistValue(document.Root!.Element("dict")!, "Library Persistent ID");
     var eventTrack = trackDict.Elements("dict").Single(x => PlistValue(x, "Name") == "A & café");
     var listening = new RadioStudioEvent("device-1", "event-1", libraryId, PlistValue(eventTrack, "Persistent ID"), "completed_play", "2026-01-01T12:00:00Z");
