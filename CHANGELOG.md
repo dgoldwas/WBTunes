@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.11.03.01 — 2026-11-03
+
+- Closing is faster: the final library export no longer spends about a second on each smart playlist.
+- Smart playlists imported from iTunes with "limit to … selected by random" now work live and pick new songs each time they're opened; limits can also be set in the smart playlist editor.
+- The smart playlist editor uses a date picker, takes "in the last" periods in weeks, days or hours, and suggests values from the library.
+- Built-in iTunes playlists (Music, Audiobooks, Downloaded) keep their imported songs; folders and built-ins explain why they have no rules to edit.
+
 ## 0.3.68 — 2026-11-02
 
 - Refreshed interface: roomier playlist sidebar with icons and folder chevrons, a cleaner player bar with search placeholder and field picker, one toolbar with a More menu, and a single status bar.

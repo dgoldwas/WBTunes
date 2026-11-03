@@ -1,7 +1,7 @@
 param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-0.3.68-win-x64'
+$publishRoot = Join-Path $projectRoot 'artifacts\WBTunes-2026.11.03.01-win-x64'
 & dotnet publish (Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $publishRoot
 if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
 
@@ -54,7 +54,7 @@ if ($Zip) {
   # ZipFile lives in a separate assembly on Windows PowerShell 5.1, which also lacks Path.GetRelativePath.
   Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
   $entryRoot = (Resolve-Path -LiteralPath $publishRoot).Path.TrimEnd('\') + '\'
-  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-0.3.68-win-x64.zip'
+  $zipPath = Join-Path $projectRoot 'artifacts\WBTunes-2026.11.03.01-win-x64.zip'
   if (Test-Path -LiteralPath $zipPath) { throw 'Archive already exists; rename it before building another.' }
   $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
   try {
