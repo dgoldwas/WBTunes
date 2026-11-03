@@ -158,7 +158,9 @@ public sealed partial class LibraryStore
                             continue;
                         }
                         string smartJson = "";
-                        if (metadata.ContainsKey("Smart Info") || metadata.ContainsKey("Smart Criteria"))
+                        // iTunes built-in playlists (Music, Audiobooks, Downloaded) define the media-kind rules, so they keep their saved membership.
+                        if (metadata.ContainsKey("Distinguished Kind")) log.WriteLine($"Built-in iTunes playlist kept as saved membership: {Text(metadata, "Name")}");
+                        else if (metadata.ContainsKey("Smart Info") || metadata.ContainsKey("Smart Criteria"))
                         {
                             if (ITunesSmartRules.TryDecode(Text(metadata, "Smart Info"), Text(metadata, "Smart Criteria"), out var smartQuery, out var reason, libraryId))
                                 smartJson = JsonSerializer.Serialize(smartQuery);

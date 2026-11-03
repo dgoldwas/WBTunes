@@ -12,22 +12,29 @@ internal sealed class SmartPlaylistEditor : Window
     private readonly TrackQuery query;
     private readonly IReadOnlyList<Playlist> playlistOptions;
     private readonly StackPanel root = new();
+    private readonly Func<string, IReadOnlyList<string>> suggestions;
     public string PlaylistName => name.Text.Trim();
     public TrackQuery Query => query;
 
-    public SmartPlaylistEditor(Window owner, string title, string playlistName, TrackQuery existing, IReadOnlyList<Playlist> playlists)
+    public SmartPlaylistEditor(Window owner, string title, string playlistName, TrackQuery existing, IReadOnlyList<Playlist> playlists, Func<string, IReadOnlyList<string>> suggestions)
     {
         Owner = owner; Title = title; Width = 850; Height = 600; MinWidth = 680; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        query = existing; playlistOptions = playlists.Where(p => !p.IsFolder && !p.IsSmart).ToArray(); query.RuleGroup ??= new SmartRuleGroup();
+        this.suggestions = suggestions; query = existing; playlistOptions = playlists.Where(p => !p.IsFolder).ToArray(); query.RuleGroup ??= new SmartRuleGroup();
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); panel.Children.Add(top);
         top.Children.Add(new TextBlock { Text = "Playlist name", Margin = new Thickness(0, 0, 0, 4) }); name.Text = playlistName; top.Children.Add(name);
-        top.Children.Add(new TextBlock { Text = "Match rules below. Groups can match all or any rules. Dates use YYYY-MM-DD; relative dates use seconds.", Margin = new Thickness(0, 12, 0, 8), TextWrapping = TextWrapping.Wrap });
+        top.Children.Add(new TextBlock { Text = "Match rules below. Groups can match all or any rules.", Margin = new Thickness(0, 12, 0, 8), TextWrapping = TextWrapping.Wrap });
+        top.Children.Add(BuildLimit());
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Bottom); panel.Children.Add(buttons);
         var cancel = new Button { Content = "Cancel", Width = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true }; buttons.Children.Add(cancel);
         var save = new Button { Content = "Save", Width = 90, IsDefault = true }; buttons.Children.Add(save);
-        save.Click += (_, _) => { if (PlaylistName.Length == 0) { MessageBox.Show(this, "Enter a playlist name."); return; } if (!ValidateGroup(query.RuleGroup!)) return; DialogResult = true; };
+        save.Click += (_, _) =>
+        {
+            if (PlaylistName.Length == 0) { MessageBox.Show(this, "Enter a playlist name."); return; }
+            if (query.SelectionLimit is { Value: <= 0 }) { MessageBox.Show(this, "Enter a limit greater than zero."); return; }
+            if (!ValidateGroup(query.RuleGroup!)) return; DialogResult = true;
+        };
         panel.Children.Add(new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
         Render();
     }
@@ -63,24 +70,100 @@ internal sealed class SmartPlaylistEditor : Window
         foreach (var rule in group.Rules.ToArray())
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) }; body.Children.Add(row);
-            var field = new ComboBox { ItemsSource = Fields, SelectedItem = rule.Field, Width = 135 }; row.Children.Add(field);
-            field.SelectionChanged += (_, _) => { rule.Field = (string)field.SelectedItem; Render(); };
-            var op = new ComboBox { ItemsSource = Operators, SelectedItem = rule.Operator, Width = 135, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(op);
-            op.SelectionChanged += (_, _) => rule.Operator = (string)op.SelectedItem;
+            var field = new ComboBox { ItemsSource = Fields.Select(x => new { Value = x, Label = Label(x) }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Field, Width = 135 }; row.Children.Add(field);
+            field.SelectionChanged += (_, _) => { rule.Field = (string)field.SelectedValue; rule.Operator = AllowedOperators(rule.Field)[0]; Render(); };
+            var op = new ComboBox { ItemsSource = AllowedOperators(rule.Field).Select(x => new { Value = x, Label = Label(x) }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Operator, Width = 135, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(op);
+            op.SelectionChanged += (_, _) =>
+            {
+                var wasRelative = rule.Operator is "withinLast" or "notWithinLast"; var wasDate = rule.Operator is "isAfter" or "isBefore";
+                rule.Operator = (string)op.SelectedValue;
+                // The value control differs between absolute and relative dates, and their values don't carry over.
+                if ((rule.Operator is "withinLast" or "notWithinLast") != wasRelative || (rule.Operator is "isAfter" or "isBefore") != wasDate) { rule.Value = ""; Render(); }
+                else if (wasDate && ParseDay(rule.Value) is { } day) rule.Value = DateValue(day, rule.Operator);
+            };
             if (rule.Field == "Playlist")
             {
                 var picker = new ComboBox { ItemsSource = playlistOptions, DisplayMemberPath = "Name", Width = 190, Margin = new Thickness(5, 0, 0, 0), SelectedItem = playlistOptions.FirstOrDefault(p => p.LibraryId == rule.SourceLibraryId && p.PersistentId == rule.Value) };
                 picker.SelectionChanged += (_, _) => { if (picker.SelectedItem is Playlist p) { rule.SourceLibraryId = p.LibraryId; rule.Value = p.PersistentId; } }; row.Children.Add(picker);
             }
+            else if (rule.Operator is "isAfter" or "isBefore")
+                row.Children.Add(BuildDate(rule));
+            else if (rule.Operator is "withinLast" or "notWithinLast")
+                row.Children.Add(BuildRelativeDate(rule));
             else
             {
-                var value = new TextBox { Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(value); value.TextChanged += (_, _) => rule.Value = value.Text;
+                if (new[] { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Year" }.Contains(rule.Field))
+                {
+                    var value = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, ItemsSource = suggestions(rule.Field).Where(x => !string.IsNullOrWhiteSpace(x) && x != "Unknown"), Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+                    value.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => rule.Value = value.Text));
+                    value.SelectionChanged += (_, _) => { if (value.SelectedItem is string selected) rule.Value = selected; };
+                    row.Children.Add(value);
+                }
+                else
+                {
+                    var value = new TextBox { Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(value); value.TextChanged += (_, _) => rule.Value = value.Text;
+                }
             }
             AddButton(row, "−", () => { group.Rules.Remove(rule); Render(); });
         }
         foreach (var child in group.Groups.ToArray()) body.Children.Add(BuildGroup(child, group));
         return box;
     }
+    private UIElement BuildLimit()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        var limit = query.SelectionLimit ?? new SmartLimit();
+        var enabled = new CheckBox { Content = "Limit to", IsChecked = query.SelectionLimit != null, VerticalAlignment = VerticalAlignment.Center }; row.Children.Add(enabled);
+        var amount = new TextBox { Text = limit.Value.ToString(System.Globalization.CultureInfo.CurrentCulture), Width = 60, Margin = new Thickness(6, 0, 0, 0) }; row.Children.Add(amount);
+        var unit = new ComboBox { ItemsSource = SmartLimit.Units, SelectedItem = limit.Unit, Width = 80, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(unit);
+        row.Children.Add(new TextBlock { Text = "chosen at random (a new selection each time it's opened)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
+        void Update()
+        {
+            amount.IsEnabled = unit.IsEnabled = enabled.IsChecked == true;
+            limit.Value = long.TryParse(amount.Text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out var value) ? value : 0;
+            limit.Unit = (string)unit.SelectedItem;
+            query.SelectionLimit = enabled.IsChecked == true ? limit : null;
+        }
+        enabled.Click += (_, _) => Update(); amount.TextChanged += (_, _) => Update(); unit.SelectionChanged += (_, _) => Update();
+        Update();
+        return row;
+    }
+    // iTunes stores "is after D" as the end of day D and "is before D" as its start, so the chosen day itself is excluded.
+    private static DateTime? ParseDay(string value) => DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var date) ? date.UtcDateTime.Date : null;
+    private static string DateValue(DateTime day, string op) =>
+        new DateTimeOffset(DateTime.SpecifyKind(op == "isAfter" ? day.AddDays(1).AddSeconds(-1) : day, DateTimeKind.Utc)).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+    private static UIElement BuildDate(SmartRule rule)
+    {
+        var picker = new DatePicker { SelectedDate = ParseDay(rule.Value), Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+        picker.SelectedDateChanged += (_, _) => rule.Value = picker.SelectedDate is { } day ? DateValue(day.Date, rule.Operator) : "";
+        return picker;
+    }
+    private static readonly (string Label, long Seconds)[] RelativeUnits = { ("weeks", 604_800), ("days", 86_400), ("hours", 3_600), ("minutes", 60), ("seconds", 1) };
+    private static UIElement BuildRelativeDate(SmartRule rule)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        long.TryParse(rule.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var seconds);
+        // Show the largest unit that represents the stored number of seconds exactly.
+        var initial = seconds > 0 ? RelativeUnits.First(u => seconds % u.Seconds == 0) : RelativeUnits[1];
+        var amount = new TextBox { Text = seconds > 0 ? (seconds / initial.Seconds).ToString(System.Globalization.CultureInfo.CurrentCulture) : "", Width = 80, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(amount);
+        var unit = new ComboBox { ItemsSource = RelativeUnits.Select(u => u.Label), SelectedItem = initial.Label, Width = 105, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(unit);
+        void Update() => rule.Value = long.TryParse(amount.Text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out var count) && count >= 0
+            ? (count * RelativeUnits.First(u => u.Label == (string)unit.SelectedItem).Seconds).ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+        amount.TextChanged += (_, _) => Update(); unit.SelectionChanged += (_, _) => Update();
+        return row;
+    }
+    private static string[] AllowedOperators(string field) => field switch
+    {
+        "DateAdded" or "LastPlayed" => new[] { "isAfter", "isBefore", "withinLast", "notWithinLast" },
+        "Playlist" or "MediaKind" => new[] { "is", "isNot" },
+        "Year" or "Rating" or "PlayCount" or "SkipCount" or "DurationMs" or "FileSizeBytes" or "TrackNumber" or "DiscNumber" or "BitRate" or "SampleRate" or "BPM" or "Compilation" => new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" },
+        _ => new[] { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith" }
+    };
+    private static string Label(string value) => value switch
+    {
+        "DurationMs" => "Duration (ms)", "FileSizeBytes" => "File size (bytes)", "BPM" => "BPM",
+        _ => System.Text.RegularExpressions.Regex.Replace(value, "(?<!^)([A-Z])", " $1").ToLowerInvariant()
+    };
     private static void AddButton(Panel panel, string label, Action action)
     {
         var button = new Button { Content = label, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(6, 2, 6, 2) }; button.Click += (_, _) => action(); panel.Children.Add(button);

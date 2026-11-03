@@ -1,5 +1,7 @@
 When packaging a zip file always use / rather than \\ for directory structure.
 
+Starting with the next release, use `YYYY.MM.DD.##` for the app version number.
+
 ## Agent skills
 
 ### Issue tracker

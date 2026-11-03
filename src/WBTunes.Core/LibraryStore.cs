@@ -8,6 +8,9 @@ namespace WBTunes.Core;
 public sealed partial class LibraryStore
 {
     private readonly string connectionString;
+    private long shuffleSeed = Random.Shared.NextInt64();
+    /// <summary>Picks a new random selection for smart playlists limited by random selection.</summary>
+    public void ReshuffleSmartLimits() => Interlocked.Exchange(ref shuffleSeed, Random.Shared.NextInt64());
     private const string BitRateSql = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Bit Rate\"') AS INTEGER),0) ELSE 0 END";
     private const string SampleRateSql = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Sample Rate\"') AS INTEGER),0) ELSE 0 END";
     private static readonly Dictionary<string, string> Fields = new(StringComparer.OrdinalIgnoreCase)
@@ -253,6 +256,14 @@ public sealed partial class LibraryStore
             };
         }, isDeterministic: true);
         c.CreateFunction<string?, string?, bool>("wbtunes_contains", (value, term) => !string.IsNullOrEmpty(value) && !string.IsNullOrEmpty(term) && compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0, isDeterministic: true);
+        // A stable shuffle for this connection, so a count and its page of results agree on the same random selection.
+        var seed = Interlocked.Read(ref shuffleSeed);
+        c.CreateFunction<long, long>("wbtunes_shuffle", id =>
+        {
+            var x = unchecked((ulong)(id ^ seed) + 0x9E3779B97F4A7C15UL);
+            x = unchecked((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9UL); x = unchecked((x ^ (x >> 27)) * 0x94D049BB133111EBUL);
+            return unchecked((long)(x ^ (x >> 31)));
+        }, isDeterministic: true);
         using var cmd = c.CreateCommand();
         // A larger page cache, memory-mapped reads and in-memory temp storage speed up the full-library scans behind totals and browser lists.
         cmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=60000; PRAGMA cache_size=-32768; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;";
@@ -447,7 +458,22 @@ public sealed partial class LibraryStore
         }
         if (q.RequiredRule != null)
             clauses.Add("(" + Filter(q.RequiredRule, cmd, prefix + "smart_", referencePath) + ")");
-        return string.Join(" AND ", clauses);
+        var where = string.Join(" AND ", clauses);
+        if (q.SelectionLimit is { } limit)
+        {
+            // Like iTunes, take matching tracks in random order until the next one would pass the limit.
+            if (q.PlaylistId.HasValue || limit.Selection != "random" || limit.Value <= 0) throw new InvalidDataException("Unsupported smart playlist limit.");
+            var (measure, scale) = limit.Unit switch
+            {
+                "items" => ("1", 1L), "minutes" => ("t.duration_ms", 60_000L), "hours" => ("t.duration_ms", 3_600_000L),
+                "MB" => ("t.file_size_bytes", 1L << 20), "GB" => ("t.file_size_bytes", 1L << 30),
+                _ => throw new InvalidDataException("Unsupported smart playlist limit unit.")
+            };
+            var parameter = $"${prefix}limit";
+            cmd.Parameters.AddWithValue(parameter, checked(limit.Value * scale));
+            where = $"t.id IN (SELECT id FROM (SELECT t.id AS id, sum({measure}) OVER (ORDER BY wbtunes_shuffle(t.id), t.id ROWS UNBOUNDED PRECEDING) AS running FROM tracks t WHERE {where}) WHERE running <= {parameter})";
+        }
+        return where;
     }
     private static string CompileSmartGroup(SmartRuleGroup group, SqliteCommand cmd, string prefix, ref int index, int depth, HashSet<string> referencePath)
     {
@@ -758,7 +784,7 @@ public sealed partial class LibraryStore
     }
     public IReadOnlyList<string> GetFacets(string field, TrackQuery? query = null, CancellationToken cancellationToken = default)
     {
-        if (!Fields.TryGetValue(field, out var col) || !new[] { "artist", "album", "genre", "composer", "grouping_name", "album_artist", "year", "rating", "kind", "track_number", "disc_number", "date_added", "skip_count", "compilation", "enabled", "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))", "(t.imported_plays+t.local_plays)" }.Contains(col))
+        if (!Fields.TryGetValue(field, out var col) || !new[] { "title", "artist", "album", "genre", "composer", "grouping_name", "album_artist", "year", "rating", "kind", "track_number", "disc_number", "date_added", "skip_count", "compilation", "enabled", "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))", "(t.imported_plays+t.local_plays)" }.Contains(col))
             throw new ArgumentException("Unsupported browser field", nameof(field));
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested(); using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
@@ -993,7 +1019,8 @@ public sealed partial class LibraryStore
                     IsSmart = N(r, "is_smart") != 0,
                     IsImported = S(r, "library_id") != "local",
                     Count = N(r, "item_count"),
-                    SmartRulesJson = S(r, "smart_rules_json")
+                    SmartRulesJson = S(r, "smart_rules_json"),
+                    RawMetadata = S(r, "raw_metadata")
                 });
         foreach (var playlist in list.Where(x => x.SmartRulesJson != ""))
             playlist.Count = CountTracks(new()
@@ -1031,7 +1058,7 @@ public sealed partial class LibraryStore
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A smart playlist needs a name.", nameof(name));
         rule.PlaylistId = null;
         using var c = Open(); using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE playlists SET name=$name,smart_rules_json=$json,locally_edited=1 WHERE id=$id AND is_smart=1 AND smart_rules_json<>''";
+        cmd.CommandText = "UPDATE playlists SET name=$name,smart_rules_json=$json,locally_edited=1 WHERE id=$id AND is_smart=1";
         cmd.Parameters.AddWithValue("$name", name.Trim()); cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(rule)); cmd.Parameters.AddWithValue("$id", id);
         if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("This playlist does not contain editable WBTunes smart rules.");
     }
@@ -1147,10 +1174,7 @@ public sealed partial class LibraryStore
             cmd.Parameters["$t"].Value = id;
             cmd.ExecuteNonQuery();
         }
-        cmd.Parameters.Clear();
-        cmd.CommandText = "UPDATE playlists SET locally_edited=1 WHERE id=$p";
-        cmd.Parameters.AddWithValue("$p", playlistId);
-        cmd.ExecuteNonQuery();
+        RenumberPlaylist(cmd, playlistId);
         tx.Commit();
     }
     public void RemovePlaylistPositions(long playlistId, IEnumerable<long> positions)
@@ -1170,11 +1194,21 @@ public sealed partial class LibraryStore
             cmd.Parameters["$position"].Value = position;
             cmd.ExecuteNonQuery();
         }
-        cmd.Parameters.Clear();
-        cmd.CommandText = "UPDATE playlists SET locally_edited=1 WHERE id=$p";
-        cmd.Parameters.AddWithValue("$p", playlistId);
-        cmd.ExecuteNonQuery();
+        RenumberPlaylist(cmd, playlistId);
         tx.Commit();
+    }
+    private static void RenumberPlaylist(SqliteCommand cmd, long playlistId)
+    {
+        cmd.Parameters.Clear();
+        cmd.Parameters.AddWithValue("$p", playlistId);
+        cmd.CommandText = """
+        CREATE TEMP TABLE playlist_renumber AS SELECT position, row_number() OVER (ORDER BY position)-1 AS new_position FROM playlist_items WHERE playlist_id=$p;
+        UPDATE playlist_items SET position=-position-1 WHERE playlist_id=$p;
+        UPDATE playlist_items SET position=(SELECT new_position FROM playlist_renumber WHERE position=-playlist_items.position-1) WHERE playlist_id=$p;
+        DROP TABLE playlist_renumber;
+        UPDATE playlists SET locally_edited=1 WHERE id=$p;
+        """;
+        cmd.ExecuteNonQuery();
     }
     public void MovePlaylistItem(long playlistId, long position, int delta)
     {

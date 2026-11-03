@@ -15,9 +15,18 @@ public static class ITunesSmartRules
             var info = Convert.FromBase64String(infoBase64);
             var data = Convert.FromBase64String(criteriaBase64);
             if (info.Length < 14 || data.Length < 140 || Encoding.ASCII.GetString(data, 0, 4) != "SLst") throw new InvalidDataException("Invalid smart playlist data.");
-            if (info[2] != 0) throw new InvalidDataException("Playlist limits are not supported yet.");
             if (info[0] == 0) throw new InvalidDataException("Live updating is disabled in iTunes.");
             var q = new TrackQuery();
+            if (info[2] != 0)
+            {
+                // Bytes 3, 4-7 and 8-11 hold the limit unit, selection method and amount. iTunes defaults new playlists
+                // to "25 items selected by random", which is how selection method 2 is identified as random.
+                var unit = info[3] switch { 1 => "minutes", 2 => "MB", 3 => "items", 4 => "hours", 5 => "GB", _ => throw new InvalidDataException($"Unsupported iTunes limit unit {info[3]}.") };
+                if (ReadUInt(info, 4) != 2) throw new InvalidDataException("Only limits selected by random are supported.");
+                var amount = ReadUInt(info, 8);
+                if (amount == 0) throw new InvalidDataException("Invalid smart playlist limit.");
+                q.SelectionLimit = new SmartLimit { Unit = unit, Value = amount };
+            }
             if (info[12] != 0) q.EnabledStates.Add(1);
             if (info[1] != 0)
             {

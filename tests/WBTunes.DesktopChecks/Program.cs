@@ -240,9 +240,15 @@ internal static class Program
                 preview.Dispose(); if (previewPopup.IsOpen) throw new Exception("Drag preview was not closed");
                 Console.WriteLine("PASS Track drag preview shows the selection count and closes cleanly");
                 var editorType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.SmartPlaylistEditor")!;
-                var smartQuery = new TrackQuery();
-                var editor = (Window)Activator.CreateInstance(editorType, window, "Test rules", "Test", smartQuery, Array.Empty<Playlist>())!;
+                var smartQuery = new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "DateAdded", Operator = "withinLast", Value = "1209600" } } } };
+                var editor = (Window)Activator.CreateInstance(editorType, window, "Test rules", "Test", smartQuery, Array.Empty<Playlist>(), (Func<string, IReadOnlyList<string>>)(_ => Array.Empty<string>()))!;
                 editor.ShowActivated = false; editor.Opacity = 0; editor.ShowInTaskbar = false; editor.Show(); editor.UpdateLayout();
+                if (!Descendants(editor).OfType<TextBox>().Any(x => x.Text == "2") || !Descendants(editor).OfType<ComboBox>().Any(x => Equals(x.SelectedItem, "weeks")))
+                    throw new Exception("Relative date was not shown in weeks");
+                var limitBox = Descendants(editor).OfType<CheckBox>().First(x => Equals(x.Content, "Limit to"));
+                limitBox.IsChecked = true; limitBox.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                if (smartQuery.SelectionLimit is not { Unit: "items", Value: 25 }) throw new Exception("Limit option did not apply");
+                Console.WriteLine("PASS Smart playlist editor shows relative dates in plain units and edits random limits");
                 var addGroup = Descendants(editor).OfType<Button>().First(x => Equals(x.Content, "+ Group"));
                 addGroup.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); editor.UpdateLayout();
                 if (smartQuery.RuleGroup?.Groups.Count != 1) throw new Exception("Nested smart rule group was not added");

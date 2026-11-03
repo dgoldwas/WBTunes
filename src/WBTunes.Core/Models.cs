@@ -91,9 +91,19 @@ public sealed class SmartRule
     public string SourceLibraryId { get; set; } = "";
 }
 
+/// <summary>An iTunes-style "limit to" option. Only random selection is supported; it changes when the store reshuffles.</summary>
+public sealed class SmartLimit
+{
+    public static readonly string[] Units = { "items", "minutes", "hours", "MB", "GB" };
+    public string Unit { get; set; } = "items";
+    public long Value { get; set; } = 25;
+    public string Selection { get; set; } = "random";
+}
+
 public sealed class TrackQuery
 {
     public SmartRuleGroup? RuleGroup { get; set; }
+    public SmartLimit? SelectionLimit { get; set; }
     public string Search { get; set; } = "";
     public string SearchField { get; set; } = "All";
     public string? RuleTitle { get; set; }
@@ -212,6 +222,7 @@ public sealed class Playlist
         get; set;
     }
     public string SmartRulesJson { get; set; } = "";
+    public string RawMetadata { get; set; } = "";
     public string SmartQueryJson
     {
         get => SmartRulesJson; set => SmartRulesJson = value;

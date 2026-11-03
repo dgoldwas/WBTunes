@@ -248,6 +248,34 @@ try
     smartCriteria[139] = 0xff;
     Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(smartCriteria), out _, out var unsupportedReason) && unsupportedReason.Contains("0xFF"),
           "Unsupported iTunes rules fail closed with a specific reason");
+    var limitInfo = (byte[])smartInfo.Clone(); limitInfo[2] = 1; limitInfo[3] = 4;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(limitInfo.AsSpan(4, 4), 2); System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(limitInfo.AsSpan(8, 4), 10);
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(limitInfo), Convert.ToBase64String(dateCriteria), out var limitQuery, out _) &&
+          limitQuery?.SelectionLimit is { Unit: "hours", Value: 10, Selection: "random" }, "iTunes random limits decode with their unit and amount");
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(limitInfo.AsSpan(4, 4), 5);
+    Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(limitInfo), Convert.ToBase64String(dateCriteria), out _, out var limitReason) && limitReason.Contains("random"),
+          "Limits selected by anything other than random stay snapshots");
+    var builtInPath = Path.Combine(folder, "built-in.xml");
+    File.WriteAllText(builtInPath, File.ReadAllText(liveImportPath).Replace("<string>S</string><key>Smart Info</key>", "<string>S</string><key>Distinguished Kind</key><integer>4</integer><key>Smart Info</key>"));
+    var builtInStore = new LibraryStore(Path.Combine(folder, "built-in.db")); builtInStore.ImportXml(builtInPath);
+    var builtIn = builtInStore.GetPlaylists().Single(x => x.PersistentId == "S");
+    Check(builtIn.IsSmart && builtIn.SmartRulesJson == "" && builtInStore.CountTracks(new() { PlaylistId = builtIn.Id }) == 1, "Built-in iTunes playlists keep their saved membership");
+    var limitStore = new LibraryStore(Path.Combine(folder, "limits.db"));
+    for (var i = 0; i < 10; i++) limitStore.AddTrack(new Track { Title = $"Limit {i}", Location = Path.Combine(folder, $"limit-{i}.mp3"), DurationMs = 60_000 });
+    var byItems = limitStore.CreateSmartPlaylist("Three at random", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 3 } });
+    var byTime = limitStore.CreateSmartPlaylist("Five minutes at random", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "minutes", Value = 5 }, RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Title", Operator = "startsWith", Value = "Limit" } } } });
+    var picked = limitStore.QueryTracks(new() { PlaylistId = byItems }).Select(t => t.Id).OrderBy(x => x).ToArray();
+    Check(picked.Length == 3 && limitStore.CountTracks(new() { PlaylistId = byItems }) == 3 && limitStore.QueryTracks(new() { PlaylistId = byItems }).Select(t => t.Id).OrderBy(x => x).SequenceEqual(picked),
+          "Item limits pick a consistent random selection until reshuffled");
+    Check(limitStore.GetSummary(new() { PlaylistId = byTime }).DurationMs == 300_000, "Time limits fill the playlist up to the limit");
+    Check(limitStore.CountTracks(new() { PlaylistId = byItems, Search = "Limit 1", SearchField = "Title" }) <= 1, "Browser filters narrow a limited selection rather than refilling it");
+    var reshuffled = false;
+    for (var attempt = 0; attempt < 20 && !reshuffled; attempt++)
+    {
+        limitStore.ReshuffleSmartLimits();
+        reshuffled = !limitStore.QueryTracks(new() { PlaylistId = byItems }).Select(t => t.Id).OrderBy(x => x).SequenceEqual(picked);
+    }
+    Check(reshuffled, "Reshuffling picks a new random selection");
     var nestedCriteria = new byte[331 + 53 + 6]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(nestedCriteria, 0);
     nestedCriteria[11] = 1; nestedCriteria[139] = 0; nestedCriteria[139 + 64] = 1; nestedCriteria[139 + 68] = 1;
     nestedCriteria[331] = 0x04; nestedCriteria[332] = 1; nestedCriteria[335] = 2;
@@ -309,6 +337,7 @@ try
         PlaylistId = reorder,
         SortBy = "PlaylistOrder"
     }).First().PlaylistPosition == 0, "Removing one occurrence preserves its duplicate");
+    Check(store.QueryTracks(new() { PlaylistId = reorder, SortBy = "PlaylistOrder" }).Select(t => t.PlaylistPosition).SequenceEqual(new long?[] { 0, 1 }), "Removing an occurrence closes playlist position gaps");
     var folderId = store.CreateFolder("New folder");
     Check(store.GetPlaylists().Single(x => x.Id == folderId).IsFolder, "Native playlist folders persist");
     var added = store.AddTrack(new()

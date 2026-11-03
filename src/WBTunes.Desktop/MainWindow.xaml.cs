@@ -493,6 +493,8 @@ public partial class MainWindow : Window
         {
             if (p.IsFolder)
                 return;
+            // Playlists limited by random selection pick new songs each time they are opened.
+            if (p.SmartQueryJson.Contains("\"SelectionLimit\":{", StringComparison.Ordinal)) store.ReshuffleSmartLimits();
             RememberViewSort();
             playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear();
             ViewTitle.Text = p.Name;
@@ -986,7 +988,7 @@ public partial class MainWindow : Window
     async void NewSmart_Click(object sender, RoutedEventArgs e)
     {
         var q = new TrackQuery();
-        var editor = new SmartPlaylistEditor(this, "New smart playlist", "New smart playlist", q, playlists);
+        var editor = new SmartPlaylistEditor(this, "New smart playlist", "New smart playlist", q, playlists, field => store.GetFacets(field));
         if (editor.ShowDialog() != true) return;
         await Task.Run(() => store.CreateSmartPlaylist(editor.PlaylistName, editor.Query));
         await ReloadPlaylistsAsync();
@@ -1047,14 +1049,36 @@ public partial class MainWindow : Window
     async void EditSmart_Click(object sender, RoutedEventArgs e)
     {
         if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist { IsSmart: true } playlist) return;
+        if (playlist.IsFolder) { ShowNotice("Folders show the songs in the playlists they contain, so they don't have smart rules to edit."); return; }
+        TrackQuery rule;
         if (string.IsNullOrWhiteSpace(playlist.SmartQueryJson))
         {
-            ShowNotice("This imported iTunes smart playlist is a saved-membership snapshot. Its original rules are preserved, but cannot be edited as live WBTunes rules.");
+            using var metadata = JsonDocument.Parse(playlist.RawMetadata);
+            var root = metadata.RootElement;
+            if (root.TryGetProperty("Distinguished Kind", out _))
+            {
+                ShowNotice($"“{playlist.Name}” is a built-in iTunes playlist. WBTunes keeps the songs it had in iTunes, and its rules can't be edited.");
+                return;
+            }
+            var info = root.TryGetProperty("Smart Info", out var i) ? i.GetString() ?? "" : "";
+            var criteria = root.TryGetProperty("Smart Criteria", out var c) ? c.GetString() ?? "" : "";
+            if (!ITunesSmartRules.TryDecode(info, criteria, out var decoded, out var reason, playlist.LibraryId) || decoded == null)
+            {
+                ShowNotice($"This iTunes playlist still uses saved membership because its rules cannot be converted: {reason}");
+                return;
+            }
+            rule = decoded;
+        }
+        else rule = JsonSerializer.Deserialize<TrackQuery>(playlist.SmartQueryJson) ?? new();
+        var editor = new SmartPlaylistEditor(this, "Edit smart playlist", playlist.Name, rule, playlists, field => store.GetFacets(field));
+        if (editor.ShowDialog() != true) return;
+        bool ReferencesAvailable(SmartRuleGroup group) => group.Rules.Where(r => r.Field == "Playlist").All(r =>
+            playlists.Any(p => p.Id != playlist.Id && p.LibraryId == r.SourceLibraryId && p.PersistentId == r.Value && (!p.IsSmart || !string.IsNullOrWhiteSpace(p.SmartQueryJson)))) && group.Groups.All(ReferencesAvailable);
+        if (editor.Query.RuleGroup != null && !ReferencesAvailable(editor.Query.RuleGroup))
+        {
+            ShowNotice("A referenced playlist is missing or is still an iTunes snapshot. Its rules must be supported before this playlist can be saved as a live smart playlist.");
             return;
         }
-        var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.SmartQueryJson) ?? new();
-        var editor = new SmartPlaylistEditor(this, "Edit smart playlist", playlist.Name, rule, playlists);
-        if (editor.ShowDialog() != true) return;
         await Task.Run(() => store.UpdateSmartPlaylist(playlist.Id, editor.PlaylistName, editor.Query));
         await ReloadPlaylistsAsync();
         await RefreshAsync();
