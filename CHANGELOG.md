@@ -1,5 +1,13 @@
 # Update log
 
+## 2026.11.04.03 — 2026-11-04
+
+- F2 now edits the selected song in the song list.
+- Pressing Enter while editing in the song list saves and moves to the same field on the next song.
+- Changing a title renames the file in your managed folder, keeping any track number and making long names and special characters safe.
+- Smart playlists show a Playlist Order column with the order their rules generate, and new ones sort by it.
+- "Move selected occurrence up" and "down" only appear when viewing a regular playlist.
+
 ## 2026.11.04.02 — 2026-11-04
 
 - Fix an error when saving a new or edited smart playlist.
