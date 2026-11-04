@@ -1,5 +1,14 @@
 # Update log
 
+## 2026.11.04.01 — 2026-11-04
+
+- Copying from a shared library now asks what to do with tracks already in your library: overwrite them, add a new copy, or keep what you have.
+- Tracks copied from a shared library get today's date as Date Added.
+- Importing audio that's already inside the managed music folder moves it to its organized location instead of leaving a duplicate behind.
+- Selections in the column browser, such as several albums, can be dragged onto a playlist or the library.
+- The rules of built-in iTunes playlists and smart folders can now be viewed, including their media kind and "on this computer" conditions, and references to missing playlists are flagged.
+- Smart playlist rules can use "media kind" and "location", and dropdowns in the rule editor show readable labels.
+
 ## 2026.11.03.02 — 2026-11-03
 
 - The app now shows its full version (for example 2026.11.03.02) instead of dropping the build number.
