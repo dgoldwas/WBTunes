@@ -634,6 +634,7 @@ public partial class MainWindow : Window
             var savedWidth = settings.FacetWidths.GetValueOrDefault(field);
             FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(savedWidth > 0 ? savedWidth : 1, GridUnitType.Star), MinWidth = 170 });
             var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label) }; list.SelectionChanged += Facet_Changed;
+            list.PreviewMouseLeftButtonDown += Facet_Pressed; list.PreviewMouseLeftButtonUp += Facet_Released; list.PreviewMouseMove += Facet_Move;
             var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Margin = new Thickness(0, 0, 6, 0), Content = list };
             Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list;
             if (i < fields.Count - 1)
@@ -912,11 +913,11 @@ public partial class MainWindow : Window
                         if (!seen.Add(fullPath) || existing.Contains(fullPath)) { duplicates++; continue; }
                         pendingTracks.Add(await PrepareAudioTrackAsync(file));
                     }
-                    catch (OperationCanceledException) { if (pendingTracks.Count > 0) { await Task.Run(() => store.UpsertLocalTracks(pendingTracks)); added += pendingTracks.Count; pendingTracks.Clear(); } throw; }
+                    catch (OperationCanceledException) { if (pendingTracks.Count > 0) { await Task.Run(() => CommitImportedTracks(pendingTracks)); added += pendingTracks.Count; pendingTracks.Clear(); } throw; }
                     catch (Exception ex) { failureCount++; if (failures.Count < 10) failures.Add($"{Path.GetFileName(file)}: {ex.Message}"); }
                     finally { processed++; SetJobProgress("Import audio", $"Importing: {Path.GetFileName(file)}", processed, scanned); }
                 }
-                if (pendingTracks.Count > 0) { await Task.Run(() => store.UpsertLocalTracks(pendingTracks)); added += pendingTracks.Count; }
+                if (pendingTracks.Count > 0) { await Task.Run(() => CommitImportedTracks(pendingTracks)); added += pendingTracks.Count; }
             }
         }
         catch (OperationCanceledException) { ShowNotice($"Folder import cancelled; completed work was retained. {added:N0} added, {duplicates:N0} duplicates skipped, {failureCount:N0} failed.", failureCount > 0); throw; }
@@ -931,7 +932,7 @@ public partial class MainWindow : Window
         async Task CommitPendingAsync()
         {
             if (pendingTracks.Count == 0) return;
-            await Task.Run(() => store.UpsertLocalTracks(pendingTracks));
+            await Task.Run(() => CommitImportedTracks(pendingTracks));
             pendingTracks.Clear();
         }
         foreach (var file in inputFiles)
@@ -944,6 +945,13 @@ public partial class MainWindow : Window
             processed++; if (template == null) SetJobProgress("Add audio", $"Adding: {Path.GetFileName(file)}", processed, inputFiles.Length);
         }
         await CommitPendingAsync();
+    }
+    void CommitImportedTracks(IReadOnlyList<Track> tracks)
+    {
+        store.UpsertLocalTracks(tracks);
+        if (!jobManageImports) return;
+        foreach (var track in tracks)
+            if (ManagedImportMove.Complete(store, jobMediaRoot, track.SourceLocation, track.Location) is { } problem) Dispatcher.BeginInvoke(() => ShowNotice(problem, warning: true));
     }
     async Task<Track> PrepareAudioTrackAsync(string file, Track? template = null)
     {
@@ -1050,25 +1058,29 @@ public partial class MainWindow : Window
     async void EditSmart_Click(object sender, RoutedEventArgs e)
     {
         if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist { IsSmart: true } playlist) return;
-        if (playlist.IsFolder) { ShowNotice("Folders show the songs in the playlists they contain, so they don't have smart rules to edit."); return; }
         TrackQuery rule;
         if (string.IsNullOrWhiteSpace(playlist.SmartQueryJson))
         {
             using var metadata = JsonDocument.Parse(playlist.RawMetadata);
             var root = metadata.RootElement;
-            if (root.TryGetProperty("Distinguished Kind", out _))
-            {
-                ShowNotice($"“{playlist.Name}” is a built-in iTunes playlist. WBTunes keeps the songs it had in iTunes, and its rules can't be edited.");
-                return;
-            }
+            var builtIn = root.TryGetProperty("Distinguished Kind", out _);
             var info = root.TryGetProperty("Smart Info", out var i) ? i.GetString() ?? "" : "";
             var criteria = root.TryGetProperty("Smart Criteria", out var c) ? c.GetString() ?? "" : "";
-            if (!ITunesSmartRules.TryDecode(info, criteria, out var decoded, out var reason, playlist.LibraryId) || decoded == null)
+            var decodedRules = ITunesSmartRules.TryDecode(info, criteria, out var decoded, out var reason, playlist.LibraryId) && decoded != null;
+            // Built-in lists and folders keep the songs they had in iTunes: other rules rely on the built-in lists' saved membership, and folders show their playlists' songs.
+            if (builtIn || playlist.IsFolder)
+            {
+                var kept = builtIn ? $"“{playlist.Name}” is a built-in iTunes playlist. WBTunes keeps the songs it had in iTunes" : $"“{playlist.Name}” is a folder. It shows the songs in the playlists it contains";
+                if (!decodedRules) { ShowNotice($"{kept}, and its iTunes rules can't be shown: {reason}"); return; }
+                new SmartPlaylistEditor(this, "Smart playlist rules", playlist.Name, decoded!, playlists, field => store.GetFacets(field), $"{kept}, so these iTunes rules are shown for reference and can't be changed.").ShowDialog();
+                return;
+            }
+            if (!decodedRules)
             {
                 ShowNotice($"This iTunes playlist still uses saved membership because its rules cannot be converted: {reason}");
                 return;
             }
-            rule = decoded;
+            rule = decoded!;
         }
         else rule = JsonSerializer.Deserialize<TrackQuery>(playlist.SmartQueryJson) ?? new();
         var editor = new SmartPlaylistEditor(this, "Edit smart playlist", playlist.Name, rule, playlists, field => store.GetFacets(field));
@@ -1258,6 +1270,62 @@ public partial class MainWindow : Window
         finally { ClearDropMarker(); deferredTrackClick = false; trackDragRow = null; }
     }
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
+    sealed record BrowserDrag(TrackQuery Query, ShareTicket? Ticket, HomeShareClient? Client);
+    Point facetDragStart; ListBoxItem? facetDragItem; bool deferredFacetClick;
+    void Facet_Pressed(object sender, MouseButtonEventArgs e)
+    {
+        facetDragItem = null; deferredFacetClick = false;
+        // Pressing an unselected value keeps its normal click and drag-to-extend behavior; only a selection can be dragged.
+        if (sender is not ListBox list || FindParent<ListBoxItem>(e.OriginalSource as DependencyObject) is not { IsSelected: true, DataContext: FacetChoice { IsAll: false } } item) return;
+        facetDragItem = item; facetDragStart = e.GetPosition(list);
+        deferredFacetClick = list.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1;
+        if (deferredFacetClick) e.Handled = true;
+    }
+    void Facet_Released(object sender, MouseButtonEventArgs e)
+    {
+        if (deferredFacetClick && sender is ListBox list && facetDragItem != null && ReferenceEquals(facetDragItem, FindParent<ListBoxItem>(e.OriginalSource as DependencyObject)))
+        { list.SelectedItem = facetDragItem.DataContext; e.Handled = true; }
+        deferredFacetClick = false; facetDragItem = null;
+    }
+    void Facet_Move(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || facetDragItem == null || sender is not ListBox list) return;
+        var point = e.GetPosition(list);
+        if (Math.Abs(point.X - facetDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - facetDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        facetDragItem = null; deferredFacetClick = false; e.Handled = true;
+        var choices = list.SelectedItems.OfType<FacetChoice>().Where(choice => !choice.IsAll).ToArray();
+        if (choices.Length == 0) return;
+        list.ReleaseMouseCapture();
+        using var preview = new TrackDragPreview(this, $"{choices.Length:N0} selected", choices[0].Label + (choices.Length > 1 ? "  + more" : ""));
+        try { DragDrop.DoDragDrop(list, new DataObject("WBTunesBrowserSelection", CurrentBrowserDrag()), DragDropEffects.Copy); }
+        finally { ClearDropMarker(); }
+    }
+    BrowserDrag CurrentBrowserDrag() => new(Query(paged: false), remoteTicket, remoteClient);
+    static async Task<SharedTrack[]> SharedBrowserTracksAsync(BrowserDrag drag)
+    {
+        // Shared libraries answer at most 500 tracks per request.
+        const int pageSize = 500; var tracks = new List<SharedTrack>(); var query = drag.Query; query.Limit = pageSize;
+        for (query.Offset = 0; ; query.Offset += pageSize)
+        {
+            var (page, _) = await drag.Client!.BrowseAsync(query);
+            tracks.AddRange(page);
+            if (page.Count < pageSize) return tracks.ToArray();
+        }
+    }
+    async Task DropBrowserSelectionAsync(BrowserDrag drag, long? playlist)
+    {
+        if (drag.Client != null) { await ImportRemoteAsync(new RemoteDrag(drag.Ticket!, await SharedBrowserTracksAsync(drag)), playlist); return; }
+        // Everything shown in a local view is already in the library, so only a playlist has work to do.
+        if (!playlist.HasValue) { Status.Text = "Those tracks are already in your library."; return; }
+        var added = await AddBrowserSelectionToPlaylistAsync(drag, playlist.Value);
+        Status.Text = added == 1 ? "Added 1 track to the playlist." : $"Added {added:N0} tracks to the playlist.";
+        await ReloadPlaylistsAsync();
+    }
+    async Task<int> AddBrowserSelectionToPlaylistAsync(BrowserDrag drag, long playlist) => await Task.Run(() =>
+    {
+        var ids = store.QueryTracks(drag.Query).Select(track => track.Id).ToArray();
+        store.AddToPlaylist(playlist, ids); return ids.Length;
+    });
     AdornerLayer? dropLayer; DropMarker? dropMarker;
     void ClearDropMarker() { if (dropMarker != null) dropLayer?.Remove(dropMarker); dropMarker = null; dropLayer = null; }
     void ShowDropMarker(UIElement target, bool insertion, bool after = false)
@@ -1328,6 +1396,7 @@ public partial class MainWindow : Window
         else if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
         else if (e.Data.GetDataPresent("WBTunesRemoteTracks")) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        else if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser) e.Effects = (browser.Client == null || !busy) && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else e.Effects = DragDropEffects.None;
         if (e.Effects != DragDropEffects.None && node != null) ShowDropMarker(node, false); else ClearDropMarker();
         e.Handled = true;
@@ -1353,35 +1422,54 @@ public partial class MainWindow : Window
             {
                 await Task.Run(() => store.AddToPlaylist(p.Id, ids)); await ReloadPlaylistsAsync(); e.Handled = true;
             }
+            else if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser && node?.Tag is Playlist { IsFolder: false, IsSmart: false } browserTarget)
+            { e.Handled = true; await DropBrowserSelectionAsync(browser, browserTarget.Id); }
         }
         catch (Exception ex) { Report(ex); e.Handled = true; }
     }
     void Library_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !busy && (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent("WBTunesRemoteTracks")) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = !busy && (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent("WBTunesRemoteTracks") || e.Data.GetDataPresent("WBTunesBrowserSelection")) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
     async void Library_Drop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData("WBTunesRemoteTracks") is RemoteDrag remote) { e.Handled = true; await ImportRemoteAsync(remote, null); return; }
+        if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser)
+        {
+            e.Handled = true;
+            try { await DropBrowserSelectionAsync(browser, null); } catch (Exception ex) { Report(ex); }
+            return;
+        }
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
         e.Handled = true; await ImportDroppedAudioAsync(paths, null);
     }
     async Task ImportRemoteAsync(RemoteDrag drag, long? playlist)
     {
+        var duplicates = SharedDuplicateAction.KeepExisting;
+        try
+        {
+            var existing = await Task.Run(() => store.FindExistingSharedTracks(drag.Ticket.LibraryId, drag.Tracks.Select(item => (item.Id, item.Metadata))));
+            if (existing.Count > 0)
+            {
+                if (Dialogs.SharedDuplicates(this, drag.Tracks.Where(item => existing.ContainsKey(item.Id)).Select(item => item.Metadata.Title).ToArray(), drag.Tracks.Length) is not { } choice) return;
+                duplicates = choice;
+            }
+        }
+        catch (Exception ex) { Report(ex); return; }
         await RunJob("Copying shared audio…", async () =>
         {
             var service = new HomeShareImportService(store, new HomeShareClient(drag.Ticket), drag.Ticket, jobMediaRoot, Path.Combine(App.DataDirectory, "Share Staging"), Path.Combine(App.DataDirectory, "journals"));
-            int copied = 0, existing = 0, failed = 0; var errors = new List<string>(); var token = JobToken;
+            int copied = 0, overwritten = 0, reused = 0, failed = 0; var errors = new List<string>(); var token = JobToken;
             foreach (var item in drag.Tracks)
             {
-                token.ThrowIfCancellationRequested(); SetJobProgress("Copy shared audio", $"Copying {item.Metadata.Title}", copied + existing + failed, drag.Tracks.Length);
-                try { var result = await Task.Run(() => service.ImportAsync(item, playlist, token), token); if (result.AlreadyImported) existing++; else copied++; }
+                token.ThrowIfCancellationRequested(); SetJobProgress("Copy shared audio", $"Copying {item.Metadata.Title}", copied + overwritten + reused + failed, drag.Tracks.Length);
+                try { var result = await Task.Run(() => service.ImportAsync(item, playlist, token, duplicates), token); if (result.AlreadyImported) reused++; else if (result.Overwritten) overwritten++; else copied++; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { failed++; errors.Add($"{item.Metadata.Title}: {ex.Message}"); }
             }
-            if (failed > 0) { var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir); var log = Path.Combine(dir, $"share-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, errors); ShowNotice($"Home Sharing copy: {copied:N0} copied, {existing:N0} reused, {failed:N0} failed. Log: {log}", warning: true); }
-            else Status.Text = $"Copied {copied:N0} tracks; reused {existing:N0}.";
+            if (failed > 0) { var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir); var log = Path.Combine(dir, $"share-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, errors); ShowNotice($"Home Sharing copy: {copied:N0} copied, {overwritten:N0} overwritten, {reused:N0} reused, {failed:N0} failed. Log: {log}", warning: true); }
+            else Status.Text = $"Copied {copied:N0} tracks; overwrote {overwritten:N0}; reused {reused:N0}.";
         });
     }
     async Task ImportDroppedAudioAsync(string[] paths, long? targetPlaylist)

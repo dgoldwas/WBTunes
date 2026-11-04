@@ -245,6 +245,47 @@ try
     System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(videoCriteria.AsSpan(196, 4), 0x20);
     Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(videoCriteria), out var videoQuery, out _, "LIB-A") &&
           videoQuery?.RuleGroup?.Rules.Single() is { Field: "MediaKind", Value: "ExcludedVideo" }, "iTunes video-kind filters are recognized as outside the audio-only catalog");
+    static byte[] BuiltInCriteria(params (byte Field, byte Sign, uint Value)[] rules)
+    {
+        var criteria = new byte[136 + 124 * rules.Length]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(criteria, 0); criteria[11] = (byte)rules.Length;
+        for (var n = 0; n < rules.Length; n++)
+        {
+            var offset = 139 + 124 * n; criteria[offset] = rules[n].Field; criteria[offset + 1] = rules[n].Sign; criteria[offset + 3] = 4;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(criteria.AsSpan(offset + 57, 4), rules[n].Value);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(criteria.AsSpan(offset + 81, 4), rules[n].Value);
+        }
+        return criteria;
+    }
+    var downloadedCriteria = BuiltInCriteria((0x3c, 0, 0x1021B1), (0x3c, 2, 0x208004), (0x85, 0, 1));
+    Check(ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(downloadedCriteria), out var downloadedQuery, out _, "LIB-A") &&
+          downloadedQuery?.RuleGroup?.Rules is [{ Field: "MediaKind", Operator: "is", Value: "Music" }, { Field: "MediaKind", Operator: "isNot", Value: "ExcludedPodcast" }, { Field: "Location", Operator: "is", Value: "Computer" }],
+          "iTunes built-in category and location rules decode into visible rules");
+    Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(BuiltInCriteria((0x3c, 0, 0x2000))), out _, out var unknownMask, "LIB-A") && unknownMask.Contains("0x2000") &&
+          !ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(BuiltInCriteria((0x3c, 2, 0x1021B1))), out _, out _, "LIB-A") &&
+          !ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(BuiltInCriteria((0x85, 0, 0x10))), out _, out var iCloud, "LIB-A") && iCloud.Contains("0x10"),
+          "Unverified iTunes category masks and locations stay unsupported and are named");
+    var downloadedXml = mediaXml.Replace(Convert.ToBase64String(mediaCriteria), Convert.ToBase64String(downloadedCriteria));
+    var downloadedPath = Path.Combine(folder, "downloaded.xml"); File.WriteAllText(downloadedPath, downloadedXml);
+    var downloadedStore = new LibraryStore(Path.Combine(folder, "downloaded.db")); downloadedStore.ImportXml(downloadedPath);
+    var downloadedSmart = downloadedStore.GetPlaylists().Single(p => p.PersistentId == "S");
+    Check(downloadedStore.QueryTracks(new() { PlaylistId = downloadedSmart.Id }).Single().PersistentId == "A", "Category and location rules select music stored on this computer");
+    var remotePath = Path.Combine(folder, "downloaded-remote.xml");
+    File.WriteAllText(remotePath, System.Text.RegularExpressions.Regex.Replace(downloadedXml, "<key>Persistent ID</key><string>A</string>(.*?)<key>Location</key><string>[^<]*</string>", "<key>Persistent ID</key><string>A</string><key>Track Type</key><string>Remote</string>$1"));
+    var remoteStore = new LibraryStore(Path.Combine(folder, "downloaded-remote.db")); remoteStore.ImportXml(remotePath);
+    var remoteSmart = remoteStore.GetPlaylists().Single(p => p.PersistentId == "S");
+    Check(remoteStore.CountTracks(new() { PlaylistId = remoteSmart.Id }) == 0, "A remote iTunes purchase is not on this computer");
+    remoteStore.AddTrack(new Track { Title = "New local", Location = Path.Combine(folder, "new-local-remote.mp3") });
+    Check(remoteStore.CountTracks(new() { PlaylistId = remoteSmart.Id }) == 1, "New local audio counts as on this computer");
+    var yearStore = new LibraryStore(Path.Combine(folder, "year-rule.db"));
+    yearStore.AddTrack(new Track { Title = "This year", Year = 2025, Location = Path.Combine(folder, "year-2025.mp3") }); yearStore.AddTrack(new Track { Title = "Other year", Year = 2024, Location = Path.Combine(folder, "year-2024.mp3") });
+    int YearMatches(string op) { var id = yearStore.CreateSmartPlaylist("Year " + op, new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Year", Operator = op, Value = "2025" } } } }); return (int)yearStore.CountTracks(new() { PlaylistId = id }); }
+    Check(YearMatches("is") == 1 && YearMatches("isNot") == 1 && YearMatches("greaterThan") == 0 && YearMatches("lessThan") == 1 && YearMatches("atLeast") == 1 && YearMatches("atMost") == 2, "A year such as 2025 works with every numeric operator");
+    var missingReferencePath = Path.Combine(folder, "smart-missing-reference.xml");
+    File.WriteAllText(missingReferencePath, referenceXml.Replace("<string>00000000000000AB</string>", "<string>00000000000000AC</string>"));
+    var missingReferenceStore = new LibraryStore(Path.Combine(folder, "missing-reference.db")); missingReferenceStore.ImportXml(missingReferencePath);
+    var missingReference = missingReferenceStore.GetPlaylists().Single(p => p.PersistentId == "S");
+    Check(string.IsNullOrEmpty(missingReference.SmartRulesJson) && missingReferenceStore.CountTracks(new() { PlaylistId = missingReference.Id }) == 1 && missingReference.RawMetadata.Contains("Smart Criteria"),
+          "A reference to a missing playlist keeps the saved membership and original rules");
     smartCriteria[139] = 0xff;
     Check(!ITunesSmartRules.TryDecode(Convert.ToBase64String(smartInfo), Convert.ToBase64String(smartCriteria), out _, out var unsupportedReason) && unsupportedReason.Contains("0xFF"),
           "Unsupported iTunes rules fail closed with a specific reason");

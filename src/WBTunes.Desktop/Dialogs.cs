@@ -19,6 +19,28 @@ internal static class Dialogs
         w.Content = root;
         return w.ShowDialog() == true ? checks.Where(item => item.Check.IsChecked == true).Select(item => item.Value).ToArray() : null;
     }
+    /// <summary>Asks what to do with remote tracks already in the library. Returns null to cancel the whole copy.</summary>
+    public static WBTunes.Audio.SharedDuplicateAction? SharedDuplicates(Window owner, IReadOnlyList<string> titles, int total)
+    {
+        const int shown = 6;
+        var w = new Window { Owner = owner, Title = "Already in your library", Width = 520, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
+        var root = new StackPanel { Margin = new Thickness(22) }; w.Content = root;
+        var heading = titles.Count == 1 && total == 1 ? "This track is already in your library." : $"{titles.Count:N0} of the {total:N0} tracks you're copying are already in your library.";
+        root.Children.Add(new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        var list = string.Join("\n", titles.Take(shown)) + (titles.Count > shown ? $"\nand {titles.Count - shown:N0} more" : "");
+        root.Children.Add(new TextBlock { Text = list, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+        root.Children.Add(new TextBlock { Text = "Overwrite replaces your file and song details with the shared version, keeping your rating, plays and playlists. Add as new copy keeps yours and adds a second track. Keep existing copies nothing for these tracks.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; root.Children.Add(buttons);
+        WBTunes.Audio.SharedDuplicateAction? result = null;
+        void Add(string label, WBTunes.Audio.SharedDuplicateAction? action, bool isDefault = false)
+        {
+            var button = new Button { Content = label, MinWidth = 90, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0), IsDefault = isDefault, IsCancel = action == null };
+            button.Click += (_, _) => { result = action; w.Close(); }; buttons.Children.Add(button);
+        }
+        Add("Overwrite", WBTunes.Audio.SharedDuplicateAction.Overwrite); Add("Add as new copy", WBTunes.Audio.SharedDuplicateAction.AddCopy); Add("Keep existing", WBTunes.Audio.SharedDuplicateAction.KeepExisting, isDefault: true); Add("Cancel", null);
+        w.ShowDialog();
+        return result;
+    }
     public static string? Text(Window owner, string title, string label, string initial = "")
     {
         var values = Form(owner, title, new[] { (label, initial) });

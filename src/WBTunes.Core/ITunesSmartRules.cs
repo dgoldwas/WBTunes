@@ -67,8 +67,18 @@ public static class ITunesSmartRules
                 var mediaKind = ReadUInt(data, offset + 57);
                 var action = data[offset + 4];
                 if (action != 1 && !(action == 0 && ReadUInt(data, offset + 81) == mediaKind)) throw new InvalidDataException("Unsupported media-kind operator.");
-                var kind = mediaKind switch { 1 => "Music", 8 => "Audiobooks", 2 or 0x20 or 0x40 or 0x400 => "ExcludedVideo", _ => throw new InvalidDataException($"Unsupported iTunes media kind 0x{mediaKind:X}.") };
+                var negative = data[offset + 1] == 2;
+                // iTunes builds its built-in lists from composite masks. See "Built-in list rules" in docs/ITUNES-RESEARCH.md for the evidence; each is only recognized in the form it was observed.
+                var kind = mediaKind switch { 1 => "Music", 8 => "Audiobooks", 2 or 0x20 or 0x40 or 0x400 => "ExcludedVideo", 0x1021B1 when !negative => "Music", 0x208004 or 0x20A004 when negative => "ExcludedPodcast", _ => throw new InvalidDataException($"Unsupported iTunes media kind 0x{mediaKind:X}.") };
                 group.Rules.Add(new SmartRule { Field = "MediaKind", Operator = data[offset + 1] == 0 ? "is" : "isNot", Value = kind, SourceLibraryId = libraryId });
+                offset += 124; continue;
+            }
+            if (id == 0x85)
+            {
+                if (offset + 121 > data.Length || data[offset + 1] is not (0 or 2) || data[offset + 4] != 0) throw new InvalidDataException("Unsupported iTunes location rule.");
+                var location = ReadUInt(data, offset + 57);
+                if (location != 1 || ReadUInt(data, offset + 81) != location) throw new InvalidDataException($"Unsupported iTunes location 0x{location:X}.");
+                group.Rules.Add(new SmartRule { Field = "Location", Operator = data[offset + 1] == 0 ? "is" : "isNot", Value = "Computer" });
                 offset += 124; continue;
             }
             if (id == 0x28)

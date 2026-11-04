@@ -236,7 +236,7 @@ public sealed partial class LibraryStore
                 {
                     if (reference.Field == "MediaKind")
                     {
-                        if (reference.Value == "ExcludedVideo") continue;
+                        if (reference.Value is "ExcludedVideo" or "ExcludedPodcast") continue;
                         var flag = reference.Value == "Music" ? "Music" : "Audiobooks";
                         using var lookup = c.CreateCommand(); lookup.Transaction = tx;
                         lookup.CommandText = "SELECT 1 FROM playlists WHERE library_id=$lib AND json_valid(raw_metadata) AND json_extract(raw_metadata,$.path)=1 AND json_extract(raw_metadata,'$.WBTunesHasPlaylistItems')=1 LIMIT 1".Replace("$.path", "'$." + flag + "'");

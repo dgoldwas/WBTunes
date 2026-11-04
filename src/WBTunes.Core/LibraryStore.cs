@@ -486,8 +486,8 @@ public sealed partial class LibraryStore
         {
             if (rule.Field == "MediaKind")
             {
-                if (rule.Operator is not ("is" or "isNot") || rule.Value is not ("Music" or "Audiobooks" or "ExcludedVideo") || string.IsNullOrWhiteSpace(rule.SourceLibraryId)) throw new InvalidDataException("Invalid media-kind rule.");
-                if (rule.Value == "ExcludedVideo") { terms.Add(rule.Operator == "is" ? "1=0" : "1=1"); continue; }
+                if (rule.Operator is not ("is" or "isNot") || rule.Value is not ("Music" or "Audiobooks" or "ExcludedVideo" or "ExcludedPodcast") || string.IsNullOrWhiteSpace(rule.SourceLibraryId)) throw new InvalidDataException("Invalid media-kind rule.");
+                if (rule.Value is "ExcludedVideo" or "ExcludedPodcast") { terms.Add(rule.Operator == "is" ? "1=0" : "1=1"); continue; }
                 var lib = "$" + prefix + index++; cmd.Parameters.AddWithValue(lib, rule.SourceLibraryId);
                 string Membership(string field) => $"EXISTS (SELECT 1 FROM playlists mp JOIN playlist_items mi ON mi.playlist_id=mp.id WHERE mp.library_id={lib} AND json_valid(mp.raw_metadata) AND json_extract(mp.raw_metadata,'$.{field}')=1 AND mi.track_id=t.id)";
                 var music = Membership("Music"); var books = Membership("Audiobooks");
@@ -496,6 +496,13 @@ public sealed partial class LibraryStore
                 var known = $"({isMusic} OR {books})";
                 var matches = rule.Value == "Music" ? isMusic : books;
                 terms.Add(rule.Operator == "isNot" ? $"({known} AND NOT ({matches}))" : matches); continue;
+            }
+            if (rule.Field == "Location")
+            {
+                if (rule.Operator is not ("is" or "isNot") || rule.Value != "Computer") throw new InvalidDataException("Invalid location rule.");
+                // iTunes treats purchases it has no file for as Remote; everything else, including new local audio, is on this computer.
+                const string onComputer = "(t.location<>'' OR NOT (json_valid(t.raw_metadata) AND coalesce(json_extract(t.raw_metadata,'$.\"Track Type\"'),'')='Remote'))";
+                terms.Add(rule.Operator == "is" ? onComputer : "NOT " + onComputer); continue;
             }
             if (rule.Field == "Playlist")
             {
@@ -885,6 +892,56 @@ public sealed partial class LibraryStore
         return cmd.ExecuteScalar() is long id ? id : null;
     }
     public bool HasSharedTrack(string remoteLibraryId, long remoteTrackId) => FindSharedTrackId(remoteLibraryId, remoteTrackId).HasValue;
+    /// <summary>Maps remote tracks to the local track they duplicate: one copied from that remote track earlier, or one with the same title, artist, album and position and about the same length.</summary>
+    public IReadOnlyDictionary<long, long> FindExistingSharedTracks(string remoteLibraryId, IEnumerable<(long RemoteTrackId, Track Metadata)> remoteTracks)
+    {
+        var found = new Dictionary<long, long>();
+        using var c = Open(); using var alias = c.CreateCommand(); using var same = c.CreateCommand();
+        alias.CommandText = "SELECT track_id FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
+        alias.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); var aliasId = alias.Parameters.Add("$id", SqliteType.Text);
+        same.CommandText = "SELECT id FROM tracks WHERE title=$title COLLATE NOCASE AND artist=$artist COLLATE NOCASE AND album=$album COLLATE NOCASE AND track_number=$track AND ($disc=0 OR disc_number=0 OR disc_number=$disc) AND ($duration=0 OR duration_ms=0 OR abs(duration_ms-$duration)<=2000) ORDER BY id LIMIT 1";
+        var title = same.Parameters.Add("$title", SqliteType.Text); var artist = same.Parameters.Add("$artist", SqliteType.Text); var album = same.Parameters.Add("$album", SqliteType.Text);
+        var track = same.Parameters.Add("$track", SqliteType.Integer); var disc = same.Parameters.Add("$disc", SqliteType.Integer); var duration = same.Parameters.Add("$duration", SqliteType.Integer);
+        foreach (var (remoteId, metadata) in remoteTracks)
+        {
+            aliasId.Value = remoteId.ToString(CultureInfo.InvariantCulture);
+            if (alias.ExecuteScalar() is long copied) { found[remoteId] = copied; continue; }
+            if (string.IsNullOrWhiteSpace(metadata.Title)) continue;
+            title.Value = metadata.Title; artist.Value = metadata.Artist ?? ""; album.Value = metadata.Album ?? ""; track.Value = metadata.TrackNumber; disc.Value = metadata.DiscNumber; duration.Value = metadata.DurationMs;
+            if (same.ExecuteScalar() is long match) found[remoteId] = match;
+        }
+        return found;
+    }
+    /// <summary>Points a local track at a newly copied file and takes the remote details, keeping its identity, rating, plays and playlist entries.</summary>
+    public void OverwriteSharedTrack(string remoteLibraryId, long remoteTrackId, long localTrackId, Track source, string location)
+    {
+        var t = GetTrack(localTrackId) ?? throw new InvalidOperationException("The local track no longer exists.");
+        t.Title = source.Title; t.Artist = source.Artist; t.AlbumArtist = source.AlbumArtist; t.Album = source.Album; t.Genre = source.Genre; t.Composer = source.Composer; t.Grouping = source.Grouping;
+        t.SortTitle = source.SortTitle; t.SortArtist = source.SortArtist; t.SortAlbum = source.SortAlbum; t.SortAlbumArtist = source.SortAlbumArtist; t.SortComposer = source.SortComposer;
+        t.TrackNumber = source.TrackNumber; t.TrackCount = source.TrackCount; t.DiscNumber = source.DiscNumber; t.DiscCount = source.DiscCount; t.Year = source.Year; t.Comments = source.Comments; t.Compilation = source.Compilation;
+        t.Location = Path.GetFullPath(location); t.SourceLocation = t.Location;
+        SaveTrack(t);
+        using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE tracks SET duration_ms=$duration,file_size_bytes=$size,kind=$kind,date_added=$added,raw_metadata=CASE WHEN json_valid(raw_metadata) THEN json_set(raw_metadata,'$.\"Bit Rate\"',$bitRate,'$.\"Sample Rate\"',$sampleRate) ELSE raw_metadata END WHERE id=$id";
+        cmd.Parameters.AddWithValue("$duration", source.DurationMs); cmd.Parameters.AddWithValue("$size", new FileInfo(t.Location).Length); cmd.Parameters.AddWithValue("$kind", source.Kind ?? "");
+        cmd.Parameters.AddWithValue("$added", D(DateTime.UtcNow)); cmd.Parameters.AddWithValue("$bitRate", Math.Max(0, source.BitRateKbps)); cmd.Parameters.AddWithValue("$sampleRate", Math.Max(0, source.SampleRate)); cmd.Parameters.AddWithValue("$id", localTrackId);
+        cmd.ExecuteNonQuery();
+        using var alias = c.CreateCommand(); alias.Transaction = tx;
+        alias.CommandText = "INSERT OR REPLACE INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($library,$id,$track)";
+        alias.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); alias.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture)); alias.Parameters.AddWithValue("$track", localTrackId);
+        alias.ExecuteNonQuery(); tx.Commit();
+    }
+    /// <summary>Adds a further copy of a remote track as its own local track. The remote track stays associated with the first copy.</summary>
+    public long AddSharedTrackCopy(string remoteLibraryId, long remoteTrackId, Track track)
+    {
+        using var c = Open(); using var tx = c.BeginTransaction();
+        track.DateAdded = DateTime.UtcNow;
+        var id = AddTrack(c, tx, track);
+        using var alias = c.CreateCommand(); alias.Transaction = tx;
+        alias.CommandText = "INSERT OR IGNORE INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($library,$id,$track)";
+        alias.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); alias.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture)); alias.Parameters.AddWithValue("$track", id);
+        alias.ExecuteNonQuery(); tx.Commit(); return id;
+    }
     public long AddSharedTrack(string remoteLibraryId, long remoteTrackId, Track track)
     {
         using var c = Open(); using var tx = c.BeginTransaction();
@@ -892,6 +949,8 @@ public sealed partial class LibraryStore
         lookup.CommandText = "SELECT track_id FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
         lookup.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); lookup.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture));
         if (lookup.ExecuteScalar() is long existing) { tx.Commit(); return existing; }
+        // Date Added records when the copy joined this library, not when the remote library first added the track.
+        track.DateAdded = DateTime.UtcNow;
         var id = AddTrack(c, tx, track);
         lookup.CommandText = "INSERT INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($library,$id,$track)";
         lookup.Parameters.AddWithValue("$track", id); lookup.ExecuteNonQuery(); tx.Commit(); return id;
@@ -939,6 +998,14 @@ public sealed partial class LibraryStore
         using var c = Open(); using var tx = c.BeginTransaction(); var ids = new List<long>();
         foreach (var track in tracks) ids.Add(AddTrack(c, tx, track));
         tx.Commit(); return ids;
+    }
+    /// <summary>Records that a track's import source was moved to its managed location, so the old path no longer identifies it.</summary>
+    public void ForgetMovedSource(string source, string destination)
+    {
+        using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE tracks SET source_location=$destination WHERE location=$destination COLLATE NOCASE AND source_location=$source COLLATE NOCASE";
+        cmd.Parameters.AddWithValue("$source", Path.GetFullPath(source)); cmd.Parameters.AddWithValue("$destination", Path.GetFullPath(destination));
+        cmd.ExecuteNonQuery();
     }
     public long? FindTrackIdByLocation(string path)
     {

@@ -5,7 +5,7 @@ namespace WBTunes.Audio;
 public sealed record AudioDropProgress(string Phase, string Message, int Completed, int Total);
 public sealed record AudioDropResult(int Imported, int Existing, int AddedToPlaylist, int Unsupported, int Failed, bool Cancelled, string LogPath);
 
-/// <summary>Imports Explorer drops without changing source files and reuses existing library identities.</summary>
+/// <summary>Imports Explorer drops and reuses existing library identities. Source files stay untouched unless they are already inside the managed folder, where they move to their organized path.</summary>
 public sealed class AudioDropImportService(LibraryStore store, string mediaRoot, bool manageFiles, string journalDirectory, string logDirectory)
 {
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
@@ -86,6 +86,7 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
                             track.Location = locations[-1];
                         }
                         id = store.UpsertLocalTrack(track); imported++;
+                        if (manageFiles && ManagedImportMove.Complete(store, mediaRoot, path, track.Location) is { } problem) Error(problem);
                     }
                     if (playlistId.HasValue) { store.AddToPlaylist(playlistId.Value, new[] { id.Value }); added++; }
                 }

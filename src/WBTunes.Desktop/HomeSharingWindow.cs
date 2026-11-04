@@ -119,9 +119,17 @@ internal sealed class HomeSharingWindow : Window
     {
         if (client == null || ticket == null) return;
         var selected = tracks.SelectedItems.Cast<SharedTrack>().ToArray(); if (selected.Length == 0) return;
-        copy.IsEnabled = false; connect.IsEnabled = false; transferring = true; int copied = 0, duplicates = 0, failed = 0;
+        var duplicateAction = SharedDuplicateAction.KeepExisting;
+        var existing = store.FindExistingSharedTracks(ticket.LibraryId, selected.Select(item => (item.Id, item.Metadata)));
+        if (existing.Count > 0)
+        {
+            if (Dialogs.SharedDuplicates(this, selected.Where(item => existing.ContainsKey(item.Id)).Select(item => item.Metadata.Title).ToArray(), selected.Length) is not { } choice) return;
+            duplicateAction = choice;
+        }
+        copy.IsEnabled = false; connect.IsEnabled = false; transferring = true; int copied = 0, overwritten = 0, duplicates = 0, failed = 0;
         var failures = new List<string>(); var watch = System.Diagnostics.Stopwatch.StartNew();
         var tempRoot = Path.Combine(Path.GetTempPath(), "WBTunes-share-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(tempRoot);
+        var service = new HomeShareImportService(store, client, ticket, mediaRoot, tempRoot, Path.Combine(App.DataDirectory, "journals"));
         try
         {
             for (int i = 0; i < selected.Length; i++)
@@ -131,10 +139,6 @@ internal sealed class HomeSharingWindow : Window
                 status.Text = $"Copying {i + 1:N0} of {selected.Length:N0} · elapsed {watch.Elapsed:hh\\:mm\\:ss} · remaining {eta} · {item.Metadata.Title}";
                 try
                 {
-                    if (store.HasSharedTrack(ticket.LibraryId, item.Id)) { duplicates++; continue; }
-                    var extension = item.Extension.ToLowerInvariant();
-                    if (!new[] { ".mp3", ".m4a", ".m4b", ".aac", ".wav", ".aif", ".aiff", ".flac", ".alac", ".ogg", ".opus", ".wma" }.Contains(extension)) throw new IOException("Unsupported audio file type.");
-                    var temp = Path.Combine(tempRoot, Guid.NewGuid().ToString("N") + extension);
                     var currentIndex = i;
                     var transferProgress = new Progress<(long Bytes, long Total)>(p =>
                     {
@@ -146,16 +150,13 @@ internal sealed class HomeSharingWindow : Window
                         var remaining = completed > 0 && double.IsFinite(remainingSeconds) && remainingSeconds < TimeSpan.MaxValue.TotalSeconds ? TimeSpan.FromSeconds(remainingSeconds).ToString(@"hh\:mm\:ss") : "estimating";
                         status.Text = $"Copying {currentIndex + 1:N0} of {selected.Length:N0} · elapsed {watch.Elapsed:hh\\:mm\\:ss} · remaining {remaining} · {item.Metadata.Title}";
                     });
-                    await client.DownloadAsync(item, temp, closing.Token, transferProgress);
-                    var t = item.Metadata; t.Location = temp; t.SourceLocation = "";
-                    var organizer = new FileOrganizer(); var plan = organizer.Preview(new[] { new OrganizeTrack(t.Id, temp, t.Title, t.Artist, t.Album, t.AlbumArtist, t.TrackNumber, t.DiscNumber, t.Compilation) }, mediaRoot);
-                    var paths = await organizer.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), closing.Token);
-                    t.Location = paths[t.Id]; t.SourceLocation = ""; store.AddSharedTrack(ticket.LibraryId, item.Id, t); File.Delete(temp); copied++; Imported = true;
+                    var result = await service.ImportAsync(item, null, closing.Token, duplicateAction, transferProgress);
+                    if (result.AlreadyImported) duplicates++; else { if (result.Overwritten) overwritten++; else copied++; Imported = true; }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { failed++; failures.Add($"{item.Metadata.Title}: {ex.Message}"); }
                 finally { progress.Value = (i + 1) * 100d / selected.Length; }
             }
-            status.Text = $"Copied {copied:N0}; already imported {duplicates:N0}; failed {failed:N0}.";
+            status.Text = $"Copied {copied:N0}; overwrote {overwritten:N0}; already imported {duplicates:N0}; failed {failed:N0}.";
             if (failed > 0)
             {
                 var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir);

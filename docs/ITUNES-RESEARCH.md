@@ -44,6 +44,20 @@ For parity, `Use Album Artists` uses the Album Artist value and falls back to Tr
 
 The shipped type library declares `SortName`, `SortArtist`, `SortAlbum`, `SortAlbumArtist`, and `SortComposer` independently of display text. The installed English `SortPrefixes.plist` lists `the `, `a `, and `an `. This establishes available sorting metadata; exact locale collation, punctuation ordering, and every compound iTunes sort have not been reproduced or tested. A replacement must honor explicit sorting overrides without rewriting the visible title/artist.
 
+### Built-in list rules
+
+iTunes defines its built-in lists with rules WBTunes can now decode. Field numbers and mask values come from [itunes_smartplaylist](https://github.com/cvzi/itunes_smartplaylist), which marks the composite masks as guesses, so their meaning was checked on 2026-11-04 against the saved membership in a real library of 322,258 tracks:
+
+| Rule | Decoded as | Evidence |
+| --- | --- | --- |
+| Field `0x3C`, mask `0x1021B1` | Media kind is music | With the next rule, `Music` held all 320,891 tracks that are not movies, TV shows, podcasts or audiobooks. |
+| Field `0x3C`, not mask `0x208004` or `0x20A004` | Not a podcast or iTunes U item | All 316 tracks in no built-in list were podcasts. WBTunes does not import podcasts, so this always holds in its catalog. Bits `0x2000` and `0x8000` remain unexplained. |
+| Field `0x85`, value `1` | Location is on this computer | `Music` minus `Downloaded` was exactly the 17 tracks with Track Type `Remote`. The 5 `File` tracks with no Location stayed in `Downloaded`, so the test is Track Type and not whether a path exists. |
+
+Each mask is recognized only in the exact form observed; any other value, including the iCloud location `0x10`, leaves the playlist as a saved snapshot and names the unsupported value. Limits selected by anything but random are also still unsupported: this library has no example to check their direction bytes against.
+
+Built-in lists and folders stay saved snapshots with their rules viewable but not editable. The `Music` and `Audiobooks` saved lists are what WBTunes uses to classify imported tracks, so they cannot themselves become live. In this library the three smart folders hold the playlist-reference rules, and one of those references (`DD21386B5A36176A`, in `__iPod Transfer`) points at a playlist that is not in the export.
+
 ### Smart playlists
 
 An iTunes smart playlist has rule-defined membership. Apple's [smart-playlist guide](https://support.apple.com/en-lamr/guide/itunes/itns3001/windows) describes nested conditions, any/all combinations, limits, checked-item filtering, and live updating. These are richer than a saved text search.

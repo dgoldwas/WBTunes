@@ -257,6 +257,48 @@ internal static class Program
                 if (smartQuery.RuleGroup.Groups[0].Rules.Count != 1) throw new Exception("Nested smart rule was not added");
                 editor.Close();
                 Console.WriteLine("PASS Smart playlist editor adds nested groups and rules");
+                var builtInQuery = new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "MediaKind", Operator = "is", Value = "Music", SourceLibraryId = "LIB" }, new SmartRule { Field = "Location", Operator = "is", Value = "Computer" }, new SmartRule { Field = "Playlist", Operator = "is", Value = "GONE", SourceLibraryId = "LIB" } } } };
+                var viewer = (Window)Activator.CreateInstance(editorType, window, "Rules", "Downloaded", builtInQuery, Array.Empty<Playlist>(), (Func<string, IReadOnlyList<string>>)(_ => Array.Empty<string>()), "Shown for reference")!;
+                viewer.ShowActivated = false; viewer.Opacity = 0; viewer.ShowInTaskbar = false; viewer.Show(); viewer.UpdateLayout();
+                var viewerTexts = Descendants(viewer).OfType<TextBlock>().Select(x => x.Text).ToArray();
+                if (!viewerTexts.Contains("Shown for reference") || !viewerTexts.Contains("Missing playlist or folder")) throw new Exception("Rule view did not explain itself or flag the missing reference");
+                if (!viewerTexts.Contains("on this computer") || !viewerTexts.Contains("music") || !viewerTexts.Contains("media kind")) throw new Exception("Rule dropdowns did not show readable labels");
+                var viewerButtons = Descendants(viewer).OfType<Button>().Where(x => x.IsVisible && x.Content is string).Select(x => (string)x.Content).ToArray();
+                if (viewerButtons.Contains("Save") || viewerButtons.Contains("+ Rule") || !viewerButtons.Contains("Close")) throw new Exception("Rule view offered a way to change rules");
+                viewer.Close();
+                Console.WriteLine("PASS Built-in and folder rules are visible, flag missing references and cannot be changed");
+                var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;
+                object? AskDuplicates(string button)
+                {
+                    string[] seen = Array.Empty<string>();
+                    _ = window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+                    {
+                        var prompt = Application.Current.Windows.OfType<Window>().Single(x => x.Title == "Already in your library"); prompt.UpdateLayout();
+                        seen = Descendants(prompt).OfType<TextBlock>().Select(x => x.Text).ToArray();
+                        Descendants(prompt).OfType<Button>().First(x => Equals(x.Content, button)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    });
+                    var answer = dialogsType.GetMethod("SharedDuplicates")!.Invoke(null, new object[] { window, new[] { "Song A", "Song B" }, 5 });
+                    if (!seen.Any(x => x.Contains("2 of the 5")) || !seen.Any(x => x.Contains("Song B"))) throw new Exception("Duplicate prompt did not name the existing tracks");
+                    return answer;
+                }
+                if (!Equals(AskDuplicates("Overwrite"), SharedDuplicateAction.Overwrite) || !Equals(AskDuplicates("Add as new copy"), SharedDuplicateAction.AddCopy) || !Equals(AskDuplicates("Keep existing"), SharedDuplicateAction.KeepExisting) || AskDuplicates("Cancel") != null)
+                    throw new Exception("Duplicate prompt returned the wrong choice");
+                Console.WriteLine("PASS Copying tracks already in the library asks to overwrite or add a new copy");
+                var dragStore = (LibraryStore)windowType.GetField("store", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                foreach (var (album, title) in new[] { ("Drag One", "One A"), ("Drag One", "One B"), ("Drag Two", "Two A"), ("Drag Three", "Three A") })
+                    dragStore.AddTrack(new WBTunes.Core.Track { Title = title, Album = album, Location = System.IO.Path.Combine(App.DataDirectory, title + ".mp3") });
+                await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                var facetLists = (Dictionary<string, ListBox>)windowType.GetField("facetLists", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                var albumList = facetLists["Album"]; var albumChoices = albumList.Items.Cast<object>().ToArray();
+                object AlbumChoice(string label) => albumChoices.First(x => x.GetType().GetProperty("Value")!.GetValue(x) as string == label);
+                albumList.SelectedItems.Clear(); albumList.SelectedItems.Add(AlbumChoice("Drag One")); albumList.SelectedItems.Add(AlbumChoice("Drag Two"));
+                var dragTarget = dragStore.CreatePlaylist("Album drop");
+                var browserDrag = windowType.GetMethod("CurrentBrowserDrag", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                await (Task<int>)windowType.GetMethod("AddBrowserSelectionToPlaylistAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new[] { browserDrag, dragTarget })!;
+                var droppedTitles = dragStore.QueryTracks(new TrackQuery { PlaylistId = dragTarget }).Select(t => t.Title).OrderBy(t => t).ToArray();
+                if (!droppedTitles.SequenceEqual(new[] { "One A", "One B", "Two A" })) throw new Exception("Album selection added the wrong tracks: " + string.Join(", ", droppedTitles));
+                albumList.SelectedItems.Clear(); albumList.SelectedIndex = 0;
+                Console.WriteLine("PASS A multi-album selection adds every track from those albums to a playlist");
                 var preferencesType = windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!;
                 var currentSettings = (MainWindow.Settings)windowType.GetField("settings", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
                 var preferences = (Window)Activator.CreateInstance(preferencesType, window, currentSettings, Array.Empty<AudioOutputDevice>(), App.DataDirectory)!;
@@ -340,7 +382,20 @@ internal static class Program
                     var remotePlaylistDrop = RemoteDragArgs(Node(playlistA)); windowType.GetMethod("Playlist_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { tree, remotePlaylistDrop });
                     if (remoteLibraryDrop.Effects != DragDropEffects.Copy || remotePlaylistDrop.Effects != DragDropEffects.Copy) throw new Exception("Remote tracks cannot be dragged to local targets");
                     var previousRoot = currentSettings.MediaRoot; currentSettings.MediaRoot = System.IO.Path.Combine(App.DataDirectory, "shared-test-managed");
+                    // This fixture shares its own library, so the track is already present and the copy must ask first.
+                    async Task<bool> AnswerDuplicatePrompt(string button)
+                    {
+                        for (var retry = 0; retry < 100; retry++)
+                        {
+                            if (Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x.Title == "Already in your library") is { } prompt)
+                            { prompt.UpdateLayout(); Descendants(prompt).OfType<Button>().First(x => Equals(x.Content, button)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); return true; }
+                            await Task.Delay(50);
+                        }
+                        return false;
+                    }
+                    var answeredPrompt = AnswerDuplicatePrompt("Add as new copy");
                     await (Task)windowType.GetMethod("ImportRemoteAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object?[] { drag, playlistA })!;
+                    if (!await answeredPrompt) throw new Exception("Copying a track already in the library did not ask first");
                     if (!sharingStore.HasSharedTrack(ticket.LibraryId, sampleId) || sharingStore.CountTracks(new TrackQuery { PlaylistId = playlistA }) != playlistOccurrenceCountBeforeShare + 1 || !System.IO.File.Exists(sampleFile)) throw new Exception("Remote drop did not copy into local playlist or changed source");
                     currentSettings.MediaRoot = previousRoot;
                     Console.WriteLine("PASS Shared library mounts, blocks deletion, and copies remote tracks to a local playlist");

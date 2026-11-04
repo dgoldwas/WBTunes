@@ -124,8 +124,33 @@ try
         Check(reusedShare.AlreadyImported && reusedShare.LocalTrackId == receiver.FindSharedTrackId(ticket.LibraryId, shared[0].Id) && receiver.CountTracks(new() { PlaylistId = localPlaylist }) == 1, "Shared imports reuse the existing local track and add it to a playlist");
         var newReceiver = new LibraryStore(Path.Combine(root, "receiver-new.db")); var newPlaylist = newReceiver.CreatePlaylist("Incoming");
         var newImport = new HomeShareImportService(newReceiver, remote, ticket, Path.Combine(root, "share-managed-new"), Path.Combine(root, "share-staging-new"), Path.Combine(root, "share-journals-new"));
+        var beforeShareCopy = DateTime.UtcNow.AddSeconds(-1); var remoteDateAdded = shared[0].Metadata.DateAdded;
         var copiedShare = await newImport.ImportAsync(shared[0], newPlaylist);
+        Check(newReceiver.GetTrack(copiedShare.LocalTrackId)!.DateAdded >= beforeShareCopy && shared[0].Metadata.DateAdded == remoteDateAdded, "A copied shared track is dated when it was copied, leaving the remote metadata alone");
         Check(!copiedShare.AlreadyImported && newReceiver.CountTracks() == 1 && newReceiver.CountTracks(new() { PlaylistId = newPlaylist }) == 1 && File.Exists(newReceiver.GetTrack(copiedShare.LocalTrackId)!.Location) && File.Exists(output), "Shared audio imports into a local playlist without altering the remote file");
+        Check(newReceiver.FindExistingSharedTracks(ticket.LibraryId, new[] { (shared[0].Id, shared[0].Metadata) })[shared[0].Id] == copiedShare.LocalTrackId, "A previously copied shared track is reported as already in the library");
+        var sameSongStore = new LibraryStore(Path.Combine(root, "receiver-same.db")); var sameSongPath = Path.Combine(root, "same-song.m4a"); await File.WriteAllBytesAsync(sameSongPath, new byte[] { 1, 2, 3 });
+        var m = shared[0].Metadata; var sameSongId = sameSongStore.AddTrack(new Track { Title = m.Title.ToUpperInvariant(), Artist = m.Artist, Album = m.Album, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, DurationMs = m.DurationMs + 1000, Location = sameSongPath });
+        Check(sameSongStore.FindExistingSharedTracks(ticket.LibraryId, new[] { (shared[0].Id, m) }).GetValueOrDefault(shared[0].Id) == sameSongId, "A local track with the same details counts as already in the library");
+        var otherLength = new Track { Title = m.Title, Artist = m.Artist, Album = m.Album, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, DurationMs = m.DurationMs + 60000 };
+        Check(sameSongStore.FindExistingSharedTracks(ticket.LibraryId, new[] { (shared[0].Id, otherLength) }).Count == 0, "A different length is not treated as the same track");
+        var firstCopy = newReceiver.GetTrack(copiedShare.LocalTrackId)!; var firstBytes = await File.ReadAllBytesAsync(firstCopy.Location);
+        var addedCopy = await newImport.ImportAsync(shared[0], null, default, SharedDuplicateAction.AddCopy);
+        var secondCopy = newReceiver.GetTrack(addedCopy.LocalTrackId)!;
+        Check(addedCopy.LocalTrackId != firstCopy.Id && !addedCopy.AlreadyImported && newReceiver.CountTracks() == 2 && secondCopy.Location != firstCopy.Location && File.Exists(secondCopy.Location) && File.Exists(firstCopy.Location) && newReceiver.FindSharedTrackId(ticket.LibraryId, shared[0].Id) == firstCopy.Id, "Add as new copy keeps the existing track and adds a second file");
+        var edited = newReceiver.GetTrack(firstCopy.Id)!; edited.Title = "Edited locally"; edited.Rating = 80; newReceiver.SaveTrack(edited);
+        await File.WriteAllBytesAsync(firstCopy.Location, new byte[] { 9, 9, 9 });
+        var overwritten = await newImport.ImportAsync(shared[0], null, default, SharedDuplicateAction.Overwrite);
+        var afterOverwrite = newReceiver.GetTrack(firstCopy.Id)!;
+        Check(overwritten.Overwritten && overwritten.LocalTrackId == firstCopy.Id && newReceiver.CountTracks() == 2 && afterOverwrite.Location == firstCopy.Location && afterOverwrite.Title == m.Title && afterOverwrite.Rating == 80 && afterOverwrite.FileSizeBytes == firstBytes.Length && SHA256.HashData(await File.ReadAllBytesAsync(firstCopy.Location)).SequenceEqual(SHA256.HashData(firstBytes)) && newReceiver.CountTracks(new() { PlaylistId = newPlaylist }) == 1, "Overwrite replaces the file and details and keeps the rating and playlist entry");
+        var otherType = afterOverwrite; var wavPath = Path.Combine(root, "share-managed-new", "old-type", "old.wav"); Directory.CreateDirectory(Path.GetDirectoryName(wavPath)!); await File.WriteAllBytesAsync(wavPath, new byte[] { 7 });
+        otherType.Location = wavPath; newReceiver.SaveTrack(otherType);
+        var retyped = await newImport.ImportAsync(shared[0], null, default, SharedDuplicateAction.Overwrite);
+        var afterRetype = newReceiver.GetTrack(retyped.LocalTrackId)!;
+        Check(retyped.Overwritten && !File.Exists(wavPath) && !Directory.Exists(Path.GetDirectoryName(wavPath)!) && File.Exists(afterRetype.Location) && Path.GetExtension(afterRetype.Location) == shared[0].Extension, "Overwriting with another file type stores the new file and removes the old one");
+        var keptBeforeCount = newReceiver.CountTracks(); var keptBytes = await File.ReadAllBytesAsync(afterRetype.Location);
+        var kept = await newImport.ImportAsync(shared[0]);
+        Check(kept.AlreadyImported && newReceiver.CountTracks() == keptBeforeCount && (await File.ReadAllBytesAsync(afterRetype.Location)).SequenceEqual(keptBytes), "Keep existing copies nothing");
 
         try { await new HomeShareClient(ticket with { Secret = "wrong" }).ListAsync(); throw new Exception("Bad secret accepted"); }
         catch (IOException) { Check(true, "Home Sharing rejects incorrect pairing secrets"); }
@@ -194,9 +219,18 @@ try
     Check(dropUpdates.Any(x => x.Phase == "Scan") && dropUpdates.Last().Completed == 2 && File.ReadAllText(dropResult.LogPath).Contains("Unsupported file"), "Dropped imports report progress and log skipped files");
     var repeatedDrop = await dropService.ImportAsync(new[] { dropOne, dropTwo }, dropPlaylist);
     Check(repeatedDrop.Imported == 0 && repeatedDrop.Existing == 2 && repeatedDrop.AddedToPlaylist == 2 && dropStore.CountTracks() == 2 && dropStore.CountTracks(new() { PlaylistId = dropPlaylist }) == 4, "Repeated drops reuse catalog tracks and add requested playlist occurrences");
+    var insideFolder = Directory.CreateDirectory(Path.Combine(dropMedia, "Incoming", "Nested")).FullName; var insideSource = Path.Combine(insideFolder, "inside.flac"); File.Copy(dropOne, insideSource);
+    var outsideBefore = File.Exists(dropOne); var tracksBeforeMove = dropStore.CountTracks();
+    var movedDrop = await dropService.ImportAsync(new[] { Path.Combine(dropMedia, "Incoming") });
+    var movedTrack = dropStore.QueryTracks(new()).Single(t => t.Id == dropStore.FindTrackIdByLocation(t.Location) && !dropStore.QueryTracks(new() { PlaylistId = dropPlaylist }).Any(p => p.Id == t.Id));
+    Check(movedDrop.Imported == 1 && dropStore.CountTracks() == tracksBeforeMove + 1 && !File.Exists(insideSource) && !Directory.Exists(Path.Combine(dropMedia, "Incoming")) && File.Exists(movedTrack.Location) && movedTrack.SourceLocation == movedTrack.Location, "Importing from inside the managed folder moves the file and leaves no duplicate");
+    Check(outsideBefore && File.Exists(dropOne), "Importing from outside the managed folder still leaves the original in place");
+    var settledPath = movedTrack.Location; dropStore.RemoveTracks(new[] { movedTrack.Id });
+    var settledDrop = await dropService.ImportAsync(new[] { settledPath });
+    Check(settledDrop.Imported == 1 && File.Exists(settledPath) && dropStore.FindTrackIdByLocation(settledPath).HasValue, "A file already at its managed path stays there when imported");
     var missingDrop = Path.Combine(root, "missing-dropped.flac");
     var invalidResult = await dropService.ImportAsync(new[] { missingDrop }, dropPlaylist);
-    Check(invalidResult.Failed == 1 && dropStore.CountTracks() == 2 && File.ReadAllText(invalidResult.LogPath).Contains("missing-dropped.flac"), "Dropped imports log missing paths without altering existing tracks");
+    Check(invalidResult.Failed == 1 && dropStore.CountTracks() == 3 && File.ReadAllText(invalidResult.LogPath).Contains("missing-dropped.flac"), "Dropped imports log missing paths without altering existing tracks");
     var unmanagedStore = new LibraryStore(Path.Combine(root, "unmanaged-drop.db"));
     var unmanagedService = new AudioDropImportService(unmanagedStore, Path.Combine(root, "unused-managed"), false, Path.Combine(root, "unmanaged-journals"), Path.Combine(root, "unmanaged-logs"));
     var unmanagedResult = await unmanagedService.ImportAsync(new[] { dropOne });

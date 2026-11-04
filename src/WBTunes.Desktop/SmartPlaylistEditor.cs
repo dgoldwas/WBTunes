@@ -6,29 +6,37 @@ namespace WBTunes.Desktop;
 
 internal sealed class SmartPlaylistEditor : Window
 {
-    private static readonly string[] Fields = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "Kind", "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation", "DateAdded", "LastPlayed", "Playlist", "MediaKind" };
+    private static readonly string[] Fields = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "Kind", "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation", "DateAdded", "LastPlayed", "Playlist", "MediaKind", "Location" };
     private static readonly string[] Operators = { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith", "greaterThan", "lessThan", "atLeast", "atMost", "isAfter", "isBefore", "withinLast", "notWithinLast" };
     private readonly TextBox name = new();
     private readonly TrackQuery query;
     private readonly IReadOnlyList<Playlist> playlistOptions;
     private readonly StackPanel root = new();
     private readonly Func<string, IReadOnlyList<string>> suggestions;
+    private readonly bool readOnly;
+    private static readonly (string Value, string Label)[] MediaKinds = { ("Music", "music"), ("Audiobooks", "audiobooks"), ("ExcludedVideo", "video (not imported)"), ("ExcludedPodcast", "podcasts and iTunes U (not imported)") };
+    private static readonly (string Value, string Label)[] Locations = { ("Computer", "on this computer") };
     public string PlaylistName => name.Text.Trim();
     public TrackQuery Query => query;
 
     public SmartPlaylistEditor(Window owner, string title, string playlistName, TrackQuery existing, IReadOnlyList<Playlist> playlists, Func<string, IReadOnlyList<string>> suggestions)
+        : this(owner, title, playlistName, existing, playlists, suggestions, null) { }
+    /// <summary>With a read-only note, shows the rules for reference and offers no way to change them.</summary>
+    public SmartPlaylistEditor(Window owner, string title, string playlistName, TrackQuery existing, IReadOnlyList<Playlist> playlists, Func<string, IReadOnlyList<string>> suggestions, string? readOnlyNote)
     {
+        readOnly = readOnlyNote != null;
         Owner = owner; Title = title; Width = 850; Height = 600; MinWidth = 680; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         this.suggestions = suggestions; query = existing; playlistOptions = playlists.Where(p => !p.IsFolder).ToArray(); query.RuleGroup ??= new SmartRuleGroup();
+        mediaKindLibrary = playlists.FirstOrDefault(p => p.RawMetadata.Contains("\"Music\":true", StringComparison.Ordinal))?.LibraryId ?? "local";
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); panel.Children.Add(top);
         top.Children.Add(new TextBlock { Text = "Playlist name", Margin = new Thickness(0, 0, 0, 4) }); name.Text = playlistName; top.Children.Add(name);
-        top.Children.Add(new TextBlock { Text = "Match rules below. Groups can match all or any rules.", Margin = new Thickness(0, 12, 0, 8), TextWrapping = TextWrapping.Wrap });
-        top.Children.Add(BuildLimit());
+        top.Children.Add(new TextBlock { Text = readOnlyNote ?? "Match rules below. Groups can match all or any rules.", Margin = new Thickness(0, 12, 0, 8), TextWrapping = TextWrapping.Wrap });
+        var limitRow = BuildLimit(); limitRow.IsEnabled = !readOnly; top.Children.Add(limitRow); name.IsReadOnly = readOnly;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Bottom); panel.Children.Add(buttons);
         var cancel = new Button { Content = "Cancel", Width = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true }; buttons.Children.Add(cancel);
-        var save = new Button { Content = "Save", Width = 90, IsDefault = true }; buttons.Children.Add(save);
+        var save = new Button { Content = "Save", Width = 90, IsDefault = true }; if (readOnly) cancel.Content = "Close"; else buttons.Children.Add(save);
         save.Click += (_, _) =>
         {
             if (PlaylistName.Length == 0) { MessageBox.Show(this, "Enter a playlist name."); return; }
@@ -36,8 +44,10 @@ internal sealed class SmartPlaylistEditor : Window
             if (!ValidateGroup(query.RuleGroup!)) return; DialogResult = true;
         };
         panel.Children.Add(new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
+        root.IsEnabled = !readOnly;
         Render();
     }
+    private readonly string mediaKindLibrary;
     private bool ValidateGroup(SmartRuleGroup group)
     {
         var numeric = new[] { "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation" };
@@ -45,7 +55,10 @@ internal sealed class SmartPlaylistEditor : Window
         {
             var isNumeric = numeric.Contains(rule.Field);
             var isDate = rule.Field is "DateAdded" or "LastPlayed";
+            if (rule.Field == "Location") continue;
             var isPlaylist = rule.Field is "Playlist" or "MediaKind";
+            if (rule.Field == "Location" ? rule.Value != "Computer" || rule.Operator is not ("is" or "isNot") : rule.Field == "MediaKind" && !MediaKinds.Any(k => k.Value == rule.Value))
+            { MessageBox.Show(this, $"Choose a value for {Label(rule.Field)}."); return false; }
             var validDate = rule.Operator is "isAfter" or "isBefore" ? DateTimeOffset.TryParse(rule.Value, out _) :
                 rule.Operator is "withinLast" or "notWithinLast" && long.TryParse(rule.Value, out var seconds) && seconds >= 0;
             if ((isPlaylist && (string.IsNullOrWhiteSpace(rule.SourceLibraryId) || string.IsNullOrWhiteSpace(rule.Value) || rule.Operator is not ("is" or "isNot"))) || (isDate && !validDate) || (isNumeric && (!long.TryParse(rule.Value, out _) || !new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" }.Contains(rule.Operator))) ||
@@ -64,14 +77,14 @@ internal sealed class SmartPlaylistEditor : Window
         var match = new ComboBox { ItemsSource = new[] { "all", "any" }, SelectedItem = group.Match, Width = 70 }; header.Children.Add(match);
         match.SelectionChanged += (_, _) => group.Match = (string)match.SelectedItem;
         header.Children.Add(new TextBlock { Text = " of the following", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) });
-        AddButton(header, "+ Rule", () => { group.Rules.Add(new SmartRule()); Render(); });
-        AddButton(header, "+ Group", () => { group.Groups.Add(new SmartRuleGroup()); Render(); });
-        if (parent != null) AddButton(header, "Remove group", () => { parent.Groups.Remove(group); Render(); });
+        if (!readOnly) AddButton(header, "+ Rule", () => { group.Rules.Add(new SmartRule()); Render(); });
+        if (!readOnly) AddButton(header, "+ Group", () => { group.Groups.Add(new SmartRuleGroup()); Render(); });
+        if (parent != null && !readOnly) AddButton(header, "Remove group", () => { parent.Groups.Remove(group); Render(); });
         foreach (var rule in group.Rules.ToArray())
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) }; body.Children.Add(row);
             var field = new ComboBox { ItemsSource = Fields.Select(x => new { Value = x, Label = Label(x) }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Field, Width = 135 }; row.Children.Add(field);
-            field.SelectionChanged += (_, _) => { rule.Field = (string)field.SelectedValue; rule.Operator = AllowedOperators(rule.Field)[0]; Render(); };
+            field.SelectionChanged += (_, _) => { rule.Field = (string)field.SelectedValue; rule.Operator = AllowedOperators(rule.Field)[0]; if (rule.Field is "Playlist" or "MediaKind" or "Location") rule.Value = ""; Render(); };
             var op = new ComboBox { ItemsSource = AllowedOperators(rule.Field).Select(x => new { Value = x, Label = Label(x) }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Operator, Width = 135, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(op);
             op.SelectionChanged += (_, _) =>
             {
@@ -85,6 +98,16 @@ internal sealed class SmartPlaylistEditor : Window
             {
                 var picker = new ComboBox { ItemsSource = playlistOptions, DisplayMemberPath = "Name", Width = 190, Margin = new Thickness(5, 0, 0, 0), SelectedItem = playlistOptions.FirstOrDefault(p => p.LibraryId == rule.SourceLibraryId && p.PersistentId == rule.Value) };
                 picker.SelectionChanged += (_, _) => { if (picker.SelectedItem is Playlist p) { rule.SourceLibraryId = p.LibraryId; rule.Value = p.PersistentId; } }; row.Children.Add(picker);
+                // Say why a reference can't be followed, because saving such a rule is refused.
+                var target = picker.SelectedItem as Playlist;
+                var problem = target == null && rule.Value.Length > 0 ? "Missing playlist or folder" : target is { IsSmart: true, SmartQueryJson: "" } ? "Saved songs only" : null;
+                if (problem != null) row.Children.Add(new TextBlock { Text = problem, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
+            }
+            else if (rule.Field is "MediaKind" or "Location")
+            {
+                var choices = rule.Field == "MediaKind" ? MediaKinds : Locations;
+                var picker = new ComboBox { ItemsSource = choices.Select(x => new { x.Value, x.Label }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+                picker.SelectionChanged += (_, _) => { rule.Value = (string)picker.SelectedValue; if (rule.Field == "MediaKind" && rule.SourceLibraryId.Length == 0) rule.SourceLibraryId = mediaKindLibrary; }; row.Children.Add(picker);
             }
             else if (rule.Operator is "isAfter" or "isBefore")
                 row.Children.Add(BuildDate(rule));
@@ -104,12 +127,12 @@ internal sealed class SmartPlaylistEditor : Window
                     var value = new TextBox { Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(value); value.TextChanged += (_, _) => rule.Value = value.Text;
                 }
             }
-            AddButton(row, "−", () => { group.Rules.Remove(rule); Render(); });
+            if (!readOnly) AddButton(row, "−", () => { group.Rules.Remove(rule); Render(); });
         }
         foreach (var child in group.Groups.ToArray()) body.Children.Add(BuildGroup(child, group));
         return box;
     }
-    private UIElement BuildLimit()
+    private FrameworkElement BuildLimit()
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         var limit = query.SelectionLimit ?? new SmartLimit();
@@ -155,7 +178,7 @@ internal sealed class SmartPlaylistEditor : Window
     private static string[] AllowedOperators(string field) => field switch
     {
         "DateAdded" or "LastPlayed" => new[] { "isAfter", "isBefore", "withinLast", "notWithinLast" },
-        "Playlist" or "MediaKind" => new[] { "is", "isNot" },
+        "Playlist" or "MediaKind" or "Location" => new[] { "is", "isNot" },
         "Year" or "Rating" or "PlayCount" or "SkipCount" or "DurationMs" or "FileSizeBytes" or "TrackNumber" or "DiscNumber" or "BitRate" or "SampleRate" or "BPM" or "Compilation" => new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" },
         _ => new[] { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith" }
     };
