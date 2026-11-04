@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.04.05 — 2026-11-04
+
+- Song Info stays open when you use the previous and next buttons, showing the new song in the same window.
+- Pulldowns in Song Info list only values that start with what you've typed.
+
 ## 2026.11.04.04 — 2026-11-04
 
 - Pressing Enter while editing in the song list now opens the next song straight away, saving in the background. The list reloads when you finish editing.
