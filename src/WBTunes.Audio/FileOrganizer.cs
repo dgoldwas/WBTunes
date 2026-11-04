@@ -27,6 +27,32 @@ public sealed class FileOrganizer
         return destination;
     }
 
+    // Paths this long still open in older Windows programs and the Explorer.
+    const int MaxPathLength = 259;
+    /// <summary>The path a file should have after its title changes, in the same folder. Whatever comes before the old title in the name, such as a track number, stays.</summary>
+    public static string RenamedForTitle(string location, string previousTitle, string title, int trackNumber, int discNumber, int discCount)
+    {
+        var directory = Path.GetDirectoryName(location)!; var extension = Path.GetExtension(location); var stem = Path.GetFileNameWithoutExtension(location);
+        var previous = SafeName(previousTitle, stem);
+        var prefix = stem.EndsWith(previous, StringComparison.OrdinalIgnoreCase) ? stem[..^previous.Length]
+            : (discNumber > 1 || discCount > 1 ? discNumber + "-" : "") + (trackNumber > 0 ? trackNumber.ToString("D2") + " " : "");
+        var name = SafeName(prefix + title, stem);
+        // Leaves room for a " (2)" suffix. A folder too deep for a useful name keeps the file as it is.
+        var room = MaxPathLength - directory.Length - 1 - extension.Length - 4;
+        if (room < prefix.Length + 8) return location;
+        if (name.Length > room) name = Shorten(name, room);
+        var destination = Path.Combine(directory, name + extension);
+        for (var suffix = 2; !string.Equals(destination, location, StringComparison.OrdinalIgnoreCase) && File.Exists(destination); suffix++)
+            destination = Path.Combine(directory, $"{name} ({suffix}){extension}");
+        return destination;
+    }
+    // Never cuts a character such as an emoji in half, which would make an invalid name.
+    static string Shorten(string text, int length)
+    {
+        if (char.IsHighSurrogate(text[length - 1])) length--;
+        return text[..length].TrimEnd('.', ' ');
+    }
+
     public IReadOnlyList<OrganizeItem> Preview(IEnumerable<OrganizeTrack> tracks, string root)
     {
         root = Path.GetFullPath(root);
@@ -138,7 +164,7 @@ public sealed class FileOrganizer
             var cleaned = new string(text.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray()).Trim().TrimEnd('.', ' ');
             if (Regex.IsMatch(cleaned, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", RegexOptions.IgnoreCase))
                 cleaned = "_" + cleaned;
-            return cleaned.Length > 100 ? cleaned[..100].TrimEnd('.', ' ') : cleaned;
+            return cleaned.Length > 100 ? Shorten(cleaned, 100) : cleaned;
         }
         var result = Clean(value ?? "");
         return result.Length > 0 ? result : Clean(fallback) is { Length: > 0 } safeFallback ? safeFallback : "Unknown";

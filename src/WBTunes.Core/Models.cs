@@ -69,6 +69,8 @@ public sealed class Track
     {
         get; set;
     }
+    /// <summary>Where a live smart playlist's rules place this track. Unlike a playlist position, it isn't a stored occurrence.</summary>
+    public long? SmartPlaylistOrder { get; set; }
     public long? PlaylistPosition
     {
         get; set;
@@ -115,6 +117,9 @@ public sealed class TrackQuery
 {
     public SmartRuleGroup? RuleGroup { get; set; }
     public SmartLimit? SelectionLimit { get; set; }
+    /// <summary>The live smart playlist this query was expanded from. Set when reading; never stored.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public long? SmartPlaylistId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool SmartOrderJoined { get; set; }
     public string Search { get; set; } = "";
     public string SearchField { get; set; } = "All";
     public string? RuleTitle { get; set; }

@@ -309,6 +309,11 @@ try
     string PickedBy(string selection) => orderStore.QueryTracks(new() { PlaylistId = orderStore.CreateSmartPlaylist("By " + selection, new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 1, Selection = selection } }) }).Single().Title;
     Check(PickedBy("name") == "Alpha" && PickedBy("album") == "Gamma" && PickedBy("genre") == "Gamma" && PickedBy("highestRated") == "Alpha" && PickedBy("lowestRated") == "Beta" && PickedBy("mostOftenPlayed") == "Gamma" && PickedBy("leastOftenPlayed") == "Alpha" && PickedBy("mostRecentlyAdded") == "Alpha" && PickedBy("leastRecentlyAdded") == "Beta",
           "Limits pick tracks in the selected order");
+    var byNameList = orderStore.CreateSmartPlaylist("All by name", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 3, Selection = "name" } });
+    var generated = orderStore.QueryTracks(new() { PlaylistId = byNameList, SortBy = "PlaylistOrder" });
+    Check(generated.Select(t => t.Title).SequenceEqual(new[] { "Alpha", "Beta", "Gamma" }) && generated.Select(t => t.SmartPlaylistOrder).SequenceEqual(new long?[] { 0, 1, 2 }) && generated.All(t => t.PlaylistPosition == null), "Playlist Order shows the order a smart playlist generates");
+    Check(orderStore.QueryQueue(new() { PlaylistId = byNameList, SortBy = "PlaylistOrder" }).Select(e => e.TrackId).SequenceEqual(generated.Select(t => t.Id)), "Playing a smart playlist follows its generated order");
+    Check(orderStore.QueryTracks(new() { PlaylistId = byNameList, SortBy = "PlaylistOrder", Desc = true, Search = "Gamma", SearchField = "Title" }).Single().SmartPlaylistOrder == 2, "Filtering a smart playlist keeps its generated numbers");
     var playedId = orderStore.QueryTracks(new() { Search = "Beta", SearchField = "Title" }).Single().Id; orderStore.RecordPlay(playedId);
     Check(PickedBy("mostRecentlyPlayed") == "Beta" && PickedBy("leastRecentlyPlayed") != "Beta", "Limits can pick by most or least recently played, with never-played tracks counting as least recent");
     Check(SmartLimit.Selections.All(x => { try { PickedBy(x.Value); return true; } catch (InvalidDataException) { return false; } }), "Every offered limit selection can be evaluated");

@@ -16,7 +16,7 @@ public static class ManagedImportMove
         try { File.Delete(source); EmptyManagedFolders.RemoveForDeletedFile(managedRoot, source); return null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"{Path.GetFileName(source)} was imported, but the original remains at {source}: {ex.Message}"; }
     }
-    static bool IsInside(string managedRoot, string path)
+    internal static bool IsInside(string managedRoot, string path)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managedRoot));
         if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
@@ -24,6 +24,39 @@ public static class ManagedImportMove
         for (var directory = Path.GetDirectoryName(path); directory != null && !string.Equals(directory, root, StringComparison.OrdinalIgnoreCase); directory = Path.GetDirectoryName(directory))
             if (Directory.Exists(directory) && (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return false;
         return true;
+    }
+}
+
+/// <summary>Renames a managed file to match its track's new title. Files outside the managed folder keep their names.</summary>
+public static class ManagedFileRename
+{
+    /// <summary>Returns a problem to report, or null. The title stays changed even if the file can't be renamed.</summary>
+    public static string? Apply(LibraryStore store, string? managedRoot, Track track, string previousTitle, string journalDirectory)
+    {
+        var source = track.Location;
+        if (string.IsNullOrWhiteSpace(managedRoot) || string.IsNullOrWhiteSpace(source) || !File.Exists(source)) return null;
+        source = Path.GetFullPath(source);
+        if (!ManagedImportMove.IsInside(managedRoot, source) || store.HasOtherTrackAtLocation(source, new[] { track.Id })) return null;
+        var destination = FileOrganizer.RenamedForTitle(source, previousTitle, track.Title, track.TrackNumber, track.DiscNumber, track.DiscCount);
+        if (string.Equals(source, destination, StringComparison.Ordinal)) return null;
+        var previousSource = track.SourceLocation; var moved = false;
+        try
+        {
+            // If the app stops between the rename and saving, this record says where the file went.
+            Directory.CreateDirectory(journalDirectory);
+            File.AppendAllText(Path.Combine(journalDirectory, "title-renames.jsonl"), System.Text.Json.JsonSerializer.Serialize(new { utc = DateTime.UtcNow, track.Id, source, destination }) + "\n");
+            File.Move(source, destination); moved = true;
+            track.Location = destination;
+            if (string.Equals(previousSource, source, StringComparison.OrdinalIgnoreCase)) track.SourceLocation = destination;
+            store.SaveTrack(track);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            track.Location = source; track.SourceLocation = previousSource;
+            if (moved) try { File.Move(destination, source); } catch (Exception undo) when (undo is IOException or UnauthorizedAccessException) { return $"“{track.Title}” was renamed on disk to {destination}, but the library still points at {source}: {ex.Message}"; }
+            return $"The title of “{track.Title}” changed, but its file keeps its old name: {ex.Message}";
+        }
     }
 }
 

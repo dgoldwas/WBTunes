@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using WBTunes.Desktop;
 using WBTunes.Core;
@@ -331,7 +332,15 @@ internal static class Program
                 if (occurrencesItem.Visibility == Visibility.Visible) throw new Exception("The playlist remove item showed on a smart playlist");
                 Node(playlistA).IsSelected = true; await Task.Delay(400);
                 if (occurrencesItem.Visibility != Visibility.Visible) throw new Exception("The playlist remove item is missing on a playlist");
-                Console.WriteLine("PASS The playlist remove item only shows on regular playlists");
+                var moveUpItem = (MenuItem)windowType.GetField("MoveOccurrenceUpMenuItem", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!; var moveDownItem = (MenuItem)windowType.GetField("MoveOccurrenceDownMenuItem", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                if (moveUpItem.Visibility != Visibility.Visible || moveDownItem.Visibility != Visibility.Visible) throw new Exception("The playlist move items are missing on a playlist");
+                Node(randomPlaylist).IsSelected = true; await Task.Delay(400);
+                if (moveUpItem.Visibility == Visibility.Visible || moveDownItem.Visibility == Visibility.Visible) throw new Exception("The playlist move items showed on a smart playlist");
+                if (grid.Columns.First(x => x.SortMemberPath == "PlaylistOrder").Visibility != Visibility.Visible || (string)sortField.GetValue(window)! != "PlaylistOrder" || !grid.Items.OfType<MainWindow.TrackRow>().Select(r => r.PlaylistOrderText).SequenceEqual(new[] { "1", "2", "3" })) throw new Exception("A smart playlist did not show its generated order");
+                ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(400);
+                if (moveUpItem.Visibility == Visibility.Visible) throw new Exception("The playlist move items showed in the library");
+                Node(playlistA).IsSelected = true; await Task.Delay(400);
+                Console.WriteLine("PASS Playlist-only menu items hide elsewhere, and smart playlists show their generated order");
                 var inlineFile = System.IO.Path.Combine(App.DataDirectory, "inline-edit.wav");
                 var inlineSamples = new byte[8000]; using (var wav = new System.IO.BinaryWriter(System.IO.File.Create(inlineFile)))
                 { wav.Write("RIFF"u8); wav.Write(36 + inlineSamples.Length); wav.Write("WAVEfmt "u8); wav.Write(16); wav.Write((short)1); wav.Write((short)1); wav.Write(8000); wav.Write(8000); wav.Write((short)1); wav.Write((short)8); wav.Write("data"u8); wav.Write(inlineSamples.Length); wav.Write(inlineSamples); }
@@ -360,6 +369,21 @@ internal static class Program
                 grid.CurrentCell = new DataGridCellInfo(inlineRow, grid.Columns.First(c => c.SortMemberPath == "Title"));
                 if (grid.BeginEdit() && Descendants(grid).OfType<TextBox>().Any()) throw new Exception("Inline editing started without a slow click or F2");
                 Console.WriteLine("PASS Inline edits save titles and composers to the file and library, and undo on failure");
+                KeyEventArgs PressKey(Key key) => new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                var keyDown = windowType.GetMethod("Tracks_KeyDown", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var firstRow = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Title == "Inline after"); var nextRow = (MainWindow.TrackRow)grid.Items[grid.Items.IndexOf(firstRow) + 1];
+                grid.SelectedItem = firstRow; grid.CurrentCell = new DataGridCellInfo(firstRow, grid.Columns.First(c => c.SortMemberPath == "Album")); grid.UpdateLayout();
+                var f2 = PressKey(Key.F2); keyDown.Invoke(window, new object[] { grid, f2 }); grid.UpdateLayout();
+                var f2Editor = Descendants(grid).OfType<TextBox>().FirstOrDefault();
+                if (!f2.Handled || f2Editor?.Text != "Inline after") throw new Exception("F2 did not edit the title of the selected song");
+                f2Editor.Text = "Inline entered";
+                keyDown.Invoke(window, new object[] { grid, PressKey(Key.Enter) }); await Task.Delay(900); grid.UpdateLayout();
+                var enterEditor = Descendants(grid).OfType<TextBox>().FirstOrDefault();
+                if (liveStore.GetTrack(inlineId)!.Title != "Inline entered") throw new Exception("Enter did not save the inline edit");
+                if (enterEditor?.Text != nextRow.Title || (enterEditor.DataContext as MainWindow.TrackRow)?.Track.Id != nextRow.Track.Id) throw new Exception("Enter did not open the same field on the next song");
+                grid.CancelEdit(DataGridEditingUnit.Row); await Task.Delay(200);
+                if (Descendants(grid).OfType<TextBox>().Any()) throw new Exception("Cancelling the next song's edit left it open");
+                Console.WriteLine("PASS F2 edits the selected song, and Enter saves and edits the same field on the next song");
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;

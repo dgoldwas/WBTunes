@@ -228,6 +228,37 @@ try
     var settledPath = movedTrack.Location; dropStore.RemoveTracks(new[] { movedTrack.Id });
     var settledDrop = await dropService.ImportAsync(new[] { settledPath });
     Check(settledDrop.Imported == 1 && File.Exists(settledPath) && dropStore.FindTrackIdByLocation(settledPath).HasValue, "A file already at its managed path stays there when imported");
+    var renameRoot = Directory.CreateDirectory(Path.Combine(root, "rename-managed")).FullName; var renameFolder = Directory.CreateDirectory(Path.Combine(renameRoot, "Artist", "Album")).FullName; var renameJournals = Path.Combine(root, "rename-journals");
+    var renameStore = new LibraryStore(Path.Combine(root, "rename.db"));
+    Track RenameTrack(string file, string title, int number = 0, string? folder = null, int disc = 0) { var path = Path.Combine(folder ?? renameFolder, file); File.WriteAllText(path, file); var id = renameStore.AddTrack(new Track { Title = title, TrackNumber = number, DiscNumber = disc, Location = path }); return renameStore.GetTrack(id)!; }
+    string? Retitle(Track track, string title) { var previous = track.Title; track.Title = title; return ManagedFileRename.Apply(renameStore, renameRoot, track, previous, renameJournals); }
+    var numbered = RenameTrack("18 Ragtime.mp3", "Ragtime", 18); Retitle(numbered, "New Ragtime");
+    Check(Path.GetFileName(numbered.Location) == "18 New Ragtime.mp3" && File.Exists(numbered.Location) && !File.Exists(Path.Combine(renameFolder, "18 Ragtime.mp3")) && renameStore.GetTrack(numbered.Id)!.Location == numbered.Location && renameStore.GetTrack(numbered.Id)!.SourceLocation == numbered.Location, "A new title renames the file, keeps its track number and updates the library");
+    var numberInTitle = RenameTrack("08 Between Realities.mp3", "08 Between Realities"); Retitle(numberInTitle, "Between");
+    Check(Path.GetFileName(numberInTitle.Location) == "Between.mp3", "A number that was part of the old title isn't kept as a prefix");
+    var multiDisc = RenameTrack("21-41 Cirque.m4a", "Cirque", 41, disc: 21); Retitle(multiDisc, "Circus");
+    Check(Path.GetFileName(multiDisc.Location) == "21-41 Circus.m4a", "A disc and track prefix stays when the title changes");
+    var mismatched = RenameTrack("track7.mp3", "Something else", 7); Retitle(mismatched, "Seven");
+    Check(Path.GetFileName(mismatched.Location) == "07 Seven.mp3", "A file not named after its title takes the usual number and title form");
+    var special = RenameTrack("01 Special.mp3", "Special", 1); Retitle(special, "AC/DC: What? <Live> \"Now\"... ");
+    Check(Path.GetFileName(special.Location) == "01 AC_DC_ What_ _Live_ _Now_.mp3" && File.Exists(special.Location), "Characters Windows doesn't allow in a file name are replaced, and trailing dots are removed");
+    var reserved = RenameTrack("Reserved.mp3", "Reserved"); Retitle(reserved, "CON");
+    Check(Path.GetFileName(reserved.Location) == "_CON.mp3" && File.Exists(reserved.Location), "Reserved Windows names are made safe");
+    var longName = RenameTrack("Long.mp3", "Long"); Retitle(longName, new string('x', 99) + "😀" + new string('y', 80));
+    var longStem = Path.GetFileNameWithoutExtension(longName.Location);
+    Check(longStem.Length <= 100 && File.Exists(longName.Location) && !char.IsSurrogate(longStem[^1]) && longName.Title.Length > 100, "A long title is cut to a safe file name without splitting a character, and the title itself stays whole");
+    var deepFolder = Directory.CreateDirectory(Path.Combine(renameRoot, new string('d', 60), new string('e', 60))).FullName;
+    var deepTrack = RenameTrack("Deep.mp3", "Deep", folder: deepFolder); Retitle(deepTrack, new string('z', 95));
+    Check(deepTrack.Location.Length <= 259 && File.Exists(deepTrack.Location), "A file name is shortened further so the whole path stays within the Windows limit");
+    var taken = RenameTrack("Taken.mp3", "Taken"); var collider = RenameTrack("Other.mp3", "Other"); Retitle(collider, "Taken");
+    Check(Path.GetFileName(collider.Location) == "Taken (2).mp3" && File.Exists(taken.Location), "A new title never overwrites another file");
+    var caseOnly = RenameTrack("lower.mp3", "lower"); Retitle(caseOnly, "LOWER");
+    Check(Directory.GetFiles(renameFolder, "LOWER.mp3").Select(Path.GetFileName).Single() == "LOWER.mp3" && caseOnly.Location.EndsWith("LOWER.mp3", StringComparison.Ordinal), "A change of capitals alone renames the file");
+    var renameOutsideFolder = Directory.CreateDirectory(Path.Combine(root, "rename-outside")).FullName; var renameOutside = RenameTrack("Outside.mp3", "Outside", folder: renameOutsideFolder); Retitle(renameOutside, "Moved");
+    Check(Path.GetFileName(renameOutside.Location) == "Outside.mp3" && File.Exists(renameOutside.Location), "Files outside the managed folder keep their names");
+    var lockedTrack = RenameTrack("Locked.mp3", "Locked"); var lockedPath = lockedTrack.Location; string? lockedProblem;
+    using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.Read)) lockedProblem = Retitle(lockedTrack, "Unlocked");
+    Check(lockedProblem != null && lockedTrack.Location == lockedPath && File.Exists(lockedPath) && renameStore.GetTrack(lockedTrack.Id)!.Location == lockedPath, "A file in use keeps its name and the problem is reported");
     var missingDrop = Path.Combine(root, "missing-dropped.flac");
     var invalidResult = await dropService.ImportAsync(new[] { missingDrop }, dropPlaylist);
     Check(invalidResult.Failed == 1 && dropStore.CountTracks() == 3 && File.ReadAllText(invalidResult.LogPath).Contains("missing-dropped.flac"), "Dropped imports log missing paths without altering existing tracks");

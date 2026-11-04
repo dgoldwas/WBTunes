@@ -462,20 +462,8 @@ public sealed partial class LibraryStore
         {
             // Like iTunes, take matching tracks in the chosen order until the next one would pass the limit.
             if (q.PlaylistId.HasValue || limit.Value <= 0) throw new InvalidDataException("Unsupported smart playlist limit.");
-            const string lastPlayed = "julianday(nullif(max(coalesce(t.last_played,''),coalesce(t.local_last_played,'')),''))", added = "julianday(nullif(t.date_added,''))";
-            const string albumOrder = "coalesce(nullif(t.sort_album,''),t.album) COLLATE NOCASE,t.disc_number,t.track_number";
             var selectionJoin = "";
-            var selectionOrder = limit.Selection switch
-            {
-                "random" => RandomSelectionOrder(limit, cmd, prefix, ref selectionJoin), "album" => albumOrder,
-                "artist" => "coalesce(nullif(t.sort_artist,''),t.artist) COLLATE NOCASE," + albumOrder,
-                "genre" => "t.genre COLLATE NOCASE," + albumOrder, "name" => "coalesce(nullif(t.sort_title,''),t.title) COLLATE NOCASE",
-                "highestRated" => "t.rating DESC", "lowestRated" => "t.rating",
-                "mostRecentlyPlayed" => lastPlayed + " DESC", "leastRecentlyPlayed" => lastPlayed,
-                "mostOftenPlayed" => "(t.imported_plays+t.local_plays) DESC", "leastOftenPlayed" => "(t.imported_plays+t.local_plays)",
-                "mostRecentlyAdded" => added + " DESC", "leastRecentlyAdded" => added,
-                _ => throw new InvalidDataException("Unsupported smart playlist limit selection.")
-            };
+            var selectionOrder = SelectionOrder(limit, cmd, prefix, ref selectionJoin);
             var (measure, scale) = limit.Unit switch
             {
                 "items" => ("1", 1L), "minutes" => ("t.duration_ms", 60_000L), "hours" => ("t.duration_ms", 3_600_000L),
@@ -487,6 +475,31 @@ public sealed partial class LibraryStore
             where = $"t.id IN (SELECT id FROM (SELECT t.id AS id, sum({measure}) OVER (ORDER BY {selectionOrder}, t.id ROWS UNBOUNDED PRECEDING) AS running FROM tracks t {selectionJoin} WHERE {where}) WHERE running <= {parameter})";
         }
         return where;
+    }
+    private const string AlbumOrder = "coalesce(nullif(t.sort_album,''),t.album) COLLATE NOCASE,t.disc_number,t.track_number";
+    private const string ArtistOrder = "coalesce(nullif(t.sort_artist,''),t.artist) COLLATE NOCASE," + AlbumOrder;
+    private static string SelectionOrder(SmartLimit limit, SqliteCommand cmd, string prefix, ref string join)
+    {
+        const string lastPlayed = "julianday(nullif(max(coalesce(t.last_played,''),coalesce(t.local_last_played,'')),''))", added = "julianday(nullif(t.date_added,''))";
+        return limit.Selection switch
+        {
+            "random" => RandomSelectionOrder(limit, cmd, prefix, ref join), "album" => AlbumOrder, "artist" => ArtistOrder,
+            "genre" => "t.genre COLLATE NOCASE," + AlbumOrder, "name" => "coalesce(nullif(t.sort_title,''),t.title) COLLATE NOCASE",
+            "highestRated" => "t.rating DESC", "lowestRated" => "t.rating",
+            "mostRecentlyPlayed" => lastPlayed + " DESC", "leastRecentlyPlayed" => lastPlayed,
+            "mostOftenPlayed" => "(t.imported_plays+t.local_plays) DESC", "leastOftenPlayed" => "(t.imported_plays+t.local_plays)",
+            "mostRecentlyAdded" => added + " DESC", "leastRecentlyAdded" => added,
+            _ => throw new InvalidDataException("Unsupported smart playlist limit selection.")
+        };
+    }
+    /// <summary>Numbers a live smart playlist's tracks in the order its rules generate: the limit's selection order, otherwise by artist and album. Browser filters don't renumber them.</summary>
+    private static (string Order, string From) SmartOrderSource(TrackQuery q, SqliteCommand cmd)
+    {
+        if (q.SmartPlaylistId == null || q.RequiredRule is not { } rule) return ("NULL", "");
+        var join = ""; var order = rule.SelectionLimit is { } limit ? SelectionOrder(limit, cmd, "so_", ref join) : ArtistOrder;
+        var where = Filter(rule, cmd, "so_rule_");
+        q.SmartOrderJoined = true;
+        return ("so.ord", $"JOIN (SELECT t.id AS id,row_number() OVER (ORDER BY {order},t.id)-1 AS ord FROM tracks t {join} WHERE {where}) so ON so.id=t.id");
     }
     /// <summary>Saved picks come first, so they stay until they stop matching; the playlist's seed then decides which songs fill any room.</summary>
     private static string RandomSelectionOrder(SmartLimit limit, SqliteCommand cmd, string prefix, ref string join)
@@ -659,6 +672,7 @@ public sealed partial class LibraryStore
         var query = JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(source))!;
         query.PlaylistId = null;
         query.RequiredRule = rule;
+        query.SmartPlaylistId = source.PlaylistId;
         return query;
     }
     private static string SortExpression(TrackQuery q)
@@ -682,6 +696,8 @@ public sealed partial class LibraryStore
                 sort = "coalesce(nullif(t.sort_composer,''),t.composer)";
             if (term.Field.Equals("PlaylistOrder", StringComparison.OrdinalIgnoreCase) && q.PlaylistId.HasValue)
                 sort = "pi.position";
+            if (term.Field.Equals("PlaylistOrder", StringComparison.OrdinalIgnoreCase) && q.SmartOrderJoined)
+                sort = "so.ord";
             expressions.Add($"{sort} COLLATE WBTUNES_NOCASE {(term.Desc ? "DESC" : "ASC")}");
         }
         expressions.Add("t.disc_number,t.track_number,t.id");
@@ -695,16 +711,17 @@ public sealed partial class LibraryStore
         cancellationToken.ThrowIfCancellationRequested(); using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
         var q = ExpandSmart(query, c);
         using var cmd = c.CreateCommand();
-        var where = Filter(q, cmd);
-        cmd.CommandText = $"SELECT {TrackColumns},{(q.PlaylistId.HasValue ? "pi.position" : "NULL")} AS playlist_position FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} ORDER BY {SortExpression(q)} LIMIT $limit OFFSET $offset";
+        var where = Filter(q, cmd); var smartOrder = SmartOrderSource(q, cmd);
+        cmd.CommandText = $"SELECT {TrackColumns},{(q.PlaylistId.HasValue ? "pi.position" : "NULL")} AS playlist_position,{smartOrder.Order} AS smart_order FROM tracks t {(q.PlaylistId.HasValue ? Join : smartOrder.From)} WHERE {where} ORDER BY {SortExpression(q)} LIMIT $limit OFFSET $offset";
         cmd.Parameters.AddWithValue("$limit", Math.Clamp(q.Limit, 1, 1000000));
         cmd.Parameters.AddWithValue("$offset", Math.Max(0, q.Offset));
         using var r = cmd.ExecuteReader();
-        var result = new List<Track>(); var readTrack = TrackReader(r); var position = r.GetOrdinal("playlist_position");
+        var result = new List<Track>(); var readTrack = TrackReader(r); var position = r.GetOrdinal("playlist_position"); var smartPosition = r.GetOrdinal("smart_order");
         while (r.Read())
         {
             var track = readTrack(r);
             track.PlaylistPosition = r.IsDBNull(position) ? null : r.GetInt64(position);
+            track.SmartPlaylistOrder = r.IsDBNull(smartPosition) ? null : r.GetInt64(smartPosition);
             result.Add(track);
         }
         return result;
@@ -763,8 +780,8 @@ public sealed partial class LibraryStore
         using var c = Open();
         var q = ExpandSmart(query, c);
         using var cmd = c.CreateCommand();
-        var where = Filter(q, cmd);
-        cmd.CommandText = $"SELECT t.id,{(q.PlaylistId.HasValue ? "pi.position" : "NULL")} AS playlist_position FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} ORDER BY {SortExpression(q)} LIMIT 1000000";
+        var where = Filter(q, cmd); var smartOrder = SmartOrderSource(q, cmd);
+        cmd.CommandText = $"SELECT t.id,{(q.PlaylistId.HasValue ? "pi.position" : "NULL")} AS playlist_position FROM tracks t {(q.PlaylistId.HasValue ? Join : smartOrder.From)} WHERE {where} ORDER BY {SortExpression(q)} LIMIT 1000000";
         using var r = cmd.ExecuteReader();
         var result = new List<QueueEntry>();
         while (r.Read())

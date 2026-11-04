@@ -373,6 +373,7 @@ public partial class MainWindow : Window
             var selectedKeys = TracksGrid.SelectedItems.Cast<TrackRow>().Select(row => (row.Track.Id, row.Track.PlaylistPosition)).ToHashSet();
             var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
             TracksGrid.SelectedItems.Clear();
+            if (inlineEditing) { refreshAfterInlineEdit = true; return; }
             TracksGrid.ItemsSource = rows;
             UpdateSortControls();
             foreach (var row in rows)
@@ -383,7 +384,7 @@ public partial class MainWindow : Window
             PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
             RefreshSelectionButton.Visibility = !RemoteView && p?.HasRandomLimit == true ? Visibility.Visible : Visibility.Collapsed;
-            RemoveOccurrencesMenuItem.Visibility = !RemoteView && p is { IsFolder: false, IsSmart: false } ? Visibility.Visible : Visibility.Collapsed;
+            RemoveOccurrencesMenuItem.Visibility = MoveOccurrenceUpMenuItem.Visibility = MoveOccurrenceDownMenuItem.Visibility = !RemoteView && p is { IsFolder: false, IsSmart: false } ? Visibility.Visible : Visibility.Collapsed;
             Notice.Text = RemoteView ? "Shared library is read-only. Drag tracks to your local library or a local playlist to copy them." : p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : p is { IsSmart: false, IsFolder: false } ? "Click Playlist Order to sort, then drag tracks to rearrange this playlist. Click any header to sort." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist.";
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
@@ -407,7 +408,7 @@ public partial class MainWindow : Window
         sortTerms.Clear();
         if (settings.ViewSorts.TryGetValue(SortViewKey, out var saved) && saved is { Count: > 0 }) sortTerms.AddRange(saved);
         else if (!playlistId.HasValue && settings.SortTerms is { Count: > 0 } && settings.SortTerms.All(term => term.Field != "PlaylistOrder")) sortTerms.AddRange(settings.SortTerms);
-        else sortTerms.Add(new SortTerm("Album"));
+        else sortTerms.Add(new SortTerm(playlists.Any(p => p.Id == playlistId && p.IsSmart) ? "PlaylistOrder" : "Album"));
         sortBy = sortTerms[0].Field; desc = sortTerms[0].Desc;
     }
     int artworkRequest;
@@ -585,9 +586,9 @@ public partial class MainWindow : Window
         {
             if (column.SortMemberPath == "PlaylistOrder")
             {
-                var regularPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
-                if (regularPlaylist && column.Visibility != Visibility.Visible) { column.Visibility = Visibility.Visible; column.DisplayIndex = 0; }
-                else if (!regularPlaylist) column.Visibility = Visibility.Collapsed;
+                var orderedPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder);
+                if (orderedPlaylist && column.Visibility != Visibility.Visible) { column.Visibility = Visibility.Visible; column.DisplayIndex = 0; }
+                else if (!orderedPlaylist) column.Visibility = Visibility.Collapsed;
             }
             var term = sortTerms.FirstOrDefault(t => t.Field == column.SortMemberPath);
             if (term == null && sortTerms.Count == 0 && sortBy == column.SortMemberPath) term = new SortTerm(sortBy, desc);
@@ -702,8 +703,8 @@ public partial class MainWindow : Window
     {
         if (parent == null) return;
         if (clear) parent.Items.Clear();
-        var regularPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder && !p.IsSmart);
-        foreach (var column in TracksGrid.Columns.Where(c => c.SortMemberPath != "PlaylistOrder" || regularPlaylist).OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
+        var orderedPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder);
+        foreach (var column in TracksGrid.Columns.Where(c => c.SortMemberPath != "PlaylistOrder" || orderedPlaylist).OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
         {
             var item = new MenuItem { Header = column.Header, IsCheckable = true, IsChecked = column.Visibility == Visibility.Visible, Tag = column, StaysOpenOnClick = true, Style = (Style)FindResource("ColumnChecklistItem") };
             item.Click += (_, _) => { var col = (DataGridColumn)item.Tag; if (item.IsChecked || TracksGrid.Columns.Count(c => c.Visibility == Visibility.Visible) > 1) { col.Visibility = item.IsChecked ? Visibility.Visible : Visibility.Collapsed; SaveSettings(); } else item.IsChecked = true; };
@@ -1251,6 +1252,7 @@ public partial class MainWindow : Window
     Point trackDragStart; DataGridRow? trackDragRow; bool deferredTrackClick;
     static readonly HashSet<string> InlineEditFields = new(StringComparer.Ordinal) { "Title", "Artist", "Composer" };
     bool inlineEditing, inlineEditAllowed, refreshAfterInlineEdit; DataGridCell? inlineEditCandidate; DispatcherTimer? inlineEditTimer;
+    (long TrackId, long? Position, DataGridColumn Column)? inlineEditNext;
     void CancelPendingInlineEdit() { inlineEditTimer?.Stop(); inlineEditTimer = null; inlineEditCandidate = null; }
     // A second click on the only selected song edits the cell, after waiting long enough to be sure it isn't a double-click that plays it.
     void ScheduleInlineEdit(TrackRow row, DataGridColumn column)
@@ -1266,6 +1268,7 @@ public partial class MainWindow : Window
     }
     void BeginInlineEdit(TrackRow row, DataGridColumn column)
     {
+        TracksGrid.SelectedItem = row; TracksGrid.ScrollIntoView(row, column); TracksGrid.UpdateLayout();
         TracksGrid.CurrentCell = new DataGridCellInfo(row, column); TracksGrid.Focus();
         inlineEditAllowed = true;
         try { TracksGrid.BeginEdit(); } finally { inlineEditAllowed = false; }
@@ -1273,7 +1276,7 @@ public partial class MainWindow : Window
     void Tracks_BeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
     {
         // Only a slow click or F2 starts editing: typing and single clicks keep their usual meaning in the song list.
-        if ((!inlineEditAllowed && e.EditingEventArgs is not KeyEventArgs { Key: Key.F2 }) || RemoteView || busy) { e.Cancel = true; return; }
+        if (!inlineEditAllowed || RemoteView || busy) { e.Cancel = true; return; }
         CancelPendingInlineEdit(); inlineEditing = true;
     }
     void Tracks_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
@@ -1294,17 +1297,42 @@ public partial class MainWindow : Window
             var refresh = refreshAfterInlineEdit; refreshAfterInlineEdit = false;
             if (previous != null) { await SaveInlineEditAsync(row!.Track, field, previous); refresh = true; }
             if (refresh) await RefreshAsync();
+            if (inlineEditNext is { } next && e.EditAction == DataGridEditAction.Commit)
+            {
+                var nextRow = TracksGrid.Items.OfType<TrackRow>().FirstOrDefault(item => item.Track.Id == next.TrackId && item.Track.PlaylistPosition == next.Position);
+                if (nextRow != null) BeginInlineEdit(nextRow, next.Column);
+            }
+            inlineEditNext = null;
         });
+    }
+    // Enter saves and moves on to the same field of the next song. The next song is found by identity, because saving reloads the rows.
+    void CommitInlineEditAndMoveDown()
+    {
+        if (TracksGrid.CurrentItem is TrackRow row && TracksGrid.CurrentColumn is { } column && TracksGrid.Items.IndexOf(row) is var index and >= 0 && index + 1 < TracksGrid.Items.Count && TracksGrid.Items[index + 1] is TrackRow next)
+            inlineEditNext = (next.Track.Id, next.Track.PlaylistPosition, column);
+        TracksGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+    }
+    void BeginInlineEditFromKeyboard()
+    {
+        if (RemoteView || TracksGrid.SelectedItem is not TrackRow row) return;
+        var column = TracksGrid.CurrentColumn is { IsReadOnly: false } current ? current : TracksGrid.Columns.First(c => c.SortMemberPath == "Title");
+        BeginInlineEdit(row, column);
     }
     async Task SaveInlineEditAsync(Track track, string field, string previous)
     {
         var property = typeof(Track).GetProperty(field)!; var saved = false; var failure = "Wait for the current library operation to finish."; var changed = new HashSet<string>(StringComparer.Ordinal) { field };
+        string? renameProblem = null; var mediaRoot = settings.MediaRoot; var journals = Path.Combine(App.DataDirectory, "journals");
         await RunJob("Writing audio tags…", async () =>
         {
-            try { await Task.Run(() => { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changed); store.SaveTrack(track); }); saved = true; }
+            try { await Task.Run(() =>
+            {
+                AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changed); store.SaveTrack(track); saved = true;
+                if (field == "Title") renameProblem = ManagedFileRename.Apply(store, mediaRoot, track, previous, journals);
+            }); }
             catch (Exception ex) when (ex is not OperationCanceledException) { failure = ex.Message; }
         });
         if (!saved) { property.SetValue(track, previous); ShowNotice($"The change to “{previous}” wasn't saved: {failure}", warning: true); return; }
+        if (renameProblem != null) ShowNotice(renameProblem, warning: true);
         if (field == "Artist" && !string.IsNullOrWhiteSpace(settings.MediaRoot)) await AutoOrganizeEditedTracksAsync(new[] { track });
     }
     Point playlistDragStart; TreeViewItem? playlistDragNode;
@@ -1624,9 +1652,15 @@ public partial class MainWindow : Window
                 parsed[i] = values[i];
         }
         var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+        var previousTitles = tracks.ToDictionary(track => track.Id, track => track.Title);
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return;
         await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); });
         if (changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Compilation" })) await AutoOrganizeEditedTracksAsync(tracks);
+        else if (changedFields.Contains("Title")) await RunJob("Renaming audio files…", async () =>
+        {
+            var problems = await Task.Run(() => tracks.Where(track => store.GetTrack(track.Id)?.Title == track.Title).Select(track => ManagedFileRename.Apply(store, settings.MediaRoot, track, previousTitles[track.Id], Path.Combine(App.DataDirectory, "journals"))).OfType<string>().ToArray());
+            if (problems.Length > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
+        });
         if (result.ArtworkChanged) visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
     }
     async Task AutoOrganizeEditedTracksAsync(IReadOnlyList<Track> tracks)
@@ -2180,7 +2214,12 @@ public partial class MainWindow : Window
     }
     async void Tracks_KeyDown(object sender, KeyEventArgs e)
     {
-        if (inlineEditing) return;
+        if (inlineEditing)
+        {
+            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; CommitInlineEditAndMoveDown(); }
+            return;
+        }
+        if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; BeginInlineEditFromKeyboard(); return; }
         if ((e.Key == Key.Delete || e.Key == Key.Back) && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -2409,7 +2448,7 @@ public partial class MainWindow : Window
             get;
         }
         // Editable columns need setters, but Tracks_CellEditEnding checks and applies the new text, so the grid's own write-back does nothing.
-        public string PlaylistOrderText => Track.PlaylistPosition.HasValue ? (Track.PlaylistPosition.Value + 1).ToString(CultureInfo.InvariantCulture) : "";
+        public string PlaylistOrderText => (Track.PlaylistPosition ?? Track.SmartPlaylistOrder) is { } order ? (order + 1).ToString(CultureInfo.InvariantCulture) : "";
         public string GroupLabel { get { var key = groupField switch { "Album" => Track.Album, "Artist" => Track.Artist, "AlbumArtist" => Track.AlbumArtist, "Genre" => Track.Genre, "Composer" => Track.Composer, "Grouping" => Track.Grouping, "Year" => Track.Year.ToString(CultureInfo.InvariantCulture), "Rating" => Track.Rating.ToString(CultureInfo.InvariantCulture), "PlayCount" => Track.PlayCount.ToString(CultureInfo.InvariantCulture), "SkipCount" => Track.SkipCount.ToString(CultureInfo.InvariantCulture), "Compilation" => Track.Compilation ? "Yes" : "No", "Enabled" => Track.Enabled ? "Yes" : "No", "Kind" => Track.Kind, "DateAdded" => Track.DateAdded?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", _ => "" }; var name = groupField switch { "Year" when Track.Year == 0 => "Unknown", "DateAdded" when key == "" => "Unknown", "Rating" => key + "/100", "PlayCount" => key + " plays", "SkipCount" => key + " skips", _ => string.IsNullOrWhiteSpace(key) ? "Unknown" : key }; var count = groups.GetValueOrDefault(key); return count > 0 ? $"{name} · {count:N0} tracks" : name; } }
         public string Title { get => Track.Title; set { } } public string Artist { get => Track.Artist; set { } } public string Album => Track.Album; public string AlbumArtist => Track.AlbumArtist; public string Genre => Track.Genre; public string Composer { get => Track.Composer; set { } } public string Grouping => Track.Grouping; public string Kind => Track.Kind; public string BitRateText => Track.BitRateKbps > 0 ? $"{Track.BitRateKbps} kbps" : ""; public string SampleRateText => Track.SampleRate > 0 ? $"{(Track.SampleRate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)} kHz" : ""; public string Comments => Track.Comments; public string SortTitle => Track.SortTitle; public string SortArtist => Track.SortArtist; public string SortAlbum => Track.SortAlbum; public string SortAlbumArtist => Track.SortAlbumArtist; public string SortComposer => Track.SortComposer; public string TrackNumberText => PositionText(Track.TrackNumber, Track.TrackCount); public string DiscNumberText => PositionText(Track.DiscNumber, Track.DiscCount); public string YearText => EmptyZero(Track.Year); public string RatingText => EmptyZero(Track.Rating); public string PlayCountText => EmptyZero(Track.PlayCount); public string SkipCountText => EmptyZero(Track.SkipCount); public int TrackNumber => Track.TrackNumber; public int DiscNumber => Track.DiscNumber; public int Year => Track.Year; public int Rating => Track.Rating; public long PlayCount => Track.PlayCount; public long SkipCount => Track.SkipCount; public bool Compilation => Track.Compilation; public bool Enabled => Track.Enabled; public long DurationMs => Track.DurationMs; public string DurationText => Track.DurationMs <= 0 ? "" : FormatTime(TimeSpan.FromMilliseconds(Track.DurationMs)); public long FileSizeBytes => Track.FileSizeBytes; public string FileSizeText => Track.FileSizeBytes <= 0 ? "" : FormatBytes(Track.FileSizeBytes); public string Location => Track.Location; public DateTime? DateAdded => Track.DateAdded?.ToLocalTime(); public DateTime? LastPlayed => Track.LastPlayed?.ToLocalTime();
     }

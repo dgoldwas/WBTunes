@@ -60,7 +60,7 @@ Built-in lists and folders stay saved snapshots with their rules viewable but no
 
 ### Random limits
 
-iTunes keeps a random selection until its songs stop matching or the user refreshes it. WBTunes stores a per-playlist seed and pick list in `smart_limit_seeds` and `smart_limit_picks`. Reads never write: saved picks rank first, so they hold their place, and the seed orders the songs that fill any freed room. Those filler songs are not added to the pick list, so a newly matching song can occasionally take a filler's place, but never a saved pick's. Refresh Selection picks a new seed and saves new picks. Other limit orders, such as most recently added, are re-evaluated live.
+iTunes keeps a random selection until its songs stop matching or the user refreshes it. WBTunes stores a per-playlist seed and pick list in `smart_limit_seeds` and `smart_limit_picks`. Reads never write: saved picks rank first, so they hold their place, and the seed orders the songs that fill any freed room. Those filler songs are not added to the pick list, so a newly matching song can occasionally take a filler's place, but never a saved pick's. Refresh Selection picks a new seed and saves new picks. Other limit orders, such as most recently added, are re-evaluated live. The Playlist Order column numbers a live smart playlist in this generated order, or by artist and album when it has no limit; browser filters do not renumber it.
 
 ### Smart playlists
 
