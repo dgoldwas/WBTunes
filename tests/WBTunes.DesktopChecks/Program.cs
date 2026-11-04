@@ -484,6 +484,16 @@ internal static class Program
                 songInfoEdit.Invoke(window, new object[] { window, new RoutedEventArgs() });
                 await pulldownChecks; await Task.Delay(300);
                 Console.WriteLine("PASS Song Info pulldowns list only values starting with the typed text");
+                var writeSettings = windowType.GetMethod("TryWriteSettingsFile", BindingFlags.NonPublic | BindingFlags.Static)!;
+                var busySettings = System.IO.Path.Combine(App.DataDirectory, "busy-settings.json"); System.IO.File.WriteAllText(busySettings, "old");
+                var briefHold = new System.IO.FileStream(busySettings, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None);
+                var releasing = Task.Run(async () => { await Task.Delay(60); briefHold.Dispose(); });
+                var savedAfterRetry = (bool)writeSettings.Invoke(null, new object[] { busySettings, "new" })!; await releasing;
+                if (!savedAfterRetry || System.IO.File.ReadAllText(busySettings) != "new") throw new Exception("Settings were not saved after a file was busy briefly");
+                bool savedWhileHeld; using (new System.IO.FileStream(busySettings, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None)) savedWhileHeld = (bool)writeSettings.Invoke(null, new object[] { busySettings, "blocked" })!;
+                if (savedWhileHeld || System.IO.File.ReadAllText(busySettings) != "new") throw new Exception("A settings file that stayed busy was not reported or was damaged");
+                if (!(bool)writeSettings.Invoke(null, new object[] { busySettings, "later" })! || System.IO.File.ReadAllText(busySettings) != "later") throw new Exception("Settings did not save once the file was free");
+                Console.WriteLine("PASS Settings retry when the file is busy and never raise an error");
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;

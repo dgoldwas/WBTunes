@@ -1873,9 +1873,24 @@ public partial class MainWindow : Window
         settings.WindowWidth = WindowState == WindowState.Normal ? Width : RestoreBounds.Width;
         settings.WindowHeight = WindowState == WindowState.Normal ? Height : RestoreBounds.Height;
         settings.Columns = TracksGrid.Columns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
-        var temp = SettingsPath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(temp, SettingsPath, true);
+        if (!TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
+            Status.Text = "Settings could not be saved just now; WBTunes will try again at the next change.";
+    }
+    // Antivirus and search indexers can briefly hold these files open, so a busy file gets a few short retries rather than an error.
+    static bool TryWriteSettingsFile(string path, string json)
+    {
+        var temp = path + ".tmp";
+        foreach (var wait in new[] { 20, 50, 100, 200, 0 })
+        {
+            try
+            {
+                File.WriteAllText(temp, json);
+                File.Move(temp, path, true);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Thread.Sleep(wait); }
+        }
+        return false;
     }
     void SetSidebarCollapsed(bool collapsed, bool save = true)
     {
