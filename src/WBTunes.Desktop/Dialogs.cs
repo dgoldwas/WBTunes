@@ -79,13 +79,80 @@ internal static class Dialogs
         w.Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         return w.ShowDialog() == true ? values.Select(value => value()).ToArray() : null;
     }
-    internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics, int Move = 0, SongInfoPlacement? Placement = null);
-    /// <summary>Where Song Info was, so stepping to another song reopens it in the same place on the same tab.</summary>
-    internal sealed record SongInfoPlacement(double Left, double Top, double Width, double Height, int Tab);
-    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false, bool canPrevious = false, bool canNext = false, SongInfoPlacement? placement = null)
+    internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics, int Move = 0);
+    /// <summary>While the list is open, it shows only values starting with what has been typed. It holds every value again once closed, so typing can still complete from all of them.</summary>
+    internal static void FilterDropDownByTypedText(ComboBox box)
+    {
+        System.Windows.Controls.Primitives.TextBoxBase? Editor() => box.Template?.FindName("PART_EditableTextBox", box) as TextBox;
+        void SetFilter(Predicate<object>? filter)
+        {
+            // Filtering out the selected value makes the box clear its text, so what was typed is put back.
+            var editor = Editor() as TextBox; var text = box.Text; var start = editor?.SelectionStart ?? 0; var length = editor?.SelectionLength ?? 0;
+            box.Items.Filter = filter;
+            if (box.Text != text) box.Text = text;
+            editor?.Select(start, length);
+        }
+        string? typed = null;
+        void Apply()
+        {
+            var text = box.Text; var prefix = typed != null && text.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase) ? typed : text;
+            SetFilter(item => item is string value && value.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase));
+        }
+        var typing = false;
+        box.PreviewTextInput += (_, _) => typing = true;
+        box.PreviewKeyDown += (_, e) => typing = e.Key is System.Windows.Input.Key.Back or System.Windows.Input.Key.Delete;
+        box.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
+        {
+            // Choosing with the arrow keys also changes the text, and shouldn't narrow the list being browsed.
+            if (!typing) return;
+            // Typing completes the text with a selected remainder, which isn't part of what was typed. It has to be read now, because opening the list selects all the text.
+            box.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+            {
+                var editor = Editor() as TextBox; var text = box.Text;
+                typed = editor is { SelectionLength: > 0, SelectionStart: > 0 } && editor.SelectionStart + editor.SelectionLength == text.Length ? text[..editor.SelectionStart] : text;
+                if (box.IsDropDownOpen) Apply();
+            });
+        }));
+        box.DropDownOpened += (_, _) => Apply();
+        box.DropDownClosed += (_, _) => { typing = false; typed = null; SetFilter(null); };
+    }
+    /// <summary>The song Song Info moves on to, and where that leaves it in the list.</summary>
+    internal sealed record SongInfoStep(IReadOnlyList<Track> Tracks, (string Label, string Value)[] Fields, bool CanPrevious, bool CanNext);
+    /// <summary>Opens Song Info. Previous and Next call step, which saves and returns the neighbor (or null to stay), and the same window then shows that song.</summary>
+    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false, bool canPrevious = false, bool canNext = false, Func<TrackDetailsResult, Task<SongInfoStep?>>? step = null)
     {
         var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        if (placement != null) { window.WindowStartupLocation = WindowStartupLocation.Manual; window.Left = placement.Left; window.Top = placement.Top; window.Width = placement.Width; window.Height = placement.Height; }
+        // These lists scan the whole library, so moving between songs reuses them.
+        var known = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        IReadOnlyList<string> Suggestions(string field) => known.TryGetValue(field, out var list) ? list : known[field] = suggestions(field);
+        TrackDetailsResult? accepted = null; var stepping = false; SongInfoContent content = null!;
+        void Refocus(string? label)
+        {
+            if (label != null && content.Boxes.TryGetValue(label, out var target))
+                window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => { if (target.IsEnabled) target.Focus(); if (target is TextBox box) box.SelectAll(); });
+        }
+        async void Step(TrackDetailsResult request)
+        {
+            if (stepping || step == null) return;
+            stepping = true;
+            var focused = content.Boxes.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key; var tab = content.Tabs.SelectedIndex;
+            content.Root.IsEnabled = false;
+            SongInfoStep? next = null;
+            try { next = await step(request); }
+            catch (Exception ex) { MessageBox.Show(window, ex.Message, "Song Info"); }
+            stepping = false;
+            if (!window.IsVisible) return;
+            if (next == null) content.Root.IsEnabled = true;
+            else content = BuildSongInfo(window, next.Tracks, next.Fields, Suggestions, false, next.CanPrevious, next.CanNext, tab, result => accepted = result, Step);
+            Refocus(focused);
+        }
+        content = BuildSongInfo(window, tracks, fields, Suggestions, openArtwork, canPrevious, canNext, null, result => accepted = result, Step);
+        return window.ShowDialog() == true ? accepted : null;
+    }
+    sealed record SongInfoContent(UIElement Root, TabControl Tabs, Dictionary<string, FrameworkElement> Boxes);
+    static SongInfoContent BuildSongInfo(Window window, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork, bool canPrevious, bool canNext, int? tab, Action<TrackDetailsResult> accept, Action<TrackDetailsResult> requestStep)
+    {
+        Func<int, TrackDetailsResult> collect = null!;
         var root = new DockPanel();
         var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "SurfaceAltBackground");
         var cover = new System.Windows.Controls.Image { Width = 78, Height = 78, Margin = new Thickness(14, 12, 14, 12), Stretch = System.Windows.Media.Stretch.Uniform };
@@ -113,25 +180,26 @@ internal static class Dialogs
         foreach (var line in new[] { Shared(track => track.Artist), Shared(track => track.Album) }.Where(line => !string.IsNullOrEmpty(line))) { var text = new TextBlock { Text = line, TextTrimming = TextTrimming.CharacterEllipsis }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); description.Children.Add(text); }
         header.Children.Add(description); DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
-        var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) }; save.Click += (_, _) => window.DialogResult = true;
+        var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) }; save.Click += (_, _) => { accept(collect(0)); window.DialogResult = true; };
         buttons.Children.Add(save); buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16, 6, 16, 6) });
-        // Previous and Next save this song, like OK, then open its neighbor in the song list.
-        var move = 0; var footer = new DockPanel(); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
+        // Previous and Next save this song, like OK, then show its neighbor in the song list.
+        StackPanel navigation; var navigationButtons = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
+        var footer = new DockPanel(); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
         if (tracks.Count == 1)
         {
-            var navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 12, 0, 12) }; DockPanel.SetDock(navigation, Dock.Left); footer.Children.Add(navigation);
+            navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 12, 0, 12) }; DockPanel.SetDock(navigation, Dock.Left); footer.Children.Add(navigation);
             void AddStep(string label, string tip, int step, bool enabled)
             {
                 var button = new Button { Content = label, Width = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = tip, IsEnabled = enabled };
                 System.Windows.Automation.AutomationProperties.SetName(button, tip);
-                button.Click += (_, _) => { move = step; window.DialogResult = true; }; navigation.Children.Add(button);
+                button.Click += (_, _) => requestStep(collect(step)); navigation.Children.Add(button); navigationButtons[tip] = button;
             }
             AddStep("‹", "Previous song", -1, canPrevious); AddStep("›", "Next song", 1, canNext);
         }
         footer.Children.Add(buttons);
         var tabs = new TabControl { Margin = new Thickness(12, 4, 12, 0) };
         var values = new Func<string>[fields.Length];
-        var boxes = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
+        var boxes = new Dictionary<string, FrameworkElement>(navigationButtons, StringComparer.Ordinal);
         var details = new Grid { Margin = new Thickness(12) };
         details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) }); details.ColumnDefinitions.Add(new ColumnDefinition());
         void AddLabel(Grid grid, int row, string label)
@@ -148,6 +216,7 @@ internal static class Dialogs
         {
             var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, StaysOpenOnEdit = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 24 };
             foreach (var value in suggestions(facet)) box.Items.Add(value);
+            FilterDropDownByTypedText(box);
             values[index] = () => box.Text;
             boxes[fields[index].Label] = box;
             return box;
@@ -259,9 +328,10 @@ internal static class Dialogs
         }
         else filePanel.Children.Add(new TextBlock { Text = $"{tracks.Count:N0} tracks selected.", TextWrapping = TextWrapping.Wrap });
         tabs.Items.Add(new TabItem { Header = "File", Content = new ScrollViewer { Content = filePanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
-        if (placement != null) tabs.SelectedIndex = placement.Tab;
+        if (tab.HasValue) tabs.SelectedIndex = tab.Value;
         root.Children.Add(tabs); window.Content = root;
-        return window.ShowDialog() == true ? new TrackDetailsResult(values.Select(value => value()).ToArray(), artworkChanged, artwork, lyricsChanged, lyricsBox.Text, move, new SongInfoPlacement(window.Left, window.Top, window.ActualWidth, window.ActualHeight, tabs.SelectedIndex)) : null;
+        collect = move => new TrackDetailsResult(values.Select(value => value()).ToArray(), artworkChanged, artwork, lyricsChanged, lyricsBox.Text, move);
+        return new SongInfoContent(root, tabs, boxes);
     }
     public static string? Choose(Window owner, string title, string label, IEnumerable<string> items, string? selected = null)
     {

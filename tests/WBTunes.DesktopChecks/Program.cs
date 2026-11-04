@@ -371,6 +371,10 @@ internal static class Program
                 Console.WriteLine("PASS Inline edits save titles and composers to the file and library, and undo on failure");
                 KeyEventArgs PressKey(Key key) => new(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 var keyDown = windowType.GetMethod("Tracks_KeyDown", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                // The list reloads after an edit ends. Wait for that, or the rows picked here could be replaced midway through this check.
+                var inlineSettle = windowType.GetField("inlineEditsPending", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                for (var retry = 0; retry < 100 && (bool)inlineSettle.GetValue(window)!; retry++) await Task.Delay(50);
+                await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
                 var firstRow = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Title == "Inline after"); var nextRow = (MainWindow.TrackRow)grid.Items[grid.Items.IndexOf(firstRow) + 1];
                 grid.SelectedItem = firstRow; grid.CurrentCell = new DataGridCellInfo(firstRow, grid.Columns.First(c => c.SortMemberPath == "Album")); grid.UpdateLayout();
                 var f2 = PressKey(Key.F2); keyDown.Invoke(window, new object[] { grid, f2 }); grid.UpdateLayout();
@@ -432,8 +436,11 @@ internal static class Program
                     var firstInfo = await OpenSongInfo(firstTitle);
                     if (StepButton(firstInfo, "Previous song").IsEnabled || !StepButton(firstInfo, "Next song").IsEnabled) throw new Exception("Song Info previous and next did not match the list position");
                     var infoLeft = firstInfo.Left; Descendants(firstInfo).OfType<TextBox>().First(x => x.Text == firstTitle).Text = "Stepped title";
+                    Descendants(firstInfo).OfType<TabControl>().First().SelectedIndex = 4;
                     StepButton(firstInfo, "Next song").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     var secondInfo = await OpenSongInfo(neighborTitle);
+                    if (!ReferenceEquals(firstInfo, secondInfo) || !firstInfo.IsVisible) throw new Exception("Song Info closed and reopened instead of staying open");
+                    if (Descendants(secondInfo).OfType<TabControl>().First().SelectedIndex != 4) throw new Exception("Song Info did not stay on the same tab");
                     if (liveStore.GetTrack(inlineId)!.Title != "Stepped title") throw new Exception("Next did not save the song being edited");
                     if (StepButton(secondInfo, "Next song").IsEnabled || !StepButton(secondInfo, "Previous song").IsEnabled || Math.Abs(secondInfo.Left - infoLeft) > 2) throw new Exception("The next song's Song Info opened in the wrong state or place");
                     StepButton(secondInfo, "Previous song").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -445,7 +452,38 @@ internal static class Program
                 await songInfoSteps; await Task.Delay(500);
                 if ((grid.SelectedItem as MainWindow.TrackRow)?.Track.Id != inlineId) throw new Exception("The list selection did not follow Song Info");
                 if (Application.Current.Windows.OfType<Window>().Any(x => x.Title == "Song Info" && x.IsVisible)) throw new Exception("Song Info stayed open after Cancel");
-                Console.WriteLine("PASS Song Info previous and next save and step through the song list");
+                Console.WriteLine("PASS Song Info stays open while previous and next save and swap the song");
+                foreach (var (album, title) in new[] { ("Star Wars Episode I", "Menace"), ("Star Wars Episode II", "Clones"), ("Stardust", "Dust"), ("A Star Wars Episode Tribute", "Tribute") })
+                    liveStore.AddTrack(new WBTunes.Core.Track { Title = title, Album = album, Location = System.IO.Path.Combine(App.DataDirectory, title + "-pulldown.mp3") });
+                async Task CheckSongInfoPulldown()
+                {
+                    var info = await OpenSongInfo("Stepped title"); await Task.Delay(100); info.UpdateLayout();
+                    var album = Descendants(info).OfType<ComboBox>().First(x => x.Items.Contains("Stardust"));
+                    string[] Listed() => album.Items.Cast<string>().ToArray();
+                    // The hidden check window never shows the popup, so WPF has no popup closing to report.
+                    void CloseList() { album.IsDropDownOpen = false; typeof(ComboBox).GetMethod("OnDropDownClosed", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(album, new object[] { EventArgs.Empty }); album.UpdateLayout(); }
+                    var everything = Listed().Length;
+                    if (everything < 4) throw new Exception("The album pulldown did not offer the library's albums");
+                    album.Text = "star wars epi"; album.IsDropDownOpen = true; album.UpdateLayout();
+                    if (!Listed().OrderBy(x => x).SequenceEqual(new[] { "Star Wars Episode I", "Star Wars Episode II" }) || album.Text != "star wars epi") throw new Exception("The album pulldown did not list only values starting with the typed text: " + string.Join(", ", Listed()));
+                    CloseList();
+                    if (Listed().Length != everything || album.Text != "star wars epi") throw new Exception($"Closing the album pulldown did not restore its values and keep the text: open={album.IsDropDownOpen} listed={Listed().Length} of {everything} text={album.Text}");
+                    var editor = (TextBox)album.Template.FindName("PART_EditableTextBox", album);
+                    album.RaiseEvent(new System.Windows.Input.TextCompositionEventArgs(Keyboard.PrimaryDevice, new System.Windows.Input.TextComposition(System.Windows.Input.InputManager.Current, album, "i")) { RoutedEvent = UIElement.PreviewTextInputEvent });
+                    album.Text = "Star Wars Episode II"; editor.Select(13, 7); await Task.Delay(100); album.IsDropDownOpen = true; album.UpdateLayout();
+                    if (Listed().Length != 2 || album.Text != "Star Wars Episode II") throw new Exception("The album pulldown counted automatically completed text as typed");
+                    CloseList();
+                    album.Text = "Star Wars Episode II"; editor.SelectAll(); album.IsDropDownOpen = true; album.UpdateLayout();
+                    if (Listed().Length != 1) throw new Exception("A fully selected value was not treated as the typed text");
+                    CloseList();
+                    album.Text = ""; album.IsDropDownOpen = true; album.UpdateLayout();
+                    if (Listed().Length != everything) throw new Exception("An empty field did not list every value");
+                    CloseList(); info.Close();
+                }
+                var pulldownChecks = CheckSongInfoPulldown().ContinueWith(check => { foreach (var open in Application.Current.Windows.OfType<Window>().Where(x => x.Title == "Song Info").ToArray()) open.Close(); return check; }, TaskScheduler.FromCurrentSynchronizationContext()).Unwrap();
+                songInfoEdit.Invoke(window, new object[] { window, new RoutedEventArgs() });
+                await pulldownChecks; await Task.Delay(300);
+                Console.WriteLine("PASS Song Info pulldowns list only values starting with the typed text");
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;
