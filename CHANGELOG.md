@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.11.04.04 — 2026-11-04
+
+- Pressing Enter while editing in the song list now opens the next song straight away, saving in the background. The list reloads when you finish editing.
+- Fix an edit in the song list closing if the list was refreshing when it started.
+- Song Info has previous and next buttons that save the current song and step through the song list.
+
 ## 2026.11.04.03 — 2026-11-04
 
 - F2 now edits the selected song in the song list.
