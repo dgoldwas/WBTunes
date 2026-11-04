@@ -269,7 +269,7 @@ public partial class MainWindow : Window
             Status.Text = "Album and artist browsing is available for the local library. The shared library is shown in Songs view.";
         }
         // Replacing the rows would throw away what is being typed, so wait until the edit ends.
-        if (inlineEditing) { refreshAfterInlineEdit = true; return; }
+        if (inlineEditing) { inlineEditsPending = true; return; }
         refreshCancellation?.Cancel();
         var refreshSource = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         refreshCancellation = refreshSource;
@@ -372,8 +372,9 @@ public partial class MainWindow : Window
             finally { changing = false; }
             var selectedKeys = TracksGrid.SelectedItems.Cast<TrackRow>().Select(row => (row.Track.Id, row.Track.PlaylistPosition)).ToHashSet();
             var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
+            // Changing the selection would end an edit that started while this refresh was running, so leave the list alone until it ends.
+            if (inlineEditing) { inlineEditsPending = true; return; }
             TracksGrid.SelectedItems.Clear();
-            if (inlineEditing) { refreshAfterInlineEdit = true; return; }
             TracksGrid.ItemsSource = rows;
             UpdateSortControls();
             foreach (var row in rows)
@@ -1251,7 +1252,8 @@ public partial class MainWindow : Window
     }
     Point trackDragStart; DataGridRow? trackDragRow; bool deferredTrackClick;
     static readonly HashSet<string> InlineEditFields = new(StringComparer.Ordinal) { "Title", "Artist", "Composer" };
-    bool inlineEditing, inlineEditAllowed, refreshAfterInlineEdit; DataGridCell? inlineEditCandidate; DispatcherTimer? inlineEditTimer;
+    bool inlineEditing, inlineEditAllowed, inlineEditsPending; DataGridCell? inlineEditCandidate; DispatcherTimer? inlineEditTimer;
+    Task inlineSaves = Task.CompletedTask; readonly List<Track> inlineEditsToOrganize = new();
     (long TrackId, long? Position, DataGridColumn Column)? inlineEditNext;
     void CancelPendingInlineEdit() { inlineEditTimer?.Stop(); inlineEditTimer = null; inlineEditCandidate = null; }
     // A second click on the only selected song edits the cell, after waiting long enough to be sure it isn't a double-click that plays it.
@@ -1287,23 +1289,29 @@ public partial class MainWindow : Window
         {
             var value = box.Text.Trim(); var old = (string?)property.GetValue(row.Track) ?? "";
             if (field == "Title" && value.Length == 0) Status.Text = "A song needs a title.";
-            else if (value != old) { previous = old; property.SetValue(row.Track, value); }
+            else if (value != old) { previous = old; property.SetValue(row.Track, value); inlineSaves = SaveInlineEditAsync(inlineSaves, row.Track, field, old); inlineEditsPending = true; }
         }
         // The grid is still finishing this edit, so the save and any waiting refresh run once it has.
         Dispatcher.BeginInvoke(async () =>
         {
             TracksGrid.CommitEdit(DataGridEditingUnit.Row, true);
             inlineEditing = false;
-            var refresh = refreshAfterInlineEdit; refreshAfterInlineEdit = false;
-            if (previous != null) { await SaveInlineEditAsync(row!.Track, field, previous); refresh = true; }
-            if (refresh) await RefreshAsync();
-            if (inlineEditNext is { } next && e.EditAction == DataGridEditAction.Commit)
-            {
-                var nextRow = TracksGrid.Items.OfType<TrackRow>().FirstOrDefault(item => item.Track.Id == next.TrackId && item.Track.PlaylistPosition == next.Position);
-                if (nextRow != null) BeginInlineEdit(nextRow, next.Column);
-            }
-            inlineEditNext = null;
+            var moving = e.EditAction == DataGridEditAction.Commit ? inlineEditNext : null; inlineEditNext = null;
+            if (moving is { } next && TracksGrid.Items.OfType<TrackRow>().FirstOrDefault(item => item.Track.Id == next.TrackId && item.Track.PlaylistPosition == next.Position) is { } nextRow)
+                BeginInlineEdit(nextRow, next.Column);
+            if (!inlineEditing) await FinishInlineEditingAsync();
         });
+    }
+    // Rows stay in place while songs are being edited, so moving on is immediate. The list reloads once the last edit has ended and saved.
+    async Task FinishInlineEditingAsync()
+    {
+        await inlineSaves;
+        if (inlineEditing || !inlineEditsPending) return;
+        inlineEditsPending = false;
+        var organize = inlineEditsToOrganize.ToArray(); inlineEditsToOrganize.Clear();
+        if (organize.Length > 0 && !string.IsNullOrWhiteSpace(settings.MediaRoot)) await AutoOrganizeEditedTracksAsync(organize);
+        else await RefreshAsync();
+        if (TracksGrid.SelectedItem is { } selected && !inlineEditing) TracksGrid.ScrollIntoView(selected);
     }
     // Enter saves and moves on to the same field of the next song. The next song is found by identity, because saving reloads the rows.
     void CommitInlineEditAndMoveDown()
@@ -1318,22 +1326,22 @@ public partial class MainWindow : Window
         var column = TracksGrid.CurrentColumn is { IsReadOnly: false } current ? current : TracksGrid.Columns.First(c => c.SortMemberPath == "Title");
         BeginInlineEdit(row, column);
     }
-    async Task SaveInlineEditAsync(Track track, string field, string previous)
+    // Saves run one at a time, in the order they were made, so a song's file never has two writers.
+    async Task SaveInlineEditAsync(Task earlier, Track track, string field, string previous)
     {
-        var property = typeof(Track).GetProperty(field)!; var saved = false; var failure = "Wait for the current library operation to finish."; var changed = new HashSet<string>(StringComparer.Ordinal) { field };
-        string? renameProblem = null; var mediaRoot = settings.MediaRoot; var journals = Path.Combine(App.DataDirectory, "journals");
-        await RunJob("Writing audio tags…", async () =>
+        await earlier;
+        var changed = new HashSet<string>(StringComparer.Ordinal) { field }; var mediaRoot = settings.MediaRoot; var journals = Path.Combine(App.DataDirectory, "journals");
+        try
         {
-            try { await Task.Run(() =>
+            var renameProblem = await Task.Run(() =>
             {
-                AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changed); store.SaveTrack(track); saved = true;
-                if (field == "Title") renameProblem = ManagedFileRename.Apply(store, mediaRoot, track, previous, journals);
-            }); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { failure = ex.Message; }
-        });
-        if (!saved) { property.SetValue(track, previous); ShowNotice($"The change to “{previous}” wasn't saved: {failure}", warning: true); return; }
-        if (renameProblem != null) ShowNotice(renameProblem, warning: true);
-        if (field == "Artist" && !string.IsNullOrWhiteSpace(settings.MediaRoot)) await AutoOrganizeEditedTracksAsync(new[] { track });
+                AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changed); store.SaveTrack(track);
+                return field == "Title" ? ManagedFileRename.Apply(store, mediaRoot, track, previous, journals) : null;
+            });
+            if (renameProblem != null) ShowNotice(renameProblem, warning: true);
+            if (field == "Artist") inlineEditsToOrganize.Add(track);
+        }
+        catch (Exception ex) { typeof(Track).GetProperty(field)!.SetValue(track, previous); ShowNotice($"The change to “{previous}” wasn't saved: {ex.Message}", warning: true); }
     }
     Point playlistDragStart; TreeViewItem? playlistDragNode;
     void Tracks_Pressed(object sender, MouseButtonEventArgs e)
@@ -1607,10 +1615,23 @@ public partial class MainWindow : Window
     async void EditArtwork_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: true);
     async Task EditDetailsAsync(bool openArtwork)
     {
-        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
+        Dialogs.SongInfoPlacement? placement = null;
+        while (true)
+        {
+            var rows = TracksGrid.Items.OfType<TrackRow>().ToArray();
+            var index = TracksGrid.SelectedItems.Count == 1 && TracksGrid.SelectedItem is TrackRow selected ? Array.IndexOf(rows, selected) : -1;
+            var result = await EditSelectedDetailsAsync(openArtwork, index > 0, index >= 0 && index + 1 < rows.Length, placement);
+            if (result is not { Move: not 0 } || index + result.Move < 0 || index + result.Move >= rows.Length) break;
+            var neighbor = rows[index + result.Move]; TracksGrid.SelectedItem = neighbor; TracksGrid.ScrollIntoView(neighbor); placement = result.Placement;
+        }
+        await FinishInlineEditingAsync();
+    }
+    async Task<Dialogs.TrackDetailsResult?> EditSelectedDetailsAsync(bool openArtwork, bool canPrevious, bool canNext, Dialogs.SongInfoPlacement? placement)
+    {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return null; }
         var tracks = Selection();
         if (tracks.Count == 0)
-            return;
+            return null;
         var t = tracks[0];
         var specs = new[] { ("Title", "Title"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Genre", "Genre"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("TrackNumber", "Track number"), ("TrackCount", "Track total"), ("DiscNumber", "Disc number"), ("DiscCount", "Disc total"), ("Year", "Year"), ("Rating", "Rating (0–100)"), ("Compilation", "Part of a compilation"), ("Comments", "Comments"), ("SortTitle", "Sort title"), ("SortArtist", "Sort artist"), ("SortAlbum", "Sort album"), ("SortAlbumArtist", "Sort album artist"), ("SortComposer", "Sort composer") };
         var properties = specs.Select(s => typeof(Track).GetProperty(s.Item1)!).ToArray();
@@ -1622,8 +1643,8 @@ public partial class MainWindow : Window
             return (s.Item2, value);
         }).ToArray();
         var suggestionFields = new HashSet<string>(new[] { "Artist", "Album", "AlbumArtist", "Composer", "Grouping", "Genre" }, StringComparer.Ordinal);
-        var result = Dialogs.TrackDetails(this, tracks, fields, field => suggestionFields.Contains(field) ? store.GetFacets(field) : Array.Empty<string>(), openArtwork);
-        if (result == null) return;
+        var result = Dialogs.TrackDetails(this, tracks, fields, field => suggestionFields.Contains(field) ? store.GetFacets(field) : Array.Empty<string>(), openArtwork, canPrevious, canNext, placement);
+        if (result == null) return null;
         var values = result.Values;
         var parsed = new object[values.Length];
         for (var i = 0; i < values.Length; i++)
@@ -1635,7 +1656,7 @@ public partial class MainWindow : Window
                 if (!int.TryParse(values[i], out var number) || number < 0 || (properties[i].Name == "Rating" && number > 100))
                 {
                     MessageBox.Show(this, $"Enter a valid nonnegative value for {specs[i].Item2}. Ratings range from 0 to 100.");
-                    return;
+                    return null;
                 }
                 parsed[i] = number;
             }
@@ -1644,7 +1665,7 @@ public partial class MainWindow : Window
                 if (!bool.TryParse(values[i], out var value))
                 {
                     MessageBox.Show(this, $"Enter true or false for {specs[i].Item2}.");
-                    return;
+                    return null;
                 }
                 parsed[i] = value;
             }
@@ -1653,15 +1674,30 @@ public partial class MainWindow : Window
         }
         var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
         var previousTitles = tracks.ToDictionary(track => track.Id, track => track.Title);
-        if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return;
-        await RunJob("Writing audio tags…", async () => { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); });
-        if (changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Compilation" })) await AutoOrganizeEditedTracksAsync(tracks);
-        else if (changedFields.Contains("Title")) await RunJob("Renaming audio files…", async () =>
+        if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return result;
+        async Task WriteDetails() { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); }
+        var organize = changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Compilation" });
+        async Task RenameFiles()
         {
             var problems = await Task.Run(() => tracks.Where(track => store.GetTrack(track.Id)?.Title == track.Title).Select(track => ManagedFileRename.Apply(store, settings.MediaRoot, track, previousTitles[track.Id], Path.Combine(App.DataDirectory, "journals"))).OfType<string>().ToArray());
             if (problems.Length > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
-        });
+        }
+        await inlineSaves;
+        if (result.Move != 0 && !busy)
+        {
+            // Stepping through songs shouldn't wait for the whole list to reload after each one; it reloads when Song Info closes.
+            try { await WriteDetails(); if (!organize && changedFields.Contains("Title")) await RenameFiles(); }
+            catch (Exception ex) { Report(ex); return null; }
+            inlineEditsPending = true; if (organize) inlineEditsToOrganize.AddRange(tracks);
+        }
+        else
+        {
+            await RunJob("Writing audio tags…", WriteDetails);
+            if (organize) await AutoOrganizeEditedTracksAsync(tracks);
+            else if (changedFields.Contains("Title")) await RunJob("Renaming audio files…", RenameFiles);
+        }
         if (result.ArtworkChanged) visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
+        return result;
     }
     async Task AutoOrganizeEditedTracksAsync(IReadOnlyList<Track> tracks)
     {
@@ -2348,6 +2384,7 @@ public partial class MainWindow : Window
         closingWindow.Show(); IsEnabled = false;
         try
         {
+            await inlineSaves;
             if (xmlTask != null) await xmlTask;
             var file = new FileInfo(XmlLibraryPath);
             var current = xmlMonitor != null && string.IsNullOrEmpty(xmlError) && file.Exists

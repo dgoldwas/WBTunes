@@ -384,6 +384,68 @@ internal static class Program
                 grid.CancelEdit(DataGridEditingUnit.Row); await Task.Delay(200);
                 if (Descendants(grid).OfType<TextBox>().Any()) throw new Exception("Cancelling the next song's edit left it open");
                 Console.WriteLine("PASS F2 edits the selected song, and Enter saves and edits the same field on the next song");
+                var longIds = new List<long>();
+                for (var i = 0; i < 150; i++) longIds.Add(liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Long {i:D3}", Location = System.IO.Path.Combine(App.DataDirectory, $"long-{i}.mp3") }));
+                var farFile = System.IO.Path.Combine(App.DataDirectory, "inline-far.wav"); System.IO.File.Copy(inlineFile, farFile);
+                var farId = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Far before", Location = farFile }); longIds.Add(farId);
+                var afterFarId = liveStore.AddTrack(new WBTunes.Core.Track { Title = "After far", Location = System.IO.Path.Combine(App.DataDirectory, "after-far.mp3") }); longIds.Add(afterFarId);
+                var longList = liveStore.CreatePlaylist("Long inline"); liveStore.AddToPlaylist(longList, longIds);
+                await (Task)windowType.GetMethod("ReloadPlaylistsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                Node(longList).IsSelected = true; await Task.Delay(600);
+                var farRow = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Track.Id == farId); grid.SelectedItem = farRow; grid.ScrollIntoView(farRow); await Task.Delay(300); grid.UpdateLayout();
+                grid.CurrentCell = new DataGridCellInfo(farRow, grid.Columns.First(c => c.SortMemberPath == "Title"));
+                keyDown.Invoke(window, new object[] { grid, PressKey(Key.F2) }); await Task.Delay(200); grid.UpdateLayout();
+                var farEditor = Descendants(grid).OfType<TextBox>().FirstOrDefault() ?? throw new Exception("F2 did not edit a song far down a long list");
+                farEditor.Text = "Far after";
+                keyDown.Invoke(window, new object[] { grid, PressKey(Key.Enter) });
+                TextBox? afterFarEditor = null;
+                for (var retry = 0; retry < 5 && afterFarEditor == null; retry++) { await Task.Delay(100); afterFarEditor = Descendants(grid).OfType<TextBox>().FirstOrDefault(x => (x.DataContext as MainWindow.TrackRow)?.Track.Id == afterFarId); }
+                if (liveStore.GetTrack(farId)!.Title != "Far after") throw new Exception("Enter did not save an edit far down a long list");
+                if (afterFarEditor == null) throw new Exception("Enter did not open the next song far down a long list");
+                grid.CancelEdit(DataGridEditingUnit.Row); await Task.Delay(200);
+                await Task.Delay(800);
+                if (liveStore.GetTrack(farId)!.Title != "Far after") throw new Exception("The edit was not saved after moving on");
+                Console.WriteLine("PASS Enter moves to the next song right away, far down a long list");
+                var refreshing = (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                var racingRow = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Track.Id == afterFarId);
+                windowType.GetMethod("BeginInlineEdit", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { racingRow, grid.Columns.First(c => c.SortMemberPath == "Title") });
+                await refreshing; await Task.Delay(100); grid.UpdateLayout();
+                if (!Descendants(grid).OfType<TextBox>().Any() || !ReferenceEquals(grid.SelectedItem, racingRow)) throw new Exception("A refresh already running closed the inline edit");
+                grid.CancelEdit(DataGridEditingUnit.Row); await Task.Delay(500);
+                Console.WriteLine("PASS A refresh already running doesn't interrupt an inline edit");
+                Node(inlineList).IsSelected = true; await Task.Delay(500);
+                var songInfoRow = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Track.Id == inlineId); grid.SelectedItem = songInfoRow; grid.UpdateLayout();
+                var songInfoEdit = windowType.GetMethod("Edit_Click", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                async Task<Window> OpenSongInfo(string title)
+                {
+                    for (var retry = 0; retry < 60; retry++)
+                    {
+                        if (Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x.Title == "Song Info" && x.IsVisible && Descendants(x).OfType<TextBlock>().Any(text => text.Text == title)) is { } info) { info.UpdateLayout(); return info; }
+                        await Task.Delay(50);
+                    }
+                    throw new Exception($"Song Info did not open on {title}");
+                }
+                Button StepButton(Window info, string tip) => Descendants(info).OfType<Button>().First(x => Equals(x.ToolTip, tip));
+                var firstTitle = liveStore.GetTrack(inlineId)!.Title; var neighborTitle = liveStore.GetTrack(missingId)!.Title;
+                async Task StepThroughSongInfo()
+                {
+                    var firstInfo = await OpenSongInfo(firstTitle);
+                    if (StepButton(firstInfo, "Previous song").IsEnabled || !StepButton(firstInfo, "Next song").IsEnabled) throw new Exception("Song Info previous and next did not match the list position");
+                    var infoLeft = firstInfo.Left; Descendants(firstInfo).OfType<TextBox>().First(x => x.Text == firstTitle).Text = "Stepped title";
+                    StepButton(firstInfo, "Next song").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var secondInfo = await OpenSongInfo(neighborTitle);
+                    if (liveStore.GetTrack(inlineId)!.Title != "Stepped title") throw new Exception("Next did not save the song being edited");
+                    if (StepButton(secondInfo, "Next song").IsEnabled || !StepButton(secondInfo, "Previous song").IsEnabled || Math.Abs(secondInfo.Left - infoLeft) > 2) throw new Exception("The next song's Song Info opened in the wrong state or place");
+                    StepButton(secondInfo, "Previous song").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var backInfo = await OpenSongInfo("Stepped title");
+                    backInfo.Close();
+                }
+                var songInfoSteps = StepThroughSongInfo();
+                songInfoEdit.Invoke(window, new object[] { window, new RoutedEventArgs() });
+                await songInfoSteps; await Task.Delay(500);
+                if ((grid.SelectedItem as MainWindow.TrackRow)?.Track.Id != inlineId) throw new Exception("The list selection did not follow Song Info");
+                if (Application.Current.Windows.OfType<Window>().Any(x => x.Title == "Song Info" && x.IsVisible)) throw new Exception("Song Info stayed open after Cancel");
+                Console.WriteLine("PASS Song Info previous and next save and step through the song list");
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;

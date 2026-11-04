@@ -79,10 +79,13 @@ internal static class Dialogs
         w.Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         return w.ShowDialog() == true ? values.Select(value => value()).ToArray() : null;
     }
-    internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics);
-    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false)
+    internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics, int Move = 0, SongInfoPlacement? Placement = null);
+    /// <summary>Where Song Info was, so stepping to another song reopens it in the same place on the same tab.</summary>
+    internal sealed record SongInfoPlacement(double Left, double Top, double Width, double Height, int Tab);
+    public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false, bool canPrevious = false, bool canNext = false, SongInfoPlacement? placement = null)
     {
         var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        if (placement != null) { window.WindowStartupLocation = WindowStartupLocation.Manual; window.Left = placement.Left; window.Top = placement.Top; window.Width = placement.Width; window.Height = placement.Height; }
         var root = new DockPanel();
         var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "SurfaceAltBackground");
         var cover = new System.Windows.Controls.Image { Width = 78, Height = 78, Margin = new Thickness(14, 12, 14, 12), Stretch = System.Windows.Media.Stretch.Uniform };
@@ -112,7 +115,20 @@ internal static class Dialogs
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
         var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) }; save.Click += (_, _) => window.DialogResult = true;
         buttons.Children.Add(save); buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16, 6, 16, 6) });
-        DockPanel.SetDock(buttons, Dock.Bottom); root.Children.Add(buttons);
+        // Previous and Next save this song, like OK, then open its neighbor in the song list.
+        var move = 0; var footer = new DockPanel(); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
+        if (tracks.Count == 1)
+        {
+            var navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 12, 0, 12) }; DockPanel.SetDock(navigation, Dock.Left); footer.Children.Add(navigation);
+            void AddStep(string label, string tip, int step, bool enabled)
+            {
+                var button = new Button { Content = label, Width = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = tip, IsEnabled = enabled };
+                System.Windows.Automation.AutomationProperties.SetName(button, tip);
+                button.Click += (_, _) => { move = step; window.DialogResult = true; }; navigation.Children.Add(button);
+            }
+            AddStep("‹", "Previous song", -1, canPrevious); AddStep("›", "Next song", 1, canNext);
+        }
+        footer.Children.Add(buttons);
         var tabs = new TabControl { Margin = new Thickness(12, 4, 12, 0) };
         var values = new Func<string>[fields.Length];
         var boxes = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
@@ -243,8 +259,9 @@ internal static class Dialogs
         }
         else filePanel.Children.Add(new TextBlock { Text = $"{tracks.Count:N0} tracks selected.", TextWrapping = TextWrapping.Wrap });
         tabs.Items.Add(new TabItem { Header = "File", Content = new ScrollViewer { Content = filePanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+        if (placement != null) tabs.SelectedIndex = placement.Tab;
         root.Children.Add(tabs); window.Content = root;
-        return window.ShowDialog() == true ? new TrackDetailsResult(values.Select(value => value()).ToArray(), artworkChanged, artwork, lyricsChanged, lyricsBox.Text) : null;
+        return window.ShowDialog() == true ? new TrackDetailsResult(values.Select(value => value()).ToArray(), artworkChanged, artwork, lyricsChanged, lyricsBox.Text, move, new SongInfoPlacement(window.Left, window.Top, window.ActualWidth, window.ActualHeight, tabs.SelectedIndex)) : null;
     }
     public static string? Choose(Window owner, string title, string label, IEnumerable<string> items, string? selected = null)
     {
