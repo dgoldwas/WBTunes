@@ -1,5 +1,14 @@
 # Update log
 
+## 2026.11.04.02 — 2026-11-04
+
+- Fix an error when saving a new or edited smart playlist.
+- Smart playlist limits can be selected by random, album, artist, genre, name, rating, last played, play count or date added, as in iTunes.
+- Random smart playlists now keep their songs across reopening and restarts, replacing only songs that stop matching. Use the new Refresh Selection button to pick new ones.
+- Edit Title, Artist and Composer directly in the song list: click the selected song again or press F2.
+- The text cursor is now visible in dark mode.
+- "Remove selected occurrences from this playlist" only appears when viewing a regular playlist.
+
 ## 2026.11.04.01 — 2026-11-04
 
 - Copying from a shared library now asks what to do with tracks already in your library: overwrite them, add a new copy, or keep what you have.
