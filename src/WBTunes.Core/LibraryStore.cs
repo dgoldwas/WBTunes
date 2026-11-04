@@ -8,9 +8,6 @@ namespace WBTunes.Core;
 public sealed partial class LibraryStore
 {
     private readonly string connectionString;
-    private long shuffleSeed = Random.Shared.NextInt64();
-    /// <summary>Picks a new random selection for smart playlists limited by random selection.</summary>
-    public void ReshuffleSmartLimits() => Interlocked.Exchange(ref shuffleSeed, Random.Shared.NextInt64());
     private const string BitRateSql = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Bit Rate\"') AS INTEGER),0) ELSE 0 END";
     private const string SampleRateSql = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Sample Rate\"') AS INTEGER),0) ELSE 0 END";
     private static readonly Dictionary<string, string> Fields = new(StringComparer.OrdinalIgnoreCase)
@@ -85,6 +82,9 @@ public sealed partial class LibraryStore
               parent_persistent_id TEXT NOT NULL DEFAULT '',is_folder INTEGER NOT NULL DEFAULT 0,is_smart INTEGER NOT NULL DEFAULT 0,
               smart_rules_json TEXT NOT NULL DEFAULT '',raw_metadata TEXT NOT NULL DEFAULT '{}',locally_edited INTEGER NOT NULL DEFAULT 0,
               UNIQUE(library_id,persistent_id));
+            CREATE TABLE IF NOT EXISTS smart_limit_seeds(playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,seed INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS smart_limit_picks(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,position INTEGER NOT NULL,PRIMARY KEY(playlist_id,track_id)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS smart_limit_picks_track ON smart_limit_picks(track_id);
             CREATE TABLE IF NOT EXISTS playlist_items(playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
               position INTEGER NOT NULL,track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,PRIMARY KEY(playlist_id,position));
             CREATE INDEX IF NOT EXISTS playlist_track ON playlist_items(track_id);
@@ -256,9 +256,8 @@ public sealed partial class LibraryStore
             };
         }, isDeterministic: true);
         c.CreateFunction<string?, string?, bool>("wbtunes_contains", (value, term) => !string.IsNullOrEmpty(value) && !string.IsNullOrEmpty(term) && compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0, isDeterministic: true);
-        // A stable shuffle for this connection, so a count and its page of results agree on the same random selection.
-        var seed = Interlocked.Read(ref shuffleSeed);
-        c.CreateFunction<long, long>("wbtunes_shuffle", id =>
+        // A repeatable shuffle, so a seed always gives the same order: a count and its page of results agree, and a playlist's selection lasts.
+        c.CreateFunction<long, long, long>("wbtunes_shuffle", (id, seed) =>
         {
             var x = unchecked((ulong)(id ^ seed) + 0x9E3779B97F4A7C15UL);
             x = unchecked((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9UL); x = unchecked((x ^ (x >> 27)) * 0x94D049BB133111EBUL);
@@ -461,8 +460,22 @@ public sealed partial class LibraryStore
         var where = string.Join(" AND ", clauses);
         if (q.SelectionLimit is { } limit)
         {
-            // Like iTunes, take matching tracks in random order until the next one would pass the limit.
-            if (q.PlaylistId.HasValue || limit.Selection != "random" || limit.Value <= 0) throw new InvalidDataException("Unsupported smart playlist limit.");
+            // Like iTunes, take matching tracks in the chosen order until the next one would pass the limit.
+            if (q.PlaylistId.HasValue || limit.Value <= 0) throw new InvalidDataException("Unsupported smart playlist limit.");
+            const string lastPlayed = "julianday(nullif(max(coalesce(t.last_played,''),coalesce(t.local_last_played,'')),''))", added = "julianday(nullif(t.date_added,''))";
+            const string albumOrder = "coalesce(nullif(t.sort_album,''),t.album) COLLATE NOCASE,t.disc_number,t.track_number";
+            var selectionJoin = "";
+            var selectionOrder = limit.Selection switch
+            {
+                "random" => RandomSelectionOrder(limit, cmd, prefix, ref selectionJoin), "album" => albumOrder,
+                "artist" => "coalesce(nullif(t.sort_artist,''),t.artist) COLLATE NOCASE," + albumOrder,
+                "genre" => "t.genre COLLATE NOCASE," + albumOrder, "name" => "coalesce(nullif(t.sort_title,''),t.title) COLLATE NOCASE",
+                "highestRated" => "t.rating DESC", "lowestRated" => "t.rating",
+                "mostRecentlyPlayed" => lastPlayed + " DESC", "leastRecentlyPlayed" => lastPlayed,
+                "mostOftenPlayed" => "(t.imported_plays+t.local_plays) DESC", "leastOftenPlayed" => "(t.imported_plays+t.local_plays)",
+                "mostRecentlyAdded" => added + " DESC", "leastRecentlyAdded" => added,
+                _ => throw new InvalidDataException("Unsupported smart playlist limit selection.")
+            };
             var (measure, scale) = limit.Unit switch
             {
                 "items" => ("1", 1L), "minutes" => ("t.duration_ms", 60_000L), "hours" => ("t.duration_ms", 3_600_000L),
@@ -471,9 +484,21 @@ public sealed partial class LibraryStore
             };
             var parameter = $"${prefix}limit";
             cmd.Parameters.AddWithValue(parameter, checked(limit.Value * scale));
-            where = $"t.id IN (SELECT id FROM (SELECT t.id AS id, sum({measure}) OVER (ORDER BY wbtunes_shuffle(t.id), t.id ROWS UNBOUNDED PRECEDING) AS running FROM tracks t WHERE {where}) WHERE running <= {parameter})";
+            where = $"t.id IN (SELECT id FROM (SELECT t.id AS id, sum({measure}) OVER (ORDER BY {selectionOrder}, t.id ROWS UNBOUNDED PRECEDING) AS running FROM tracks t {selectionJoin} WHERE {where}) WHERE running <= {parameter})";
         }
         return where;
+    }
+    /// <summary>Saved picks come first, so they stay until they stop matching; the playlist's seed then decides which songs fill any room.</summary>
+    private static string RandomSelectionOrder(SmartLimit limit, SqliteCommand cmd, string prefix, ref string join)
+    {
+        var seedParameter = $"${prefix}limit_seed";
+        if (limit.OwnerPlaylistId is not { } owner) { cmd.Parameters.AddWithValue(seedParameter, 0L); return $"wbtunes_shuffle(t.id,{seedParameter})"; }
+        using var lookup = cmd.Connection!.CreateCommand(); lookup.Transaction = cmd.Transaction;
+        lookup.CommandText = "SELECT seed FROM smart_limit_seeds WHERE playlist_id=$id"; lookup.Parameters.AddWithValue("$id", owner);
+        cmd.Parameters.AddWithValue(seedParameter, lookup.ExecuteScalar() is long seed ? seed : owner);
+        var ownerParameter = $"${prefix}limit_owner"; cmd.Parameters.AddWithValue(ownerParameter, owner);
+        join = $"LEFT JOIN smart_limit_picks lp ON lp.playlist_id={ownerParameter} AND lp.track_id=t.id";
+        return $"lp.position IS NULL,lp.position,wbtunes_shuffle(t.id,{seedParameter})";
     }
     private static string CompileSmartGroup(SmartRuleGroup group, SqliteCommand cmd, string prefix, ref int index, int depth, HashSet<string> referencePath)
     {
@@ -512,11 +537,11 @@ public sealed partial class LibraryStore
                 cmd.Parameters.AddWithValue(libraryParameter, rule.SourceLibraryId); cmd.Parameters.AddWithValue(playlistParameter, rule.Value);
                 using var lookup = cmd.Connection!.CreateCommand();
                 lookup.Transaction = cmd.Transaction;
-                lookup.CommandText = "SELECT is_folder,is_smart,smart_rules_json FROM playlists WHERE library_id=$lib AND persistent_id=$id";
+                lookup.CommandText = "SELECT is_folder,is_smart,smart_rules_json,id FROM playlists WHERE library_id=$lib AND persistent_id=$id";
                 lookup.Parameters.AddWithValue("$lib", rule.SourceLibraryId); lookup.Parameters.AddWithValue("$id", rule.Value);
                 using var reader = lookup.ExecuteReader();
                 if (!reader.Read() || reader.GetInt64(0) != 0) { terms.Add("1=0"); continue; }
-                var isSmart = reader.GetInt64(1) != 0; var smartJson = reader.GetString(2); reader.Close();
+                var isSmart = reader.GetInt64(1) != 0; var smartJson = reader.GetString(2); var referencedId = reader.GetInt64(3); reader.Close();
                 string matches;
                 if (isSmart)
                 {
@@ -527,6 +552,7 @@ public sealed partial class LibraryStore
                     {
                         var referenced = JsonSerializer.Deserialize<TrackQuery>(smartJson) ?? throw new InvalidDataException("Invalid referenced smart playlist.");
                         referenced.PlaylistId = null;
+                        if (referenced.SelectionLimit != null) referenced.SelectionLimit.OwnerPlaylistId = referencedId;
                         matches = "(" + Filter(referenced, cmd, prefix + "ref_" + index++ + "_", referencePath) + ")";
                     }
                     finally { referencePath.Remove(key); }
@@ -629,6 +655,7 @@ public sealed partial class LibraryStore
             return source;
         var rule = JsonSerializer.Deserialize<TrackQuery>(json) ?? new();
         rule.PlaylistId = null;
+        if (rule.SelectionLimit != null) rule.SelectionLimit.OwnerPlaylistId = source.PlaylistId;
         var query = JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(source))!;
         query.PlaylistId = null;
         query.RequiredRule = rule;
@@ -1118,16 +1145,64 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(rule));
         cmd.Parameters.AddWithValue("$id", id);
         cmd.ExecuteNonQuery();
+        RefreshSmartSelection(id);
         return id;
+    }
+    /// <summary>Picks new songs for a playlist limited by random selection and saves them. Does nothing for any other playlist.</summary>
+    public void RefreshSmartSelection(long playlistId)
+    {
+        using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "SELECT smart_rules_json FROM playlists WHERE id=$id"; cmd.Parameters.AddWithValue("$id", playlistId);
+        if (cmd.ExecuteScalar() is not string json || json.Length == 0 || JsonSerializer.Deserialize<TrackQuery>(json) is not { SelectionLimit: { Selection: "random" } limit } rule) return;
+        limit.OwnerPlaylistId = playlistId; rule.PlaylistId = null;
+        var seed = Random.Shared.NextInt64();
+        SaveSelectionSeed(c, tx, playlistId, seed);
+        cmd.Parameters.Clear(); cmd.Parameters.AddWithValue("$pick_owner", playlistId); cmd.Parameters.AddWithValue("$pick_seed", seed);
+        var where = Filter(rule, cmd);
+        cmd.CommandText = $"INSERT INTO smart_limit_picks(playlist_id,track_id,position) SELECT $pick_owner,t.id,row_number() OVER (ORDER BY wbtunes_shuffle(t.id,$pick_seed),t.id) FROM tracks t WHERE {where}";
+        cmd.ExecuteNonQuery(); tx.Commit();
+    }
+    private static void SaveSelectionSeed(SqliteConnection c, SqliteTransaction tx, long playlistId, long seed)
+    {
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "DELETE FROM smart_limit_picks WHERE playlist_id=$id; INSERT OR REPLACE INTO smart_limit_seeds(playlist_id,seed) VALUES($id,$seed)";
+        cmd.Parameters.AddWithValue("$id", playlistId); cmd.Parameters.AddWithValue("$seed", seed); cmd.ExecuteNonQuery();
+    }
+    /// <summary>Keeps the songs iTunes had selected when a saved playlist first gets live random-limit rules.</summary>
+    private static void StartSelectionFromSavedItems(SqliteConnection c, SqliteTransaction tx, long playlistId)
+    {
+        SaveSelectionSeed(c, tx, playlistId, Random.Shared.NextInt64());
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "INSERT INTO smart_limit_picks(playlist_id,track_id,position) SELECT $id,track_id,min(position) FROM playlist_items WHERE playlist_id=$id GROUP BY track_id";
+        cmd.Parameters.AddWithValue("$id", playlistId); cmd.ExecuteNonQuery();
+    }
+    private static void StartImportedSelections(SqliteConnection c, SqliteTransaction tx)
+    {
+        var started = new List<long>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT id,smart_rules_json FROM playlists p WHERE is_smart=1 AND smart_rules_json LIKE '%\"SelectionLimit\":{%' AND NOT EXISTS (SELECT 1 FROM smart_limit_seeds s WHERE s.playlist_id=p.id)";
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) if (JsonSerializer.Deserialize<TrackQuery>(r.GetString(1))?.SelectionLimit?.Selection == "random") started.Add(r.GetInt64(0));
+        }
+        foreach (var id in started) StartSelectionFromSavedItems(c, tx, id);
     }
     public void UpdateSmartPlaylist(long id, string name, TrackQuery rule)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A smart playlist needs a name.", nameof(name));
         rule.PlaylistId = null;
+        var json = JsonSerializer.Serialize(rule); string previous;
         using var c = Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT smart_rules_json FROM playlists WHERE id=$id"; cmd.Parameters.AddWithValue("$id", id);
+        previous = cmd.ExecuteScalar() as string ?? "";
         cmd.CommandText = "UPDATE playlists SET name=$name,smart_rules_json=$json,locally_edited=1 WHERE id=$id AND is_smart=1";
-        cmd.Parameters.AddWithValue("$name", name.Trim()); cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(rule)); cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$name", name.Trim()); cmd.Parameters.AddWithValue("$json", json);
         if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException("This playlist does not contain editable WBTunes smart rules.");
+        // Renaming keeps the selection. Going live from saved membership starts from those songs; any other rule change picks again.
+        if (previous == json) return;
+        if (previous.Length > 0 || rule.SelectionLimit?.Selection != "random") { RefreshSmartSelection(id); return; }
+        using var tx = c.BeginTransaction(); StartSelectionFromSavedItems(c, tx, id); tx.Commit();
     }
     public long CreateFolder(string name, string? parentPersistentId = null)
     {

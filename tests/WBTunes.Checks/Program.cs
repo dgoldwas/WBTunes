@@ -303,20 +303,58 @@ try
     Check(builtIn.IsSmart && builtIn.SmartRulesJson == "" && builtInStore.CountTracks(new() { PlaylistId = builtIn.Id }) == 1, "Built-in iTunes playlists keep their saved membership");
     var limitStore = new LibraryStore(Path.Combine(folder, "limits.db"));
     for (var i = 0; i < 10; i++) limitStore.AddTrack(new Track { Title = $"Limit {i}", Location = Path.Combine(folder, $"limit-{i}.mp3"), DurationMs = 60_000 });
+    var orderStore = new LibraryStore(Path.Combine(folder, "limit-order.db"));
+    foreach (var (title, album, genre, rating, plays, addedYear) in new[] { ("Beta", "Second", "Jazz", 20, 5, 2001), ("Alpha", "Third", "Rock", 100, 1, 2003), ("Gamma", "First", "Blues", 60, 9, 2002) })
+        orderStore.AddTrack(new Track { Title = title, Album = album, Genre = genre, Rating = rating, PlayCount = plays, DateAdded = new DateTime(addedYear, 1, 1, 0, 0, 0, DateTimeKind.Utc), Location = Path.Combine(folder, "order-" + title + ".mp3") });
+    string PickedBy(string selection) => orderStore.QueryTracks(new() { PlaylistId = orderStore.CreateSmartPlaylist("By " + selection, new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 1, Selection = selection } }) }).Single().Title;
+    Check(PickedBy("name") == "Alpha" && PickedBy("album") == "Gamma" && PickedBy("genre") == "Gamma" && PickedBy("highestRated") == "Alpha" && PickedBy("lowestRated") == "Beta" && PickedBy("mostOftenPlayed") == "Gamma" && PickedBy("leastOftenPlayed") == "Alpha" && PickedBy("mostRecentlyAdded") == "Alpha" && PickedBy("leastRecentlyAdded") == "Beta",
+          "Limits pick tracks in the selected order");
+    var playedId = orderStore.QueryTracks(new() { Search = "Beta", SearchField = "Title" }).Single().Id; orderStore.RecordPlay(playedId);
+    Check(PickedBy("mostRecentlyPlayed") == "Beta" && PickedBy("leastRecentlyPlayed") != "Beta", "Limits can pick by most or least recently played, with never-played tracks counting as least recent");
+    Check(SmartLimit.Selections.All(x => { try { PickedBy(x.Value); return true; } catch (InvalidDataException) { return false; } }), "Every offered limit selection can be evaluated");
     var byItems = limitStore.CreateSmartPlaylist("Three at random", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 3 } });
     var byTime = limitStore.CreateSmartPlaylist("Five minutes at random", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "minutes", Value = 5 }, RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Title", Operator = "startsWith", Value = "Limit" } } } });
     var picked = limitStore.QueryTracks(new() { PlaylistId = byItems }).Select(t => t.Id).OrderBy(x => x).ToArray();
     Check(picked.Length == 3 && limitStore.CountTracks(new() { PlaylistId = byItems }) == 3 && limitStore.QueryTracks(new() { PlaylistId = byItems }).Select(t => t.Id).OrderBy(x => x).SequenceEqual(picked),
-          "Item limits pick a consistent random selection until reshuffled");
+          "Item limits pick a consistent random selection until refreshed");
     Check(limitStore.GetSummary(new() { PlaylistId = byTime }).DurationMs == 300_000, "Time limits fill the playlist up to the limit");
     Check(limitStore.CountTracks(new() { PlaylistId = byItems, Search = "Limit 1", SearchField = "Title" }) <= 1, "Browser filters narrow a limited selection rather than refilling it");
     var reshuffled = false;
     for (var attempt = 0; attempt < 20 && !reshuffled; attempt++)
     {
-        limitStore.ReshuffleSmartLimits();
+        limitStore.RefreshSmartSelection(byItems);
         reshuffled = !limitStore.QueryTracks(new() { PlaylistId = byItems }).Select(t => t.Id).OrderBy(x => x).SequenceEqual(picked);
     }
-    Check(reshuffled, "Reshuffling picks a new random selection");
+    Check(reshuffled, "Refreshing picks a new random selection");
+    var selectionPath = Path.Combine(folder, "limit-selection.db"); var selectionStore = new LibraryStore(selectionPath);
+    for (var i = 0; i < 20; i++) selectionStore.AddTrack(new Track { Title = $"Pick {i}", Location = Path.Combine(folder, $"pick-{i}.mp3") });
+    var selectionPlaylist = selectionStore.CreateSmartPlaylist("Kept picks", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 5 }, RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Title", Operator = "startsWith", Value = "Pick" } } } });
+    long[] Picks(LibraryStore source) => source.QueryTracks(new() { PlaylistId = selectionPlaylist }).Select(t => t.Id).OrderBy(x => x).ToArray();
+    var keptPicks = Picks(selectionStore); selectionStore = new LibraryStore(selectionPath);
+    Check(Picks(selectionStore).SequenceEqual(keptPicks), "A random selection survives restarting the app");
+    selectionStore.UpdateSmartPlaylist(selectionPlaylist, "Renamed picks", JsonSerializer.Deserialize<TrackQuery>(selectionStore.GetPlaylists().Single(p => p.Id == selectionPlaylist).SmartRulesJson)!);
+    Check(Picks(selectionStore).SequenceEqual(keptPicks), "Renaming a limited playlist keeps its selection");
+    for (var i = 0; i < 30; i++) selectionStore.AddTrack(new Track { Title = $"Pick new {i}", Location = Path.Combine(folder, $"pick-new-{i}.mp3") });
+    Check(Picks(selectionStore).SequenceEqual(keptPicks), "New matching songs do not displace a full selection");
+    var droppedPick = selectionStore.GetTrack(keptPicks[0])!; droppedPick.Title = "No longer matching"; selectionStore.SaveTrack(droppedPick);
+    var afterDrop = Picks(selectionStore);
+    Check(afterDrop.Length == 5 && !afterDrop.Contains(keptPicks[0]) && keptPicks.Skip(1).All(afterDrop.Contains), "A song that stops matching is replaced and the other picks stay");
+    var filled = afterDrop; selectionStore = new LibraryStore(selectionPath);
+    Check(Picks(selectionStore).SequenceEqual(filled), "The replacement song also survives a restart");
+    var editedLimit = JsonSerializer.Deserialize<TrackQuery>(selectionStore.GetPlaylists().Single(p => p.Id == selectionPlaylist).SmartRulesJson)!; editedLimit.SelectionLimit!.Value = 2; selectionStore.UpdateSmartPlaylist(selectionPlaylist, "Renamed picks", editedLimit);
+    Check(Picks(selectionStore).Length == 2, "Changing the rules makes a new selection");
+    var limitedOnly = new byte[smartInfo.Length]; smartInfo.CopyTo(limitedOnly, 0); limitedOnly[2] = 1; limitedOnly[3] = 3;
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(limitedOnly.AsSpan(4, 4), 2); System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(limitedOnly.AsSpan(8, 4), 1);
+    var importedLimitPath = Path.Combine(folder, "imported-limit.xml"); File.WriteAllText(importedLimitPath, mediaXml.Replace(Convert.ToBase64String(smartInfo), Convert.ToBase64String(limitedOnly)));
+    var importedLimitStore = new LibraryStore(Path.Combine(folder, "imported-limit.db")); importedLimitStore.ImportXml(importedLimitPath);
+    var importedLimit = importedLimitStore.GetPlaylists().Single(p => p.PersistentId == "S");
+    for (var i = 0; i < 40; i++) importedLimitStore.AddTrack(new Track { Title = $"Local {i}", Location = Path.Combine(folder, $"imported-limit-{i}.mp3") });
+    Check(importedLimit.HasRandomLimit && importedLimitStore.QueryTracks(new() { PlaylistId = importedLimit.Id }).Single().PersistentId == "A", "An imported random limit keeps the songs iTunes had selected");
+    var snapshotStore = new LibraryStore(Path.Combine(folder, "limit-conversion.db")); snapshotStore.ImportXml(builtInPath);
+    var snapshotList = snapshotStore.GetPlaylists().Single(p => p.PersistentId == "S"); var savedIds = snapshotStore.QueryTracks(new() { PlaylistId = snapshotList.Id }).Select(t => t.Id).ToArray();
+    for (var i = 0; i < 40; i++) snapshotStore.AddTrack(new Track { Title = $"Other {i}", Location = Path.Combine(folder, $"limit-conversion-{i}.mp3") });
+    snapshotStore.UpdateSmartPlaylist(snapshotList.Id, snapshotList.Name, new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 1 } });
+    Check(savedIds.Contains(snapshotStore.QueryTracks(new() { PlaylistId = snapshotList.Id }).Single().Id), "Saving rules on a snapshot starts from its saved songs");
     var nestedCriteria = new byte[331 + 53 + 6]; System.Text.Encoding.ASCII.GetBytes("SLst").CopyTo(nestedCriteria, 0);
     nestedCriteria[11] = 1; nestedCriteria[139] = 0; nestedCriteria[139 + 64] = 1; nestedCriteria[139 + 68] = 1;
     nestedCriteria[331] = 0x04; nestedCriteria[332] = 1; nestedCriteria[335] = 2;

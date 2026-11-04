@@ -149,7 +149,7 @@ public sealed partial class LibraryStore
                         }
                         else
                         {
-                            var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.Rules) ?? new(); rule.PlaylistId = null;
+                            var rule = JsonSerializer.Deserialize<TrackQuery>(playlist.Rules) ?? new(); rule.PlaylistId = null; if (rule.SelectionLimit != null) rule.SelectionLimit.OwnerPlaylistId = playlist.Item1;
                             // Smart rules filter the whole library, so scan the table and sort the matches; walking a sort index
                             // instead fetches every track out of order and made each smart playlist take about a second.
                             var where = Filter(rule, cmd); cmd.CommandText = $"SELECT t.id FROM tracks t NOT INDEXED JOIN export_track_ids e ON e.track_id=t.id WHERE {where} ORDER BY {SortExpression(rule)}";

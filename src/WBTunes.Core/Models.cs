@@ -95,9 +95,20 @@ public sealed class SmartRule
 public sealed class SmartLimit
 {
     public static readonly string[] Units = { "items", "minutes", "hours", "MB", "GB" };
+    /// <summary>The orders iTunes offers for choosing which tracks fill a limit.</summary>
+    public static readonly (string Value, string Label)[] Selections =
+    {
+        ("random", "random"), ("album", "album"), ("artist", "artist"), ("genre", "genre"), ("name", "name"),
+        ("highestRated", "highest rating"), ("lowestRated", "lowest rating"),
+        ("mostRecentlyPlayed", "most recently played"), ("leastRecentlyPlayed", "least recently played"),
+        ("mostOftenPlayed", "most often played"), ("leastOftenPlayed", "least often played"),
+        ("mostRecentlyAdded", "most recently added"), ("leastRecentlyAdded", "least recently added")
+    };
     public string Unit { get; set; } = "items";
     public long Value { get; set; } = 25;
     public string Selection { get; set; } = "random";
+    /// <summary>The playlist whose saved random picks apply. Set when its rules are loaded; never stored in them.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public long? OwnerPlaylistId { get; set; }
 }
 
 public sealed class TrackQuery
@@ -227,6 +238,9 @@ public sealed class Playlist
     {
         get => SmartRulesJson; set => SmartRulesJson = value;
     }
+    /// <summary>True for a live smart playlist that keeps a random selection.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasRandomLimit => SmartRulesJson.Contains("\"SelectionLimit\":{", StringComparison.Ordinal) && System.Text.Json.JsonSerializer.Deserialize<TrackQuery>(SmartRulesJson)?.SelectionLimit?.Selection == "random";
     public override string ToString() => Name;
 }
 

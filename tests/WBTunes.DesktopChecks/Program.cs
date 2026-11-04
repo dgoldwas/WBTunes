@@ -91,6 +91,11 @@ internal static class Program
                 var darkMenu = (MenuItem)window.FindName("DarkModeMenu");
                 darkMenu.IsChecked = true; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush darkBrush || darkBrush.Color.R > 80) throw new Exception("Dark mode palette did not apply");
+                if (((TextBox)window.FindName("SearchBox")).CaretBrush is not SolidColorBrush darkCaret || darkCaret.Color.R < 180) throw new Exception("The text cursor is not visible in dark mode");
+                var darkField = new TextBox(); ((Panel)((Border)window.FindName("TracksView")).Parent).Children.Add(darkField); darkField.ApplyTemplate();
+                var darkFieldCaret = darkField.CaretBrush as SolidColorBrush; ((Panel)darkField.Parent).Children.Remove(darkField);
+                if (darkFieldCaret == null || darkFieldCaret.Color.R < 180) throw new Exception("Text fields do not use a visible cursor in dark mode");
+                Console.WriteLine("PASS The text cursor is visible in dark mode");
                 if (Application.Current.Resources["SurfaceAltBackground"] is not SolidColorBrush darkAlternate || darkAlternate.Color == darkBrush.Color) throw new Exception("Dark mode track rows do not alternate");
                 window.IsEnabled = false; window.UpdateLayout();
                 var disabledFacet = Descendants((DependencyObject)window.FindName("FacetGrid")).OfType<ListBox>().First();
@@ -267,6 +272,96 @@ internal static class Program
                 if (viewerButtons.Contains("Save") || viewerButtons.Contains("+ Rule") || !viewerButtons.Contains("Close")) throw new Exception("Rule view offered a way to change rules");
                 viewer.Close();
                 Console.WriteLine("PASS Built-in and folder rules are visible, flag missing references and cannot be changed");
+                var savedLimitPlaylist = liveStore.CreateSmartPlaylist("Limit before", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "hours", Value = 10 } });
+                await (Task)windowType.GetMethod("ReloadPlaylistsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                var selectedBeforeEdit = tree.Items.OfType<TreeViewItem>().FirstOrDefault(x => x.IsSelected)?.Tag as Playlist;
+                Node(savedLimitPlaylist).IsSelected = true; await Task.Delay(300);
+                async Task SaveEditedRules()
+                {
+                    for (var retry = 0; retry < 100; retry++)
+                    {
+                        if (Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x.Title == "Edit smart playlist") is { } rulesEditor)
+                        {
+                            rulesEditor.UpdateLayout();
+                            Descendants(rulesEditor).OfType<TextBox>().First(x => x.Text == "Limit before").Text = "Limit after";
+                            Descendants(rulesEditor).OfType<ComboBox>().First(x => Equals(x.SelectedValue, "random")).SelectedValue = "highestRated";
+                            Descendants(rulesEditor).OfType<Button>().First(x => Equals(x.Content, "Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            return;
+                        }
+                        await Task.Delay(50);
+                    }
+                    throw new Exception("The smart playlist editor did not open");
+                }
+                var savingRules = SaveEditedRules();
+                windowType.GetMethod("EditSmart_Click", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, new RoutedEventArgs() });
+                await savingRules;
+                Playlist? savedRules = null;
+                for (var retry = 0; retry < 50 && savedRules?.Name != "Limit after"; retry++) { await Task.Delay(50); savedRules = liveStore.GetPlaylists().Single(p => p.Id == savedLimitPlaylist); }
+                if (savedRules?.Name != "Limit after" || !savedRules.SmartRulesJson.Contains("\"highestRated\"")) throw new Exception("Saving edited smart rules did not store the name and limit selection");
+                if (selectedBeforeEdit != null) Node(selectedBeforeEdit.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(300);
+                Console.WriteLine("PASS Saving a smart playlist from the editor stores its name and limit selection");
+                var refreshButton = (Button)window.FindName("RefreshSelectionButton");
+                for (var i = 0; i < 12; i++) liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Refresh {i}", Location = System.IO.Path.Combine(App.DataDirectory, $"refresh-{i}.mp3") });
+                var randomPlaylist = liveStore.CreateSmartPlaylist("Random picks", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 3 } });
+                await (Task)windowType.GetMethod("ReloadPlaylistsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                long[] ShownPicks() => liveStore.QueryTracks(new TrackQuery { PlaylistId = randomPlaylist }).Select(t => t.Id).OrderBy(x => x).ToArray();
+                var selectedBeforeRandom = tree.Items.OfType<TreeViewItem>().FirstOrDefault(x => x.IsSelected)?.Tag as Playlist;
+                Node(playlistA).IsSelected = true; await Task.Delay(400);
+                if (refreshButton.Visibility == Visibility.Visible) throw new Exception("Refresh Selection showed on a regular playlist");
+                var firstPicks = ShownPicks();
+                Node(randomPlaylist).IsSelected = true; await Task.Delay(400);
+                if (refreshButton.Visibility != Visibility.Visible) throw new Exception("Refresh Selection is missing on a random-limit playlist");
+                Node(playlistA).IsSelected = true; await Task.Delay(300); Node(randomPlaylist).IsSelected = true; await Task.Delay(300);
+                if (!ShownPicks().SequenceEqual(firstPicks)) throw new Exception("Reopening the playlist changed its random selection");
+                var refreshedPicks = false;
+                for (var attempt = 0; attempt < 20 && !refreshedPicks; attempt++)
+                {
+                    refreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(150);
+                    refreshedPicks = !ShownPicks().SequenceEqual(firstPicks);
+                }
+                if (!refreshedPicks) throw new Exception("Refresh Selection did not pick new songs");
+                if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(300);
+                Console.WriteLine("PASS Reopening keeps a random selection and Refresh Selection picks new songs");
+                var occurrencesItem = (MenuItem)windowType.GetField("RemoveOccurrencesMenuItem", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(400);
+                if (occurrencesItem.Visibility == Visibility.Visible) throw new Exception("The playlist remove item showed in the library");
+                Node(randomPlaylist).IsSelected = true; await Task.Delay(400);
+                if (occurrencesItem.Visibility == Visibility.Visible) throw new Exception("The playlist remove item showed on a smart playlist");
+                Node(playlistA).IsSelected = true; await Task.Delay(400);
+                if (occurrencesItem.Visibility != Visibility.Visible) throw new Exception("The playlist remove item is missing on a playlist");
+                Console.WriteLine("PASS The playlist remove item only shows on regular playlists");
+                var inlineFile = System.IO.Path.Combine(App.DataDirectory, "inline-edit.wav");
+                var inlineSamples = new byte[8000]; using (var wav = new System.IO.BinaryWriter(System.IO.File.Create(inlineFile)))
+                { wav.Write("RIFF"u8); wav.Write(36 + inlineSamples.Length); wav.Write("WAVEfmt "u8); wav.Write(16); wav.Write((short)1); wav.Write((short)1); wav.Write(8000); wav.Write(8000); wav.Write((short)1); wav.Write((short)8); wav.Write("data"u8); wav.Write(inlineSamples.Length); wav.Write(inlineSamples); }
+                var inlineId = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Inline before", Artist = "Inline artist", Location = inlineFile });
+                var missingId = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Inline missing", Location = System.IO.Path.Combine(App.DataDirectory, "inline-missing.wav") });
+                var inlineList = liveStore.CreatePlaylist("Inline list"); liveStore.AddToPlaylist(inlineList, new[] { inlineId, missingId });
+                await (Task)windowType.GetMethod("ReloadPlaylistsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                Node(inlineList).IsSelected = true; await Task.Delay(500);
+                async Task InlineEdit(string title, string columnField, string value)
+                {
+                    var row = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Title == title); grid.SelectedItems.Clear(); grid.SelectedItem = row; grid.UpdateLayout();
+                    windowType.GetMethod("BeginInlineEdit", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { row, grid.Columns.First(c => c.SortMemberPath == columnField) });
+                    grid.UpdateLayout();
+                    var editor = Descendants(grid).OfType<TextBox>().FirstOrDefault() ?? throw new Exception("Inline edit did not open a text box");
+                    if (editor.Text != title && columnField == "Title") throw new Exception("Inline edit did not start from the current value");
+                    editor.Text = value; grid.CommitEdit(DataGridEditingUnit.Cell, true); await Task.Delay(800);
+                }
+                await InlineEdit("Inline before", "Title", "Inline after");
+                if (liveStore.GetTrack(inlineId)!.Title != "Inline after" || (await WBTunes.Audio.AudioMetadata.ReadAsync(inlineFile)).Title != "Inline after") throw new Exception("Inline title edit did not reach the library and file");
+                await InlineEdit("Inline after", "Composer", "Inline composer");
+                if (liveStore.GetTrack(inlineId)!.Composer != "Inline composer") throw new Exception("Inline composer edit did not save");
+                await InlineEdit("Inline missing", "Title", "Should not save");
+                if (liveStore.GetTrack(missingId)!.Title != "Inline missing" || !grid.Items.OfType<MainWindow.TrackRow>().Any(x => x.Title == "Inline missing")) throw new Exception("A failed inline edit was not undone");
+                var inlineRow = grid.Items.OfType<MainWindow.TrackRow>().First(x => x.Title == "Inline after"); grid.SelectedItem = inlineRow; grid.CurrentCell = new DataGridCellInfo(inlineRow, grid.Columns.First(c => c.SortMemberPath == "Album"));
+                if (grid.BeginEdit()) throw new Exception("A read-only column allowed inline editing");
+                grid.CurrentCell = new DataGridCellInfo(inlineRow, grid.Columns.First(c => c.SortMemberPath == "Title"));
+                if (grid.BeginEdit() && Descendants(grid).OfType<TextBox>().Any()) throw new Exception("Inline editing started without a slow click or F2");
+                Console.WriteLine("PASS Inline edits save titles and composers to the file and library, and undo on failure");
+                if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;
                 object? AskDuplicates(string button)
                 {

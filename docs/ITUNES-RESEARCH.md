@@ -54,9 +54,13 @@ iTunes defines its built-in lists with rules WBTunes can now decode. Field numbe
 | Field `0x3C`, not mask `0x208004` or `0x20A004` | Not a podcast or iTunes U item | All 316 tracks in no built-in list were podcasts. WBTunes does not import podcasts, so this always holds in its catalog. Bits `0x2000` and `0x8000` remain unexplained. |
 | Field `0x85`, value `1` | Location is on this computer | `Music` minus `Downloaded` was exactly the 17 tracks with Track Type `Remote`. The 5 `File` tracks with no Location stayed in `Downloaded`, so the test is Track Type and not whether a path exists. |
 
-Each mask is recognized only in the exact form observed; any other value, including the iCloud location `0x10`, leaves the playlist as a saved snapshot and names the unsupported value. Limits selected by anything but random are also still unsupported: this library has no example to check their direction bytes against.
+Each mask is recognized only in the exact form observed; any other value, including the iCloud location `0x10`, leaves the playlist as a saved snapshot and names the unsupported value. The editor offers every iTunes limit order, but importing a limit selected by anything but random is still unsupported: this library has no example to check its direction byte against.
 
 Built-in lists and folders stay saved snapshots with their rules viewable but not editable. The `Music` and `Audiobooks` saved lists are what WBTunes uses to classify imported tracks, so they cannot themselves become live. In this library the three smart folders hold the playlist-reference rules, and one of those references (`DD21386B5A36176A`, in `__iPod Transfer`) points at a playlist that is not in the export.
+
+### Random limits
+
+iTunes keeps a random selection until its songs stop matching or the user refreshes it. WBTunes stores a per-playlist seed and pick list in `smart_limit_seeds` and `smart_limit_picks`. Reads never write: saved picks rank first, so they hold their place, and the seed orders the songs that fill any freed room. Those filler songs are not added to the pick list, so a newly matching song can occasionally take a filler's place, but never a saved pick's. Refresh Selection picks a new seed and saves new picks. Other limit orders, such as most recently added, are re-evaluated live.
 
 ### Smart playlists
 

@@ -139,15 +139,19 @@ internal sealed class SmartPlaylistEditor : Window
         var enabled = new CheckBox { Content = "Limit to", IsChecked = query.SelectionLimit != null, VerticalAlignment = VerticalAlignment.Center }; row.Children.Add(enabled);
         var amount = new TextBox { Text = limit.Value.ToString(System.Globalization.CultureInfo.CurrentCulture), Width = 60, Margin = new Thickness(6, 0, 0, 0) }; row.Children.Add(amount);
         var unit = new ComboBox { ItemsSource = SmartLimit.Units, SelectedItem = limit.Unit, Width = 80, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(unit);
-        row.Children.Add(new TextBlock { Text = "chosen at random (a new selection each time it's opened)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
+        row.Children.Add(new TextBlock { Text = "selected by", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
+        var selection = new ComboBox { ItemsSource = SmartLimit.Selections.Select(x => new { x.Value, x.Label }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = limit.Selection, Width = 170, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(selection);
+        var randomNote = new TextBlock { Text = "keeps its songs until you refresh the selection", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) }; row.Children.Add(randomNote);
         void Update()
         {
-            amount.IsEnabled = unit.IsEnabled = enabled.IsChecked == true;
+            amount.IsEnabled = unit.IsEnabled = selection.IsEnabled = enabled.IsChecked == true;
+            limit.Selection = (string)selection.SelectedValue;
+            randomNote.Visibility = limit.Selection == "random" ? Visibility.Visible : Visibility.Collapsed;
             limit.Value = long.TryParse(amount.Text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out var value) ? value : 0;
             limit.Unit = (string)unit.SelectedItem;
             query.SelectionLimit = enabled.IsChecked == true ? limit : null;
         }
-        enabled.Click += (_, _) => Update(); amount.TextChanged += (_, _) => Update(); unit.SelectionChanged += (_, _) => Update();
+        enabled.Click += (_, _) => Update(); amount.TextChanged += (_, _) => Update(); unit.SelectionChanged += (_, _) => Update(); selection.SelectionChanged += (_, _) => Update();
         Update();
         return row;
     }

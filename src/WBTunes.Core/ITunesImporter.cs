@@ -196,6 +196,7 @@ public sealed partial class LibraryStore
         if (!foundTracks)
             throw new InvalidDataException("The XML file does not contain an iTunes Tracks dictionary.");
         ValidateImportedPlaylistReferences(c, tx, libraryId, log);
+        StartImportedSelections(c, tx);
         cancellationToken.ThrowIfCancellationRequested();
         using var settings = c.CreateCommand();
         settings.Transaction = tx;

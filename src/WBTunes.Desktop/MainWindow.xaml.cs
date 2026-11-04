@@ -134,6 +134,11 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) settings.MediaRoot = Path.Combine(App.DataDirectory, "Media");
         ThemePalette.Apply(settings.DarkMode);
         InitializeComponent();
+        foreach (var column in TracksGrid.Columns)
+        {
+            column.IsReadOnly = !InlineEditFields.Contains(column.SortMemberPath);
+            if (!column.IsReadOnly && column is DataGridTextColumn text) text.EditingElementStyle = (Style)FindResource("InlineTrackEditor");
+        }
         SourceInitialized += (_, _) => UpdateTitleBarTheme();
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
@@ -263,6 +268,8 @@ public partial class MainWindow : Window
             SetLibraryView(false);
             Status.Text = "Album and artist browsing is available for the local library. The shared library is shown in Songs view.";
         }
+        // Replacing the rows would throw away what is being typed, so wait until the edit ends.
+        if (inlineEditing) { refreshAfterInlineEdit = true; return; }
         refreshCancellation?.Cancel();
         var refreshSource = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         refreshCancellation = refreshSource;
@@ -375,6 +382,8 @@ public partial class MainWindow : Window
             UpdateSummary();
             PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
+            RefreshSelectionButton.Visibility = !RemoteView && p?.HasRandomLimit == true ? Visibility.Visible : Visibility.Collapsed;
+            RemoveOccurrencesMenuItem.Visibility = !RemoteView && p is { IsFolder: false, IsSmart: false } ? Visibility.Visible : Visibility.Collapsed;
             Notice.Text = RemoteView ? "Shared library is read-only. Drag tracks to your local library or a local playlist to copy them." : p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : p is { IsSmart: false, IsFolder: false } ? "Click Playlist Order to sort, then drag tracks to rearrange this playlist. Click any header to sort." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist.";
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
@@ -494,8 +503,6 @@ public partial class MainWindow : Window
         {
             if (p.IsFolder)
                 return;
-            // Playlists limited by random selection pick new songs each time they are opened.
-            if (p.SmartQueryJson.Contains("\"SelectionLimit\":{", StringComparison.Ordinal)) store.ReshuffleSmartLimits();
             RememberViewSort();
             playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear();
             ViewTitle.Text = p.Name;
@@ -999,7 +1006,8 @@ public partial class MainWindow : Window
         var q = new TrackQuery();
         var editor = new SmartPlaylistEditor(this, "New smart playlist", "New smart playlist", q, playlists, field => store.GetFacets(field));
         if (editor.ShowDialog() != true) return;
-        await Task.Run(() => store.CreateSmartPlaylist(editor.PlaylistName, editor.Query));
+        var newName = editor.PlaylistName; var newQuery = editor.Query;
+        await Task.Run(() => store.CreateSmartPlaylist(newName, newQuery));
         await ReloadPlaylistsAsync();
     }
     string[]? ShowSmartCriteria(string title, string name, TrackQuery rule, string note)
@@ -1055,6 +1063,12 @@ public partial class MainWindow : Window
         return true;
     }
     static string? EmptyToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    async void RefreshSelection_Click(object sender, RoutedEventArgs e)
+    {
+        if (playlistId is not { } id) return;
+        try { await Task.Run(() => store.RefreshSmartSelection(id)); offset = 0; await ReloadPlaylistsAsync(); await RefreshAsync(); }
+        catch (Exception ex) { Report(ex); }
+    }
     async void EditSmart_Click(object sender, RoutedEventArgs e)
     {
         if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist { IsSmart: true } playlist) return;
@@ -1092,7 +1106,8 @@ public partial class MainWindow : Window
             ShowNotice("A referenced playlist is missing or is still an iTunes snapshot. Its rules must be supported before this playlist can be saved as a live smart playlist.");
             return;
         }
-        await Task.Run(() => store.UpdateSmartPlaylist(playlist.Id, editor.PlaylistName, editor.Query));
+        var editedName = editor.PlaylistName; var editedQuery = editor.Query;
+        await Task.Run(() => store.UpdateSmartPlaylist(playlist.Id, editedName, editedQuery));
         await ReloadPlaylistsAsync();
         await RefreshAsync();
     }
@@ -1234,10 +1249,71 @@ public partial class MainWindow : Window
         await RefreshAsync();
     }
     Point trackDragStart; DataGridRow? trackDragRow; bool deferredTrackClick;
+    static readonly HashSet<string> InlineEditFields = new(StringComparer.Ordinal) { "Title", "Artist", "Composer" };
+    bool inlineEditing, inlineEditAllowed, refreshAfterInlineEdit; DataGridCell? inlineEditCandidate; DispatcherTimer? inlineEditTimer;
+    void CancelPendingInlineEdit() { inlineEditTimer?.Stop(); inlineEditTimer = null; inlineEditCandidate = null; }
+    // A second click on the only selected song edits the cell, after waiting long enough to be sure it isn't a double-click that plays it.
+    void ScheduleInlineEdit(TrackRow row, DataGridColumn column)
+    {
+        inlineEditTimer?.Stop();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) }; inlineEditTimer = timer;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop(); if (!ReferenceEquals(inlineEditTimer, timer)) return; inlineEditTimer = null;
+            if (TracksGrid.SelectedItems.Count == 1 && ReferenceEquals(TracksGrid.SelectedItem, row)) BeginInlineEdit(row, column);
+        };
+        timer.Start();
+    }
+    void BeginInlineEdit(TrackRow row, DataGridColumn column)
+    {
+        TracksGrid.CurrentCell = new DataGridCellInfo(row, column); TracksGrid.Focus();
+        inlineEditAllowed = true;
+        try { TracksGrid.BeginEdit(); } finally { inlineEditAllowed = false; }
+    }
+    void Tracks_BeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
+    {
+        // Only a slow click or F2 starts editing: typing and single clicks keep their usual meaning in the song list.
+        if ((!inlineEditAllowed && e.EditingEventArgs is not KeyEventArgs { Key: Key.F2 }) || RemoteView || busy) { e.Cancel = true; return; }
+        CancelPendingInlineEdit(); inlineEditing = true;
+    }
+    void Tracks_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
+    {
+        if (!inlineEditing) return;
+        string? previous = null; var row = e.Row.Item as TrackRow; var field = e.Column.SortMemberPath; var property = typeof(Track).GetProperty(field)!;
+        if (e.EditAction == DataGridEditAction.Commit && row != null && e.EditingElement is TextBox box)
+        {
+            var value = box.Text.Trim(); var old = (string?)property.GetValue(row.Track) ?? "";
+            if (field == "Title" && value.Length == 0) Status.Text = "A song needs a title.";
+            else if (value != old) { previous = old; property.SetValue(row.Track, value); }
+        }
+        // The grid is still finishing this edit, so the save and any waiting refresh run once it has.
+        Dispatcher.BeginInvoke(async () =>
+        {
+            TracksGrid.CommitEdit(DataGridEditingUnit.Row, true);
+            inlineEditing = false;
+            var refresh = refreshAfterInlineEdit; refreshAfterInlineEdit = false;
+            if (previous != null) { await SaveInlineEditAsync(row!.Track, field, previous); refresh = true; }
+            if (refresh) await RefreshAsync();
+        });
+    }
+    async Task SaveInlineEditAsync(Track track, string field, string previous)
+    {
+        var property = typeof(Track).GetProperty(field)!; var saved = false; var failure = "Wait for the current library operation to finish."; var changed = new HashSet<string>(StringComparer.Ordinal) { field };
+        await RunJob("Writing audio tags…", async () =>
+        {
+            try { await Task.Run(() => { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changed); store.SaveTrack(track); }); saved = true; }
+            catch (Exception ex) when (ex is not OperationCanceledException) { failure = ex.Message; }
+        });
+        if (!saved) { property.SetValue(track, previous); ShowNotice($"The change to “{previous}” wasn't saved: {failure}", warning: true); return; }
+        if (field == "Artist" && !string.IsNullOrWhiteSpace(settings.MediaRoot)) await AutoOrganizeEditedTracksAsync(new[] { track });
+    }
     Point playlistDragStart; TreeViewItem? playlistDragNode;
     void Tracks_Pressed(object sender, MouseButtonEventArgs e)
     {
+        CancelPendingInlineEdit();
         trackDragRow = FindParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (trackDragRow?.IsSelected == true && TracksGrid.SelectedItems.Count == 1 && Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1 &&
+            FindParent<DataGridCell>(e.OriginalSource as DependencyObject) is { IsEditing: false, Column.IsReadOnly: false } cell) inlineEditCandidate = cell;
         trackDragStart = e.GetPosition(TracksGrid);
         deferredTrackClick = trackDragRow?.IsSelected == true && TracksGrid.SelectedItems.Count > 1 &&
             Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1;
@@ -1245,6 +1321,8 @@ public partial class MainWindow : Window
     }
     void Tracks_Released(object sender, MouseButtonEventArgs e)
     {
+        if (inlineEditCandidate is { } candidate && ReferenceEquals(candidate, FindParent<DataGridCell>(e.OriginalSource as DependencyObject)) && candidate.DataContext is TrackRow candidateRow) ScheduleInlineEdit(candidateRow, candidate.Column);
+        inlineEditCandidate = null;
         if (deferredTrackClick && trackDragRow?.Item is TrackRow row &&
             ReferenceEquals(trackDragRow, FindParent<DataGridRow>(e.OriginalSource as DependencyObject)))
         {
@@ -1255,10 +1333,10 @@ public partial class MainWindow : Window
     }
     void Tracks_MouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || trackDragRow == null || !trackDragRow.IsSelected) return;
+        if (inlineEditing || e.LeftButton != MouseButtonState.Pressed || trackDragRow == null || !trackDragRow.IsSelected) return;
         var point = e.GetPosition(TracksGrid);
         if (Math.Abs(point.X - trackDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - trackDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-        var selected = Selection(); trackDragRow = null; deferredTrackClick = false;
+        var selected = Selection(); trackDragRow = null; deferredTrackClick = false; CancelPendingInlineEdit();
         if (selected.Count == 0) return;
         var data = new DataObject();
         if (RemoteView) { var items = selected.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray(); if (items.Length == 0) return; data.SetData("WBTunesRemoteTracks", new RemoteDrag(remoteTicket!, items)); }
@@ -2102,6 +2180,7 @@ public partial class MainWindow : Window
     }
     async void Tracks_KeyDown(object sender, KeyEventArgs e)
     {
+        if (inlineEditing) return;
         if ((e.Key == Key.Delete || e.Key == Key.Back) && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -2329,9 +2408,10 @@ public partial class MainWindow : Window
         {
             get;
         }
+        // Editable columns need setters, but Tracks_CellEditEnding checks and applies the new text, so the grid's own write-back does nothing.
         public string PlaylistOrderText => Track.PlaylistPosition.HasValue ? (Track.PlaylistPosition.Value + 1).ToString(CultureInfo.InvariantCulture) : "";
         public string GroupLabel { get { var key = groupField switch { "Album" => Track.Album, "Artist" => Track.Artist, "AlbumArtist" => Track.AlbumArtist, "Genre" => Track.Genre, "Composer" => Track.Composer, "Grouping" => Track.Grouping, "Year" => Track.Year.ToString(CultureInfo.InvariantCulture), "Rating" => Track.Rating.ToString(CultureInfo.InvariantCulture), "PlayCount" => Track.PlayCount.ToString(CultureInfo.InvariantCulture), "SkipCount" => Track.SkipCount.ToString(CultureInfo.InvariantCulture), "Compilation" => Track.Compilation ? "Yes" : "No", "Enabled" => Track.Enabled ? "Yes" : "No", "Kind" => Track.Kind, "DateAdded" => Track.DateAdded?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", _ => "" }; var name = groupField switch { "Year" when Track.Year == 0 => "Unknown", "DateAdded" when key == "" => "Unknown", "Rating" => key + "/100", "PlayCount" => key + " plays", "SkipCount" => key + " skips", _ => string.IsNullOrWhiteSpace(key) ? "Unknown" : key }; var count = groups.GetValueOrDefault(key); return count > 0 ? $"{name} · {count:N0} tracks" : name; } }
-        public string Title => Track.Title; public string Artist => Track.Artist; public string Album => Track.Album; public string AlbumArtist => Track.AlbumArtist; public string Genre => Track.Genre; public string Composer => Track.Composer; public string Grouping => Track.Grouping; public string Kind => Track.Kind; public string BitRateText => Track.BitRateKbps > 0 ? $"{Track.BitRateKbps} kbps" : ""; public string SampleRateText => Track.SampleRate > 0 ? $"{(Track.SampleRate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)} kHz" : ""; public string Comments => Track.Comments; public string SortTitle => Track.SortTitle; public string SortArtist => Track.SortArtist; public string SortAlbum => Track.SortAlbum; public string SortAlbumArtist => Track.SortAlbumArtist; public string SortComposer => Track.SortComposer; public string TrackNumberText => PositionText(Track.TrackNumber, Track.TrackCount); public string DiscNumberText => PositionText(Track.DiscNumber, Track.DiscCount); public string YearText => EmptyZero(Track.Year); public string RatingText => EmptyZero(Track.Rating); public string PlayCountText => EmptyZero(Track.PlayCount); public string SkipCountText => EmptyZero(Track.SkipCount); public int TrackNumber => Track.TrackNumber; public int DiscNumber => Track.DiscNumber; public int Year => Track.Year; public int Rating => Track.Rating; public long PlayCount => Track.PlayCount; public long SkipCount => Track.SkipCount; public bool Compilation => Track.Compilation; public bool Enabled => Track.Enabled; public long DurationMs => Track.DurationMs; public string DurationText => Track.DurationMs <= 0 ? "" : FormatTime(TimeSpan.FromMilliseconds(Track.DurationMs)); public long FileSizeBytes => Track.FileSizeBytes; public string FileSizeText => Track.FileSizeBytes <= 0 ? "" : FormatBytes(Track.FileSizeBytes); public string Location => Track.Location; public DateTime? DateAdded => Track.DateAdded?.ToLocalTime(); public DateTime? LastPlayed => Track.LastPlayed?.ToLocalTime();
+        public string Title { get => Track.Title; set { } } public string Artist { get => Track.Artist; set { } } public string Album => Track.Album; public string AlbumArtist => Track.AlbumArtist; public string Genre => Track.Genre; public string Composer { get => Track.Composer; set { } } public string Grouping => Track.Grouping; public string Kind => Track.Kind; public string BitRateText => Track.BitRateKbps > 0 ? $"{Track.BitRateKbps} kbps" : ""; public string SampleRateText => Track.SampleRate > 0 ? $"{(Track.SampleRate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture)} kHz" : ""; public string Comments => Track.Comments; public string SortTitle => Track.SortTitle; public string SortArtist => Track.SortArtist; public string SortAlbum => Track.SortAlbum; public string SortAlbumArtist => Track.SortAlbumArtist; public string SortComposer => Track.SortComposer; public string TrackNumberText => PositionText(Track.TrackNumber, Track.TrackCount); public string DiscNumberText => PositionText(Track.DiscNumber, Track.DiscCount); public string YearText => EmptyZero(Track.Year); public string RatingText => EmptyZero(Track.Rating); public string PlayCountText => EmptyZero(Track.PlayCount); public string SkipCountText => EmptyZero(Track.SkipCount); public int TrackNumber => Track.TrackNumber; public int DiscNumber => Track.DiscNumber; public int Year => Track.Year; public int Rating => Track.Rating; public long PlayCount => Track.PlayCount; public long SkipCount => Track.SkipCount; public bool Compilation => Track.Compilation; public bool Enabled => Track.Enabled; public long DurationMs => Track.DurationMs; public string DurationText => Track.DurationMs <= 0 ? "" : FormatTime(TimeSpan.FromMilliseconds(Track.DurationMs)); public long FileSizeBytes => Track.FileSizeBytes; public string FileSizeText => Track.FileSizeBytes <= 0 ? "" : FormatBytes(Track.FileSizeBytes); public string Location => Track.Location; public DateTime? DateAdded => Track.DateAdded?.ToLocalTime(); public DateTime? LastPlayed => Track.LastPlayed?.ToLocalTime();
     }
     static string PositionText(int value, int total) => value <= 0 ? "" : total > 0 ? $"{value} of {total}" : value.ToString(CultureInfo.InvariantCulture);
     static string EmptyZero(long value) => value == 0 ? "" : value.ToString(CultureInfo.InvariantCulture);
