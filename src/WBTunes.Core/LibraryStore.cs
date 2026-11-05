@@ -936,19 +936,22 @@ public sealed partial class LibraryStore
         return cmd.ExecuteScalar() is long id ? id : null;
     }
     public bool HasSharedTrack(string remoteLibraryId, long remoteTrackId) => FindSharedTrackId(remoteLibraryId, remoteTrackId).HasValue;
-    /// <summary>Maps remote tracks to the local track they duplicate: one copied from that remote track earlier, or one with the same title, artist, album and position and about the same length.</summary>
+    /// <summary>Whether the track a remote ID was copied to is still that song. The other library can reuse an ID for a different song, so the ID alone proves nothing; the second test keeps a copy recognised after its title is edited here.</summary>
+    const string SharedAliasIsSameSong = "((t.title=$title COLLATE NOCASE AND t.artist=$artist COLLATE NOCASE) OR (t.track_number=$track AND $duration>0 AND t.duration_ms>0 AND abs(t.duration_ms-$duration)<=2000 AND (t.artist=$artist COLLATE NOCASE OR t.album=$album COLLATE NOCASE)))";
+    /// <summary>Maps remote tracks to the local track they duplicate: one copied from that remote track earlier that is still the same song, or one with the same title, artist, album and position and about the same length.</summary>
     public IReadOnlyDictionary<long, long> FindExistingSharedTracks(string remoteLibraryId, IEnumerable<(long RemoteTrackId, Track Metadata)> remoteTracks)
     {
         var found = new Dictionary<long, long>();
         using var c = Open(); using var alias = c.CreateCommand(); using var same = c.CreateCommand();
-        alias.CommandText = "SELECT track_id FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
+        alias.CommandText = "SELECT a.track_id FROM import_track_aliases a JOIN tracks t ON t.id=a.track_id WHERE a.library_id=$library AND a.persistent_id=$id AND " + SharedAliasIsSameSong;
         alias.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); var aliasId = alias.Parameters.Add("$id", SqliteType.Text);
+        var aliasTitle = alias.Parameters.Add("$title", SqliteType.Text); var aliasArtist = alias.Parameters.Add("$artist", SqliteType.Text); var aliasAlbum = alias.Parameters.Add("$album", SqliteType.Text); var aliasTrack = alias.Parameters.Add("$track", SqliteType.Integer); var aliasDuration = alias.Parameters.Add("$duration", SqliteType.Integer);
         same.CommandText = "SELECT id FROM tracks WHERE title=$title COLLATE NOCASE AND artist=$artist COLLATE NOCASE AND album=$album COLLATE NOCASE AND track_number=$track AND ($disc=0 OR disc_number=0 OR disc_number=$disc) AND ($duration=0 OR duration_ms=0 OR abs(duration_ms-$duration)<=2000) ORDER BY id LIMIT 1";
         var title = same.Parameters.Add("$title", SqliteType.Text); var artist = same.Parameters.Add("$artist", SqliteType.Text); var album = same.Parameters.Add("$album", SqliteType.Text);
         var track = same.Parameters.Add("$track", SqliteType.Integer); var disc = same.Parameters.Add("$disc", SqliteType.Integer); var duration = same.Parameters.Add("$duration", SqliteType.Integer);
         foreach (var (remoteId, metadata) in remoteTracks)
         {
-            aliasId.Value = remoteId.ToString(CultureInfo.InvariantCulture);
+            aliasId.Value = remoteId.ToString(CultureInfo.InvariantCulture); aliasTitle.Value = metadata.Title ?? ""; aliasArtist.Value = metadata.Artist ?? ""; aliasAlbum.Value = metadata.Album ?? ""; aliasTrack.Value = metadata.TrackNumber; aliasDuration.Value = metadata.DurationMs;
             if (alias.ExecuteScalar() is long copied) { found[remoteId] = copied; continue; }
             if (string.IsNullOrWhiteSpace(metadata.Title)) continue;
             title.Value = metadata.Title; artist.Value = metadata.Artist ?? ""; album.Value = metadata.Album ?? ""; track.Value = metadata.TrackNumber; disc.Value = metadata.DiscNumber; duration.Value = metadata.DurationMs;
@@ -990,13 +993,16 @@ public sealed partial class LibraryStore
     {
         using var c = Open(); using var tx = c.BeginTransaction();
         using var lookup = c.CreateCommand(); lookup.Transaction = tx;
-        lookup.CommandText = "SELECT track_id FROM import_track_aliases WHERE library_id=$library AND persistent_id=$id";
+        lookup.CommandText = "SELECT a.track_id FROM import_track_aliases a JOIN tracks t ON t.id=a.track_id WHERE a.library_id=$library AND a.persistent_id=$id AND " + SharedAliasIsSameSong;
         lookup.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); lookup.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture));
+        lookup.Parameters.AddWithValue("$title", track.Title ?? ""); lookup.Parameters.AddWithValue("$artist", track.Artist ?? ""); lookup.Parameters.AddWithValue("$album", track.Album ?? ""); lookup.Parameters.AddWithValue("$track", track.TrackNumber); lookup.Parameters.AddWithValue("$duration", track.DurationMs);
         if (lookup.ExecuteScalar() is long existing) { tx.Commit(); return existing; }
         // Date Added records when the copy joined this library, not when the remote library first added the track.
         track.DateAdded = DateTime.UtcNow;
         var id = AddTrack(c, tx, track);
-        lookup.CommandText = "INSERT INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($library,$id,$track)";
+        // Any alias still here belongs to a different song that once had this remote ID, so the new track takes it over.
+        lookup.CommandText = "INSERT OR REPLACE INTO import_track_aliases(library_id,persistent_id,track_id) VALUES($library,$id,$track)";
+        lookup.Parameters.Clear(); lookup.Parameters.AddWithValue("$library", "share:" + remoteLibraryId); lookup.Parameters.AddWithValue("$id", remoteTrackId.ToString(CultureInfo.InvariantCulture));
         lookup.Parameters.AddWithValue("$track", id); lookup.ExecuteNonQuery(); tx.Commit(); return id;
     }
     public long AddTrack(Track t)

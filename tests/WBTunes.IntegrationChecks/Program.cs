@@ -134,6 +134,11 @@ try
         Check(sameSongStore.FindExistingSharedTracks(ticket.LibraryId, new[] { (shared[0].Id, m) }).GetValueOrDefault(shared[0].Id) == sameSongId, "A local track with the same details counts as already in the library");
         var otherLength = new Track { Title = m.Title, Artist = m.Artist, Album = m.Album, TrackNumber = m.TrackNumber, DiscNumber = m.DiscNumber, DurationMs = m.DurationMs + 60000 };
         Check(sameSongStore.FindExistingSharedTracks(ticket.LibraryId, new[] { (shared[0].Id, otherLength) }).Count == 0, "A different length is not treated as the same track");
+        var reusedIdStore = new LibraryStore(Path.Combine(root, "receiver-reused-id.db")); var reusedIdPath = Path.Combine(root, "reused-id-old-song.m4a"); await File.WriteAllBytesAsync(reusedIdPath, new byte[] { 4, 5, 6 });
+        var oldSongId = reusedIdStore.AddSharedTrack(ticket.LibraryId, shared[0].Id, new Track { Title = "Old Song", Artist = "Old Artist", Album = "Old Album", TrackNumber = m.TrackNumber, DurationMs = m.DurationMs, Location = reusedIdPath });
+        Check(reusedIdStore.FindExistingSharedTracks(ticket.LibraryId, new[] { (shared[0].Id, m) }).Count == 0, "A remote ID reused for a different song is not treated as already in the library");
+        var reusedIdImport = await new HomeShareImportService(reusedIdStore, remote, ticket, Path.Combine(root, "share-managed-reused"), Path.Combine(root, "share-staging-reused"), Path.Combine(root, "share-journals-reused")).ImportAsync(shared[0]);
+        Check(!reusedIdImport.AlreadyImported && reusedIdImport.LocalTrackId != oldSongId && reusedIdStore.CountTracks() == 2 && reusedIdStore.GetTrack(oldSongId)!.Title == "Old Song" && reusedIdStore.GetTrack(oldSongId)!.Location == Path.GetFullPath(reusedIdPath) && reusedIdStore.FindSharedTrackId(ticket.LibraryId, shared[0].Id) == reusedIdImport.LocalTrackId, "A song arriving on a reused remote ID is copied and leaves the older song alone");
         var firstCopy = newReceiver.GetTrack(copiedShare.LocalTrackId)!; var firstBytes = await File.ReadAllBytesAsync(firstCopy.Location);
         var addedCopy = await newImport.ImportAsync(shared[0], null, default, SharedDuplicateAction.AddCopy);
         var secondCopy = newReceiver.GetTrack(addedCopy.LocalTrackId)!;
