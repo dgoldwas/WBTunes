@@ -250,7 +250,7 @@ public partial class MainWindow : Window
         var compilationArtistGroup = artistSelections.Remove(CompilationFacetValue) && GroupCompilations.IsChecked == true;
         var albumArtistSelections = Pick("AlbumArtist");
         var useAlbumArtist = UseAlbumArtists.IsChecked == true;
-        return new()
+        var query = new TrackQuery
         {
             Search = SearchBox.Text.Trim(), SearchField = SearchField.SelectedItem is ComboBoxItem item ? (string)item.Tag : "All", PlaylistId = playlistId,
             Artists = useAlbumArtist ? new() : artistSelections,
@@ -261,6 +261,11 @@ public partial class MainWindow : Window
             Kinds = Pick("Kind"), DateAddedDays = Pick("DateAdded"), LastPlayedDays = Pick("LastPlayed"), SortBy = sortBy, Sorts = sortTerms.ToList(), Desc = desc,
             Offset = paged ? offset : 0, Limit = paged ? PageSize : int.MaxValue
         };
+        if (albumScope is not { } scope) return query;
+        var scoped = VisualAlbumsWindow.AlbumQuery(query, scope.Album, scope.Owner, scope.Compilation, null, GroupCompilations.IsChecked == true);
+        scoped.Offset = query.Offset; scoped.Limit = query.Limit;
+        if (!scope.InAlbumOrder) { scoped.SortBy = query.SortBy; scoped.Sorts = query.Sorts; scoped.Desc = query.Desc; }
+        return scoped;
     }    static List<string> SelectedValues(ListBox list) => list.SelectedItems.OfType<FacetChoice>().Where(choice => !choice.IsAll && choice.Value != null).Select(choice => choice.Value!).ToList();
     static int FacetCount(IReadOnlyList<string> values) => values.Count(value => !string.IsNullOrWhiteSpace(value));
     async Task RefreshAsync()
@@ -523,6 +528,7 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded)
             return;
+        if (albumScope != null && SearchBox.Text != albumScope.Album) { albumScope = null; UpdateSortControls(); }
         refreshCancellation?.Cancel();
         searchTimer.Stop();
         searchTimer.Start();
@@ -532,6 +538,7 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         settings.SearchField = SearchField.SelectedItem is ComboBoxItem item ? (string)item.Tag : "All";
         UpdateSearchPlaceholder();
+        if (albumScope != null && settings.SearchField != "Album") { albumScope = null; UpdateSortControls(); }
         SaveViewSettings(); offset = 0; await RefreshAsync();
     }
     async void Facet_Changed(object sender, SelectionChangedEventArgs e)
@@ -554,6 +561,7 @@ public partial class MainWindow : Window
         foreach (var l in facetLists.Values) { l.SelectedItems.Clear(); l.SelectedIndex = 0; }
         SearchBox.Text = "";
         settings.SearchText = ""; settings.BrowserSelections ??= new(); settings.BrowserSelections.Clear();
+        albumScope = null; UpdateSortControls();
         searchTimer.Stop();
         changing = false;
         SaveViewSettings();
@@ -579,6 +587,7 @@ public partial class MainWindow : Window
         sortTerms.Add(new SortTerm(field, desc));
         sortBy = sortTerms[0].Field;
         desc = sortTerms[0].Desc;
+        if (albumScope != null) albumScope = albumScope with { InAlbumOrder = false };
         UpdateSortControls();
         RememberViewSort(); SaveSettings();
         offset = 0;
@@ -597,6 +606,7 @@ public partial class MainWindow : Window
             }
             var term = sortTerms.FirstOrDefault(t => t.Field == column.SortMemberPath);
             if (term == null && sortTerms.Count == 0 && sortBy == column.SortMemberPath) term = new SortTerm(sortBy, desc);
+            if (albumScope is { InAlbumOrder: true }) term = null;
             column.SortDirection = term == null ? null : term.Desc ? ListSortDirection.Descending : ListSortDirection.Ascending;
         }
     }
@@ -1739,7 +1749,7 @@ public partial class MainWindow : Window
         NowPlayingButton.IsEnabled = NowArtworkButton.IsEnabled = NowPlayingMenu.IsEnabled = current != null;
         SyncNowPlaying();
     }
-    NowPlayingStage? nowPlayingStage; Track? stageTrack; int stageQueueRequest;
+    NowPlayingStage? nowPlayingStage; Track? stageTrack; object? stageQueueSource; StageQueueEntry[] stageQueueEntries = Array.Empty<StageQueueEntry>();
     bool NowPlayingOpen => nowPlayingStage?.IsOpen == true;
     NowPlayingStage EnsureNowPlayingStage()
     {
@@ -1751,7 +1761,25 @@ public partial class MainWindow : Window
         stage.NextRequested += () => NextTrack_Click(this, new RoutedEventArgs());
         stage.MuteRequested += () => Mute_Click(this, new RoutedEventArgs());
         stage.SeekRequested += seconds => { if (current != null) player.Seek(TimeSpan.FromSeconds(seconds)); };
-        RoutedEventHandler shuffleChanged = async (_, _) => { if (NowPlayingOpen) await RefreshNowPlayingQueueAsync(); };
+        stage.QueueRowChosen += async index =>
+        {
+            try
+            {
+                if (ReferenceEquals(stageQueueSource, sharedPlaybackPage) && sharedPlaybackClient != null) { sharedPlaybackIndex = index; await PlaySharedTrackAsync(); }
+                else { queueIndex = index; await PlayAvailableFromCurrentAsync(); }
+            }
+            catch (Exception e) { Report(e); }
+        };
+        stage.QueueRowsNeeded += async rows =>
+        {
+            try
+            {
+                var found = await Task.Run(() => rows.Select(row => (Row: row, Track: row.TrackId is { } id ? store.GetTrack(id) : null)).ToArray());
+                foreach (var (row, track) in found) row.Fill(track?.Title ?? "No longer in your library", track?.Artist ?? "", track?.Duration ?? "");
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException e) { Status.Text = $"Could not read the song list: {e.Message}"; }
+        };
+        RoutedEventHandler shuffleChanged = (_, _) => { if (NowPlayingOpen) RefreshNowPlayingQueue(); };
         Shuffle.Checked += shuffleChanged; Shuffle.Unchecked += shuffleChanged;
         NowPlayingHost.Children.Add(stage);
         return nowPlayingStage = stage;
@@ -1782,33 +1810,24 @@ public partial class MainWindow : Window
             stageTrack = current;
             var details = string.Join("  ·  ", new[] { current.Year > 0 ? current.Year.ToString() : "", current.Genre }.Where(part => part.Length > 0));
             nowPlayingStage!.SetTrack(new StageTrack(current.Title, current.Artist, current.Album, details, sharedPlaybackClient != null ? sharedPlaybackPath : current.Location));
-            _ = RefreshNowPlayingQueueAsync();
+            RefreshNowPlayingQueue();
         }
         nowPlayingStage!.SetArtwork(playerArtwork, NowArtwork.Source);
     }
-    async Task RefreshNowPlayingQueueAsync()
+    /// <summary>The whole sequence being played. The rows are kept while the queue stays the same, so moving on a song only moves the marker.</summary>
+    void RefreshNowPlayingQueue()
     {
-        const int UpNextCount = 8;
-        var request = ++stageQueueRequest; var items = new List<StageQueueItem>(); var note = "";
-        if (sharedPlaybackClient != null)
+        var shared = sharedPlaybackClient != null;
+        object source = shared ? sharedPlaybackPage : queue;
+        if (!ReferenceEquals(source, stageQueueSource))
         {
-            for (var i = sharedPlaybackIndex + 1; i < sharedPlaybackPage.Count && items.Count < UpNextCount; i++)
-            {
-                var index = i; var track = sharedPlaybackPage[i].Metadata;
-                items.Add(new(track.Title, track.Artist, track.Duration, async () => { sharedPlaybackIndex = index; await PlaySharedTrackAsync(); }));
-            }
+            stageQueueSource = source;
+            stageQueueEntries = shared
+                ? sharedPlaybackPage.Select((item, index) => { var entry = new StageQueueEntry(index, null); entry.Fill(item.Metadata.Title, item.Metadata.Artist, item.Metadata.Duration); return entry; }).ToArray()
+                : queue.Select((item, index) => new StageQueueEntry(index, item.TrackId)).ToArray();
         }
-        else if (Shuffle.IsChecked == true) note = "Shuffle is on, so the next song is picked at random.";
-        else
-        {
-            var upcoming = queue.Select((entry, index) => (entry.TrackId, Index: index)).Skip(queueIndex + 1).Where(item => !failedQueueTracks.Contains(item.TrackId)).Take(UpNextCount).ToArray();
-            var tracks = await Task.Run(() => upcoming.Select(item => (item.Index, Track: store.GetTrack(item.TrackId))).Where(item => item.Track != null).ToArray());
-            if (request != stageQueueRequest || !NowPlayingOpen) return;
-            foreach (var (index, track) in tracks)
-                items.Add(new(track!.Title, track.Artist, track.Duration, async () => { queueIndex = index; await PlayAvailableFromCurrentAsync(); }));
-        }
-        if (items.Count == 0 && note.Length == 0) note = "This is the last song in the queue.";
-        nowPlayingStage!.SetQueue(items, note);
+        var note = !shared && Shuffle.IsChecked == true ? "Shuffle is on, so the next song is picked at random." : "";
+        nowPlayingStage!.SetQueue(stageQueueEntries, shared ? sharedPlaybackIndex : queueIndex, note);
     }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
@@ -2037,6 +2056,9 @@ public partial class MainWindow : Window
             if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
         await PlayAvailableFromCurrentAsync();
     }
+    /// <summary>The song list is showing exactly one album: its name alone would also match every other "Greatest Hits".</summary>
+    sealed record AlbumScope(string Album, string Owner, bool Compilation, bool InAlbumOrder = true);
+    AlbumScope? albumScope;
     JumpOverlay? jump;
     LibrarySearchIndex? searchIndex;
     Task? searchIndexTask;
@@ -2096,7 +2118,8 @@ public partial class MainWindow : Window
             {
                 case JumpPlaylist playlist: ShowPlaylist(playlist.Id); break;
                 case ArtistHit artist when showInLibrary: await ShowInLibraryAsync("Artist", artist.Name); break;
-                case AlbumHit album when showInLibrary: await ShowInLibraryAsync("Album", album.Album); break;
+                case AlbumHit album when showInLibrary: await ShowInLibraryAsync("Album", album.Album, scope: new AlbumScope(album.Album, album.Owner, album.Compilation)); break;
+                case SongHit { Album.Length: > 0 } song when showInLibrary: await ShowInLibraryAsync("Album", song.Album, song.Id, new AlbumScope(song.Album, song.Owner, song.Compilation)); break;
                 case SongHit song when showInLibrary: await ShowInLibraryAsync("Title", song.Title, song.Id); break;
                 case ArtistHit artist:
                     await PlayQueryAsync(new TrackQuery { Artists = new() { artist.Name }, Limit = 1000000 }, new QueueEntry(artist.FirstTrackId, null), true);
@@ -2135,12 +2158,13 @@ public partial class MainWindow : Window
         if (settings.SidebarCollapsed) SetSidebarCollapsed(false, save: true);
         target.IsSelected = true; target.BringIntoView();
     }
-    async Task ShowInLibraryAsync(string field, string text, long? selectTrack = null)
+    async Task ShowInLibraryAsync(string field, string text, long? selectTrack = null, AlbumScope? scope = null)
     {
         CloseNowPlaying();
         await ShowAllAudioAsync();
         SetLibraryView(false);
         SearchField.SelectedItem = SearchField.Items.OfType<ComboBoxItem>().FirstOrDefault(x => Equals(x.Tag, field)) ?? SearchField.SelectedItem;
+        albumScope = scope; UpdateSortControls();
         SearchBox.Text = text;
         // Refreshing now rather than after the typing delay, so that the song can be selected once it is listed.
         searchTimer.Stop(); offset = 0; SaveViewSettings();

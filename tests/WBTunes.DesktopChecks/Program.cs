@@ -690,6 +690,8 @@ internal static class Program
                 var stageFlags = BindingFlags.NonPublic | BindingFlags.Instance;
                 {
                     var jumpTrack = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Jump target", Artist = "Jump artist", Album = "Jump album", Location = System.IO.Path.Combine(App.DataDirectory, "jump-target.mp3") });
+                    var jumpOpener = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Jump opener", Artist = "Jump artist", Album = "Jump album", TrackNumber = 1, Location = System.IO.Path.Combine(App.DataDirectory, "jump-opener.mp3") });
+                    var jumpStranger = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Jump stranger", Artist = "Someone else", Album = "Jump album", TrackNumber = 1, Location = System.IO.Path.Combine(App.DataDirectory, "jump-stranger.mp3") });
                     await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
                     await (Task)windowType.GetMethod("BuildSearchIndexAsync", stageFlags)!.Invoke(window, new object[] { ((long)-2, true) })!;
                     var openJump = windowType.GetMethod("OpenJump", stageFlags)!; var jumpField = windowType.GetField("jump", stageFlags)!;
@@ -706,7 +708,7 @@ internal static class Program
                     if (overlay.IsOpen) throw new Exception("Esc did not close Jump");
                     var hit = new WBTunes.Core.AlbumHit("Jump album", "Jump artist", false, 1, jumpTrack, 1);
                     var albumEntries = liveStore.QueryQueue(typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.VisualAlbumsWindow")!.GetMethod("AlbumQuery", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object?[] { new WBTunes.Core.TrackQuery(), hit.Album, hit.Owner, false, null, true }) as WBTunes.Core.TrackQuery ?? throw new Exception("No album query"));
-                    if (albumEntries.Count != 1 || albumEntries[0].TrackId != jumpTrack) throw new Exception("A Jump album does not resolve to its songs");
+                    if (albumEntries.Count != 2 || albumEntries.All(x => x.TrackId != jumpTrack)) throw new Exception("A Jump album does not resolve to its songs");
                     // Preferences switches it off entirely, and on again.
                     var jumpSettings = (MainWindow.Settings)windowType.GetField("settings", stageFlags)!.GetValue(window)!;
                     var applySearch = windowType.GetMethod("ApplyFloatingSearch", stageFlags)!; var jumpMenu = (MenuItem)window.FindName("JumpMenu");
@@ -726,7 +728,10 @@ internal static class Program
                     if (((IReadOnlyList<WBTunes.Core.QueueEntry>)queueField.GetValue(window)!).All(x => x.TrackId != jumpTrack)) throw new Exception("Enter on a song did not queue it");
                     var jumpSearchBox = (TextBox)window.FindName("SearchBox");
                     await (Task)runJump.Invoke(window, new object[] { jumpSong, true })!;
-                    if (jumpSearchBox.Text != "Jump target" || ((ComboBox)window.FindName("SearchField")).SelectedItem is not ComboBoxItem { Tag: "Title" }) throw new Exception("Ctrl+Enter did not show the song in the library");
+                    if (jumpSearchBox.Text != "Jump album" || ((ComboBox)window.FindName("SearchField")).SelectedItem is not ComboBoxItem { Tag: "Album" }) throw new Exception("Choosing a song did not show its album");
+                    var albumRowIds = ((DataGrid)window.FindName("TracksGrid")).Items.OfType<MainWindow.TrackRow>().Select(x => x.Track.Id).ToArray();
+                    if (!albumRowIds.Contains(jumpOpener) || !albumRowIds.Contains(jumpTrack) || albumRowIds.Contains(jumpStranger)) throw new Exception("Choosing a song should list its album and only its album: " + string.Join(",", albumRowIds));
+                    if (Array.IndexOf(albumRowIds, jumpTrack) > Array.IndexOf(albumRowIds, jumpOpener)) throw new Exception("The album is not in track order");
                     if (((DataGrid)window.FindName("TracksGrid")).SelectedItem is not MainWindow.TrackRow shownRow || shownRow.Track.Id != jumpTrack) throw new Exception("Showing a song in the library did not select it");
                     jumpSearchBox.Text = ""; ((ComboBox)window.FindName("SearchField")).SelectedIndex = 0;
                     // Choosing a result shows it; Ctrl plays it.
@@ -780,6 +785,22 @@ internal static class Program
                 PressStageKey(window, Key.F11); await Task.Delay(150); window.UpdateLayout();
                 var stage = (NowPlayingStage)stageField.GetValue(window)!;
                 if (!stage.IsOpen) throw new Exception("F11 did not open Now Playing");
+                {
+                    // The stage lists the whole sequence, songs already played included, and marks where we are.
+                    var ids = Enumerable.Range(0, 5).Select(i => liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Sequence {i}", Artist = "Sequence artist", DurationMs = 60000, Location = System.IO.Path.Combine(App.DataDirectory, $"sequence-{i}.mp3") })).ToArray();
+                    windowType.GetField("queue", stageFlags)!.SetValue(window, ids.Select(id => new WBTunes.Core.QueueEntry(id, null)).ToArray());
+                    windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 2);
+                    var refreshStageQueue = windowType.GetMethod("RefreshNowPlayingQueue", stageFlags)!;
+                    refreshStageQueue.Invoke(window, null);
+                    var rows = stage.QueueEntries; var firstRows = rows;
+                    if (rows.Count != 5 || stage.QueueHeading != "SONG 3 OF 5" || !rows[2].IsCurrent || rows.Count(x => x.IsCurrent) != 1) throw new Exception("Now Playing does not show the whole sequence and where we are in it: " + stage.QueueHeading);
+                    for (var wait = 0; wait < 60 && rows[0].Title != "Sequence 0"; wait++) await Task.Delay(50);
+                    if (rows[0].Title != "Sequence 0" || rows[4].Title != "Sequence 4" || rows[4].Duration != "1:00" || rows[0].Number != "1") throw new Exception("The sequence's rows did not fill in: " + rows[0]);
+                    windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 4); refreshStageQueue.Invoke(window, null);
+                    if (!ReferenceEquals(stage.QueueEntries, firstRows) || !rows[4].IsCurrent || rows[2].IsCurrent || stage.QueueHeading != "SONG 5 OF 5") throw new Exception("Moving on a song should only move the marker");
+                    windowType.GetField("queue", stageFlags)!.SetValue(window, Array.Empty<WBTunes.Core.QueueEntry>()); windowType.GetField("queueIndex", stageFlags)!.SetValue(window, -1); refreshStageQueue.Invoke(window, null);
+                    Console.WriteLine("PASS Now Playing lists the whole sequence and marks the current song");
+                }
                 if (stage.Waveform.ActualWidth < 400 || Descendants(stage).OfType<TextBlock>().First(text => text.Text == "Stage check").ActualWidth < 200) throw new Exception("Now Playing does not fit the smallest window");
                 stage.Waveform.ShowPlayback(30, 200);
                 if (stage.Waveform.IsScrubbing || stage.Waveform.Value != 30) throw new Exception("Following playback was mistaken for the listener seeking");

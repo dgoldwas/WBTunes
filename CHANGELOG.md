@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.06.03 — 2026-11-06
+
+- Choosing a song in floating search now opens its album in the song list, in track order with the song selected. Choosing an album shows exactly that album, not every album with a similar name. Sorting by a column or clearing the filters works as usual from there.
+- Now Playing shows the whole sequence being played, including the songs already heard, with the current song marked and brought into the middle of the list. Scroll to any song and click it to play it.
+
 ## 2026.11.06.02 — 2026-11-06
 
 - In floating search, Enter or a click now shows the artist, album or song in your library instead of playing it. A song is also selected in the list. Ctrl+Enter or Ctrl+click plays it, and an artist shuffles.

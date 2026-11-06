@@ -13,7 +13,29 @@ using WBTunes.Audio;
 namespace WBTunes.Desktop;
 
 public sealed record StageTrack(string Title, string Artist, string Album, string Details, string? AudioPath);
-public sealed record StageQueueItem(string Title, string Artist, string Duration, Action Play);
+
+/// <summary>One song in the sequence. A queue can be the whole library, so its words are filled in only as it scrolls into view.</summary>
+public sealed class StageQueueEntry(int index, long? trackId) : System.ComponentModel.INotifyPropertyChanged
+{
+    string title = "", artist = "", duration = ""; bool isCurrent;
+    public int Index { get; } = index;
+    public long? TrackId { get; } = trackId;
+    public string Number { get; } = (index + 1).ToString("N0");
+    public bool LoadRequested { get; set; }
+    public string Title => title;
+    public string Artist => artist;
+    public string Duration => duration;
+    public bool IsCurrent { get => isCurrent; set { if (isCurrent == value) return; isCurrent = value; Changed(nameof(IsCurrent)); } }
+    public void Fill(string newTitle, string newArtist, string newDuration)
+    {
+        title = newTitle; artist = newArtist; duration = newDuration; LoadRequested = true;
+        Changed(nameof(Title)); Changed(nameof(Artist)); Changed(nameof(Duration));
+    }
+    void Changed(string name) => PropertyChanged?.Invoke(this, new(name));
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    /// <summary>What a screen reader says for the row.</summary>
+    public override string ToString() => $"{Number}. {title}, {artist}{(isCurrent ? ", now playing" : "")}";
+}
 
 /// <summary>
 /// The full-window listening view. The app itself stays monochrome; here the colour comes from the cover of whatever is
@@ -22,7 +44,8 @@ public sealed record StageQueueItem(string Title, string Artist, string Duration
 public sealed class NowPlayingStage : Grid
 {
     const int WaveformBars = 480, WaveformCacheSize = 12;
-    const double UpNextRowHeight = 36;
+    const int QueueLoadBefore = 10, QueueLoadAfter = 20;
+    const double QueueMinimumHeight = 110;
     static readonly TimeSpan CrossfadeTime = TimeSpan.FromMilliseconds(650);
 
     readonly Image[] backdrops = { NewBackdropImage(), NewBackdropImage() }, covers = { NewCoverImage(), NewCoverImage() };
@@ -34,7 +57,12 @@ public sealed class NowPlayingStage : Grid
     readonly System.Windows.Media.Effects.DropShadowEffect coverShadow = new() { BlurRadius = 70, ShadowDepth = 18, Direction = 270, Opacity = .55, Color = Colors.Black };
     readonly TextBlock title = NewText(44, FontWeights.Bold), artist = NewText(20, FontWeights.SemiBold), details = NewText(13, FontWeights.Normal), elapsed = NewText(12, FontWeights.Normal), remaining = NewText(12, FontWeights.Normal), upNextNote = NewText(13, FontWeights.Normal);
     readonly TranslateTransform textOffset = new();
-    readonly StackPanel textBlock = new(), upNextRows = new(), upNextPanel = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    readonly StackPanel textBlock = new();
+    readonly DockPanel queuePanel = new() { Margin = new Thickness(0, 18, 0, 0) };
+    readonly ListBox queueList = new();
+    readonly TextBlock queueHeading = NewText(10, FontWeights.Bold);
+    readonly DispatcherTimer queueLoadTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    StageQueueEntry[] queueEntries = Array.Empty<StageQueueEntry>(); int queueCurrent = -1;
     readonly Button playPause, muteButton;
     readonly Grid body = new(), waveformRow = new(), words = new() { Margin = new Thickness(52, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly DispatcherTimer artworkClearTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -48,12 +76,19 @@ public sealed class NowPlayingStage : Grid
     public Color AccentColor => accent.Color;
     public event Action? CloseRequested, PreviousRequested, PlayPauseRequested, NextRequested, MuteRequested;
     public event Action<double>? SeekRequested;
+    /// <summary>A row of the sequence was chosen, by its position in the queue.</summary>
+    public event Action<int>? QueueRowChosen;
+    /// <summary>These rows have scrolled into view and need their words.</summary>
+    public event Action<IReadOnlyList<StageQueueEntry>>? QueueRowsNeeded;
+    public IReadOnlyList<StageQueueEntry> QueueEntries => queueEntries;
+    public string QueueHeading => queueHeading.Text;
 
     public NowPlayingStage(FrameworkElement owner, Slider volume, ToggleButton shuffle, ToggleButton repeat, Button mute)
     {
         Visibility = Visibility.Collapsed; Background = new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x10)); ClipToBounds = true; Focusable = true; FocusVisualStyle = null;
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Cycle);
         ThemePalette.CopyDarkRoles(Resources);
+        Resources["StageAccent"] = accent;
         TextElement.SetForeground(this, Resources["TextPrimary"] as Brush);
         System.Windows.Automation.AutomationProperties.SetName(this, "Now Playing");
 
@@ -93,11 +128,27 @@ public sealed class NowPlayingStage : Grid
         details.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); details.Margin = new Thickness(0, 5, 0, 0); details.TextTrimming = TextTrimming.CharacterEllipsis;
         textBlock.Children.Add(title); textBlock.Children.Add(artist); textBlock.Children.Add(details); textBlock.RenderTransform = textOffset;
         textBlock.VerticalAlignment = VerticalAlignment.Top;
-        var upNextHeading = new TextBlock { Text = "UP NEXT", FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-        upNextHeading.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
-        upNextNote.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); upNextNote.TextWrapping = TextWrapping.Wrap;
-        upNextPanel.Children.Add(upNextHeading); upNextPanel.Children.Add(upNextRows); upNextPanel.Children.Add(upNextNote);
-        words.Children.Add(textBlock); words.Children.Add(upNextPanel);
+        // The words take what they need and the sequence takes the rest, scrolling through as many songs as there are.
+        words.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        words.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        queueHeading.Margin = new Thickness(0, 0, 0, 6); queueHeading.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+        upNextNote.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); upNextNote.TextWrapping = TextWrapping.Wrap; upNextNote.FontSize = 12; upNextNote.Margin = new Thickness(0, 0, 0, 6);
+        DockPanel.SetDock(queueHeading, Dock.Top); DockPanel.SetDock(upNextNote, Dock.Top);
+        queuePanel.Children.Add(queueHeading); queuePanel.Children.Add(upNextNote); queuePanel.Children.Add(queueList);
+        queueList.Background = Brushes.Transparent; queueList.BorderThickness = new Thickness(0); queueList.Padding = new Thickness(0);
+        queueList.ItemContainerStyle = (Style)owner.FindResource("StageQueueItem"); queueList.ItemTemplate = (DataTemplate)owner.FindResource("StageQueueRow");
+        queueList.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        ScrollViewer.SetHorizontalScrollBarVisibility(queueList, ScrollBarVisibility.Disabled); ScrollViewer.SetCanContentScroll(queueList, true);
+        VirtualizingPanel.SetIsVirtualizing(queueList, true); VirtualizingPanel.SetVirtualizationMode(queueList, VirtualizationMode.Recycling);
+        System.Windows.Automation.AutomationProperties.SetName(queueList, "Songs in this sequence");
+        queueList.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (ItemsControl.ContainerFromElement(queueList, e.OriginalSource as DependencyObject) is ListBoxItem { Content: StageQueueEntry entry }) ChooseRow(entry);
+        };
+        queueList.KeyDown += (_, e) => { if (e.Key == Key.Enter && queueList.SelectedItem is StageQueueEntry entry) { e.Handled = true; ChooseRow(entry); } };
+        queueList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => { queueLoadTimer.Stop(); queueLoadTimer.Start(); }));
+        queueLoadTimer.Tick += (_, _) => { queueLoadTimer.Stop(); RequestVisibleRows(); };
+        words.Children.Add(textBlock); SetRow(queuePanel, 1); words.Children.Add(queuePanel);
         SetColumn(words, 1); body.Children.Add(words);
 
         // The waveform runs the full width of the window: the song is the biggest control on the stage.
@@ -198,11 +249,8 @@ public sealed class NowPlayingStage : Grid
         artist.FontSize = large ? 20 : 16;
         Waveform.Height = ActualHeight >= 780 ? 72 : 52;
         words.Height = side;
-        // Up Next gets what the words above leave beside the cover: two title lines, artist, details and its heading.
-        var fit = (int)Math.Floor((side - (large ? 210 : 170)) / UpNextRowHeight);
-        var shown = 0;
-        foreach (UIElement row in upNextRows.Children) row.Visibility = shown++ < fit ? Visibility.Visible : Visibility.Collapsed;
-        upNextPanel.Visibility = fit >= 1 ? Visibility.Visible : Visibility.Collapsed;
+        // The sequence gets what the words leave beside the cover: two title lines, artist and details.
+        queuePanel.Visibility = queueEntries.Length > 0 && side - (large ? 150 : 110) >= QueueMinimumHeight ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>The arrow keys seek from anywhere on the stage, unless a control has a use for them.</summary>
@@ -261,29 +309,50 @@ public sealed class NowPlayingStage : Grid
         outgoing.BeginAnimation(OpacityProperty, new DoubleAnimation(0, time));
     }
 
-    public void SetQueue(IReadOnlyList<StageQueueItem> items, string note)
+    /// <summary>Shows the whole sequence with the current song marked and brought into the middle of the list.</summary>
+    public void SetQueue(StageQueueEntry[] entries, int current, string note)
     {
-        upNextRows.Children.Clear();
-        foreach (var item in items) upNextRows.Children.Add(BuildQueueRow(item));
+        if (queueCurrent >= 0 && queueCurrent < queueEntries.Length) queueEntries[queueCurrent].IsCurrent = false;
+        if (!ReferenceEquals(queueEntries, entries)) { queueEntries = entries; queueList.ItemsSource = entries; }
+        queueCurrent = current >= 0 && current < entries.Length ? current : -1;
+        if (queueCurrent >= 0) entries[queueCurrent].IsCurrent = true;
+        queueHeading.Text = queueCurrent >= 0 ? $"SONG {queueCurrent + 1:N0} OF {entries.Length:N0}" : $"{entries.Length:N0} SONGS";
         upNextNote.Text = note; upNextNote.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         FitToSize();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { CenterCurrentRow(); RequestVisibleRows(); });
     }
 
-    Button BuildQueueRow(StageQueueItem item)
+    ScrollViewer? QueueScroller()
     {
-        var line = new Grid();
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var names = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        names.Inlines.Add(new System.Windows.Documents.Run(item.Title) { FontWeight = FontWeights.SemiBold });
-        if (item.Artist.Length > 0) { var by = new System.Windows.Documents.Run("   " + item.Artist); by.SetResourceReference(TextElement.ForegroundProperty, "TextSecondary"); names.Inlines.Add(by); }
-        var duration = new TextBlock { Text = item.Duration, FontSize = 12, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        duration.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
-        SetColumn(duration, 1); line.Children.Add(names); line.Children.Add(duration);
-        var row = new Button { Style = (Style)FindResource("SidebarButton"), Content = line, Margin = new Thickness(-8, 0, 0, 0), Height = UpNextRowHeight, ToolTip = "Play " + item.Title };
-        System.Windows.Automation.AutomationProperties.SetName(row, $"Play {item.Title}");
-        row.Click += (_, _) => item.Play();
-        return row;
+        for (DependencyObject? node = queueList; node != null;)
+        {
+            if (node is ScrollViewer found) return found;
+            node = VisualTreeHelper.GetChildrenCount(node) > 0 ? VisualTreeHelper.GetChild(node, 0) : null;
+        }
+        return null;
+    }
+
+    void CenterCurrentRow()
+    {
+        if (queueCurrent < 0 || !IsOpen || QueueScroller() is not { } scroller) return;
+        // The list scrolls by whole rows, so an offset here is a row number.
+        scroller.ScrollToVerticalOffset(Math.Max(0, queueCurrent - Math.Floor(scroller.ViewportHeight / 2)));
+    }
+
+    void RequestVisibleRows()
+    {
+        if (!IsOpen || queueEntries.Length == 0 || QueueScroller() is not { } scroller) return;
+        var first = Math.Max(0, (int)scroller.VerticalOffset - QueueLoadBefore);
+        var last = Math.Min(queueEntries.Length - 1, (int)(scroller.VerticalOffset + Math.Max(scroller.ViewportHeight, 1)) + QueueLoadAfter);
+        var needed = new List<StageQueueEntry>();
+        for (var i = first; i <= last; i++) if (!queueEntries[i].LoadRequested) { queueEntries[i].LoadRequested = true; needed.Add(queueEntries[i]); }
+        if (needed.Count > 0) QueueRowsNeeded?.Invoke(needed);
+    }
+
+    void ChooseRow(StageQueueEntry entry)
+    {
+        Focus();
+        if (!entry.IsCurrent) QueueRowChosen?.Invoke(entry.Index);
     }
 
     public void UpdatePlayback(TimeSpan position, TimeSpan duration, bool playing)
