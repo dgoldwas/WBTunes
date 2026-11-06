@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.06.04 — 2026-11-06
+
+- Fixed an error about a frozen colour ("Cannot animate the 'Color' property") that could appear in Now Playing when a cover arrived while the song list was already showing, such as on first opening it or after a song with no cover.
+
 ## 2026.11.06.03 — 2026-11-06
 
 - Choosing a song in floating search now opens its album in the song list, in track order with the song selected. Choosing an album shows exactly that album, not every album with a similar name. Sorting by a column or clearing the filters works as usual from there.

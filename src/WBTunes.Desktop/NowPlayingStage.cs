@@ -88,7 +88,6 @@ public sealed class NowPlayingStage : Grid
         Visibility = Visibility.Collapsed; Background = new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x10)); ClipToBounds = true; Focusable = true; FocusVisualStyle = null;
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Cycle);
         ThemePalette.CopyDarkRoles(Resources);
-        Resources["StageAccent"] = accent;
         TextElement.SetForeground(this, Resources["TextPrimary"] as Brush);
         System.Windows.Automation.AutomationProperties.SetName(this, "Now Playing");
 
@@ -135,7 +134,7 @@ public sealed class NowPlayingStage : Grid
         upNextNote.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); upNextNote.TextWrapping = TextWrapping.Wrap; upNextNote.FontSize = 12; upNextNote.Margin = new Thickness(0, 0, 0, 6);
         DockPanel.SetDock(queueHeading, Dock.Top); DockPanel.SetDock(upNextNote, Dock.Top);
         queuePanel.Children.Add(queueHeading); queuePanel.Children.Add(upNextNote); queuePanel.Children.Add(queueList);
-        queueList.Background = Brushes.Transparent; queueList.BorderThickness = new Thickness(0); queueList.Padding = new Thickness(0);
+        queueList.Foreground = accent; queueList.Background = Brushes.Transparent; queueList.BorderThickness = new Thickness(0); queueList.Padding = new Thickness(0);
         queueList.ItemContainerStyle = (Style)owner.FindResource("StageQueueItem"); queueList.ItemTemplate = (DataTemplate)owner.FindResource("StageQueueRow");
         queueList.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         ScrollViewer.SetHorizontalScrollBarVisibility(queueList, ScrollBarVisibility.Disabled); ScrollViewer.SetCanContentScroll(queueList, true);

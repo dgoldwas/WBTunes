@@ -778,6 +778,25 @@ internal static class Program
                 openStage.Invoke(window, null);
                 if (stageField.GetValue(window) is NowPlayingStage { IsOpen: true } || stageButton.IsEnabled) throw new Exception("Now Playing can open with nothing playing");
                 currentField.SetValue(window, new WBTunes.Core.Track { Title = "Stage check", Artist = "Stage artist", Album = "Stage album", Location = "" });
+                {
+                    // The sequence can appear before any cover has coloured the stage, and the first cover must still be able to.
+                    var ids = Enumerable.Range(0, 3).Select(i => liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Before cover {i}", Artist = "Sequence artist", DurationMs = 60000, Location = System.IO.Path.Combine(App.DataDirectory, $"before-cover-{i}.mp3") })).ToArray();
+                    windowType.GetField("queue", stageFlags)!.SetValue(window, ids.Select(id => new WBTunes.Core.QueueEntry(id, null)).ToArray());
+                    windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 1);
+                    setArtwork.Invoke(window, new object?[] { null });
+                    openStage.Invoke(window, null);
+                    await Task.Delay(150); window.UpdateLayout();
+                    var coverlessStage = (NowPlayingStage)stageField.GetValue(window)!;
+                    var marker = Descendants(coverlessStage).OfType<TextBlock>().FirstOrDefault(text => text.Name == "Playing" && text.Visibility == Visibility.Visible) ?? throw new Exception("The current song in the sequence has no marker");
+                    if (coverlessStage.Waveform.PlayedBrush.IsFrozen) throw new Exception("Showing the sequence froze the stage's accent, so the first cover can't change it");
+                    setArtwork.Invoke(window, new object?[] { SolidPng(0xC0, 0x20, 0x20) });
+                    for (var wait = 0; wait < 60 && !(coverlessStage.AccentColor.R > coverlessStage.AccentColor.B && (marker.Foreground as SolidColorBrush)?.Color == coverlessStage.AccentColor); wait++) await Task.Delay(50);
+                    if (coverlessStage.AccentColor.R <= coverlessStage.AccentColor.B || (marker.Foreground as SolidColorBrush)?.Color != coverlessStage.AccentColor) throw new Exception($"The sequence's marker did not follow the first cover: {coverlessStage.AccentColor}");
+                    windowType.GetField("queue", stageFlags)!.SetValue(window, Array.Empty<WBTunes.Core.QueueEntry>()); windowType.GetField("queueIndex", stageFlags)!.SetValue(window, -1);
+                    windowType.GetMethod("RefreshNowPlayingQueue", stageFlags)!.Invoke(window, null);
+                    PressStageKey(window, Key.Escape);
+                    Console.WriteLine("PASS The first cover can colour a stage that is already showing the sequence");
+                }
                 setArtwork.Invoke(window, new object?[] { SolidPng(0x20, 0x60, 0xC0) });
                 if (!stageButton.IsEnabled) throw new Exception("Now Playing can't be opened while a song is playing");
                 var (stageWidth, stageHeight) = (window.Width, window.Height);
