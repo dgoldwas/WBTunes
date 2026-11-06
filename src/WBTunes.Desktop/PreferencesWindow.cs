@@ -13,6 +13,7 @@ internal sealed class PreferencesWindow : Window
     readonly string dataDirectory;
     readonly TextBox libraryName = new();
     readonly CheckBox useAlbumArtists = new() { Content = "Use album artist for browsing and sorting" };
+    readonly CheckBox floatingSearch = new() { Content = "Use floating search" };
     readonly ComboBox outputDevice = new();
     readonly Slider volume = new() { Minimum = 0, Maximum = 1, TickFrequency = .05, IsSnapToTickEnabled = false, Width = 260 };
     readonly CheckBox manageImports = new() { Content = "Copy imported audio into the managed music folder" };
@@ -25,6 +26,7 @@ internal sealed class PreferencesWindow : Window
         SetResourceReference(BackgroundProperty, "SurfaceBackground"); ResizeMode = ResizeMode.CanResize;
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;
+        floatingSearch.IsChecked = settings.FloatingSearch;
         outputDevice.ItemsSource = new[] { new DeviceOption(-1, "System default") }.Concat(outputs.Select(d => new DeviceOption(d.Number, d.Name))).ToList();
         outputDevice.DisplayMemberPath = "Name"; outputDevice.SelectedValuePath = "Number"; outputDevice.SelectedValue = settings.OutputDeviceNumber;
         if (outputDevice.SelectedIndex < 0 && outputDevice.Items.Count > 0) outputDevice.SelectedIndex = 0;
@@ -40,6 +42,7 @@ internal sealed class PreferencesWindow : Window
             if (manageImports.IsChecked == true && string.IsNullOrWhiteSpace(mediaRoot.Text)) { MessageBox.Show(this, "Choose a managed music folder before enabling organized imports.", "Preferences"); return; }
             settings.LibraryName = string.IsNullOrWhiteSpace(libraryName.Text) ? "Dan's Library" : libraryName.Text.Trim();
             settings.UseAlbumArtists = useAlbumArtists.IsChecked == true;
+            settings.FloatingSearch = floatingSearch.IsChecked == true;
             settings.OutputDeviceNumber = (int?)outputDevice.SelectedValue ?? -1; settings.Volume = (float)volume.Value; settings.ManageImports = manageImports.IsChecked == true; settings.MediaRoot = mediaRoot.Text.Trim(); DialogResult = true;
         };
         footer.Children.Add(cancel); footer.Children.Add(save); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
@@ -55,7 +58,7 @@ internal sealed class PreferencesWindow : Window
     UIElement GeneralTab()
     {
         var page = Page(); page.Children.Add(Label("Library")); page.Children.Add(new TextBlock { Text = "Name shown at the top of the sidebar for your music library.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
-        page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) }); return page;
+        page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) }); page.Children.Add(Label("Search")); page.Children.Add(floatingSearch); page.Children.Add(new TextBlock { Text = "Start typing anywhere, or press Ctrl+K, to find an artist, album, song or playlist. Turning this off also frees the memory its search index uses.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }); return page;
     }
     UIElement PlaybackTab()
     {

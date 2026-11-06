@@ -252,7 +252,7 @@ public sealed class NowPlayingStage : Grid
         Waveform.InvalidateVisual();
     }
 
-    static void Crossfade(Image[] layers, ref int visible, ImageSource? source)
+    internal static void Crossfade(Image[] layers, ref int visible, ImageSource? source)
     {
         var outgoing = layers[visible]; visible = 1 - visible; var incoming = layers[visible];
         incoming.Source = source;

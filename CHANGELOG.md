@@ -1,5 +1,14 @@
 # Update log
 
+## 2026.11.06.01 — 2026-11-06
+
+- New floating search. Start typing in any view, or press Ctrl+K, and results appear over the app as you type: artists, albums, songs and playlists, with the strongest match first.
+- Enter plays the highlighted result: a song plays on through its album, an album plays from the top, and an artist shuffles. Ctrl+Enter shows it in the song list instead, and Esc closes.
+- It searches the whole library in memory and shows how long each search took. Accents are optional, and words can span fields, so "beatles abbey" finds the album.
+- The highlighted result's cover colours the panel, and your recent picks appear when it opens.
+- Turn it off in **Edit > Preferences > General > Use floating search**. Off means no shortcut, no menu entry and no search index in memory.
+- Typing while a song is selected in the list now opens floating search rather than editing the song. Use F2 or click the selected song again to edit. With floating search off, typing works as before.
+
 ## 2026.11.05.02 — 2026-11-05
 
 - New Now Playing view: a full-window stage for the song you're listening to. Open it by clicking the cover in the player, the expand button beside it, **View > Now Playing**, or F11. Esc takes you back and the music keeps playing.

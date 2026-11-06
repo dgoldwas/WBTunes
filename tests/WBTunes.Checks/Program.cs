@@ -566,6 +566,39 @@ try
     }
 }
 catch (Exception e) { Console.Error.WriteLine(e); failures.Add(e.Message); }
+try
+{
+    var searchRows = new[]
+    {
+        new SearchRow(1, "Come Together", "The Beatles", "", "Abbey Road", false, 40, 259000),
+        new SearchRow(2, "Something", "The Beatles", "", "Abbey Road", false, 2, 182000),
+        new SearchRow(3, "Halo", "Beyoncé", "", "I Am... Sasha Fierce", false, 9, 261000),
+        new SearchRow(4, "Hit One", "Someone", "Someone", "Summer Hits", true, 0, 1000),
+        new SearchRow(5, "Hit Two", "Another", "Another", "Summer Hits", true, 0, 1000),
+        new SearchRow(6, "Together Again", "Buck Owens", "", "", false, 0, 1000),
+        new SearchRow(7, "Together", "Nobody", "", "Other", false, 0, 1000),
+    };
+    var searchIndex = new LibrarySearchIndex(searchRows, groupCompilations: true);
+    Check(searchIndex.Search("  ").Songs.Count == 0, "Jump: a blank search finds nothing");
+    Check(searchIndex.Search("beyonce").Artists.Single().Name == "Beyoncé", "Jump: accents are optional");
+    Check(searchIndex.Search("BEYONCÉ").Songs.Single().Title == "Halo", "Jump: typed accents and case still match");
+    Check(searchIndex.Search("beatles abbey").Albums.Single().Album == "Abbey Road", "Jump: words can span album and artist");
+    Check(searchIndex.Search("beatles something").Songs.Single().Id == 2, "Jump: words can span song and artist");
+    Check(searchIndex.Search("together").Songs[0].Id == 7, "Jump: an exact title outranks a popular partial match");
+    Check(searchIndex.Search("together").Songs.Select(x => x.Id).SequenceEqual(new long[] { 7, 6, 1 }), "Jump: titles rank by starts-with, then word match");
+    var groupedAlbum = searchIndex.Search("summer hits").Albums.Single();
+    Check(groupedAlbum.Songs == 2 && groupedAlbum.Owner == "Compilations" && groupedAlbum.Compilation, "Jump: compilations group into one album");
+    Check(new LibrarySearchIndex(searchRows, groupCompilations: false).Search("summer hits").Albums.Count == 2, "Jump: compilation grouping follows the setting");
+    Check(searchIndex.Search("buck").Albums.Count == 0 && searchIndex.Search("buck").Songs.Single().Album == "", "Jump: a song with no album is not an album");
+    Check(searchIndex.Search("t", songLimit: 2).Songs.Count == 2, "Jump: results stop at the limit");
+    Check(new LibrarySearchIndex(Array.Empty<SearchRow>(), true).Search("x").Songs.Count == 0, "Jump: an empty library is searchable");
+    var searchStore = new LibraryStore(Path.Combine(folder, "jump-search.db"));
+    var searchId = searchStore.AddTrack(new Track { Title = "Indexed", Artist = "Index Artist", Album = "Index Album", Location = Path.Combine(folder, "indexed.mp3"), DurationMs = 1234 });
+    var searchRow = searchStore.ReadSearchRows().Single();
+    Check(searchRow.Id == searchId && searchRow.Title == "Indexed" && searchRow.Album == "Index Album" && searchRow.DurationMs == 1234, "Jump: the store supplies rows for the index");
+    SqliteConnection.ClearAllPools();
+}
+catch (Exception e) { Console.Error.WriteLine(e); failures.Add(e.Message); }
 finally
 {
     SqliteConnection.ClearAllPools();

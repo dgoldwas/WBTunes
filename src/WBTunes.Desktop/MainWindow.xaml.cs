@@ -143,6 +143,7 @@ public partial class MainWindow : Window
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
+        JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
         LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName);
         ViewTitle.Text = settings.LibraryName;
         // The informational version keeps the zero-padded YYYY.MM.DD.## form; Assembly.Version would show 2026.11.3.1.
@@ -234,6 +235,9 @@ public partial class MainWindow : Window
         if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
         else SetLibraryView(false, save: false);
         SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+        // Ready before the first keystroke, but out of the way of the library view loading.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (!closing && settings.FloatingSearch) await RefreshSearchIndexAsync();
     }
     TrackQuery Query(bool paged = true)
     {
@@ -1940,6 +1944,7 @@ public partial class MainWindow : Window
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
         VolumeBar.Value = settings.Volume; UpdateMute();
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
+        ApplyFloatingSearch();
         SaveSettings();
     }
     void SaveSettings()
@@ -2012,30 +2017,138 @@ public partial class MainWindow : Window
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
     }
     void SongsView_Click(object sender, RoutedEventArgs e) => SetLibraryView(false);
+    /// <summary>Queues everything a query matches and starts at <paramref name="entry"/>.</summary>
+    async Task PlayQueryAsync(TrackQuery query, QueueEntry entry, bool shuffle)
+    {
+        sharedPlaybackClient = null; sharedPlaybackId = 0;
+        var request = ++playRequest;
+        var matching = await Task.Run(() => store.QueryQueue(query));
+        if (request != playRequest || closing) return;
+        if (shuffle && matching.Count > 0)
+        {
+            matching = matching.OrderBy(_ => Random.Shared.Next()).ToArray();
+            if (matching.Count > 1 && matching[0] == entry)
+                matching = matching.Skip(1).Append(matching[0]).ToArray();
+            entry = matching[0];
+        }
+        queue = matching; failedQueueTracks.Clear();
+        queueIndex = -1;
+        for (var i = 0; i < queue.Count; i++)
+            if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
+        await PlayAvailableFromCurrentAsync();
+    }
+    JumpOverlay? jump;
+    LibrarySearchIndex? searchIndex;
+    Task? searchIndexTask;
+    (long Version, bool Compilations) searchIndexState = (long.MinValue, false);
+    bool JumpOpen => jump?.IsOpen == true;
+    void Jump_Click(object sender, RoutedEventArgs e) => OpenJump();
+    /// <summary>Off means no floating search at all: no shortcut, no menu entry, and no copy of the library held in memory.</summary>
+    void ApplyFloatingSearch()
+    {
+        JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
+        if (settings.FloatingSearch) { _ = RefreshSearchIndexAsync(); return; }
+        jump?.Close();
+        if (jump != null) jump.Index = null;
+        searchIndex = null;
+    }
+    void OpenJump(string text = "")
+    {
+        if (!settings.FloatingSearch) return;
+        if (jump == null)
+        {
+            jump = new JumpOverlay(id => store.GetTrack(id)?.Location is { Length: > 0 } location && File.Exists(location) ? AudioTagWriter.ReadArtwork(location) : null);
+            jump.Activated += (item, showInLibrary) => _ = RunJumpAsync(item, showInLibrary);
+            JumpHost.Children.Add(jump);
+        }
+        jump.SetPlaylists(playlists.Where(p => !p.IsFolder).Select(p => new JumpPlaylist(p.Id, p.Name, p.IsSmart ? "Smart playlist" : "Playlist")).ToArray());
+        jump.Index = searchIndex;
+        jump.Open(text);
+        _ = RefreshSearchIndexAsync();
+    }
+    /// <summary>Rebuilt in the background when the library has changed; until then searches answer from the previous copy.</summary>
+    Task RefreshSearchIndexAsync()
+    {
+        if (searchIndexTask is { IsCompleted: false } running) return running;
+        var state = (xmlMonitor?.Version ?? -1, GroupCompilations.IsChecked == true);
+        if (searchIndex != null && state == searchIndexState) return Task.CompletedTask;
+        return searchIndexTask = BuildSearchIndexAsync(state);
+    }
+    async Task BuildSearchIndexAsync((long Version, bool Compilations) state)
+    {
+        try
+        {
+            var token = lifetime.Token;
+            var built = await Task.Run(() => new LibrarySearchIndex(store.ReadSearchRows(token), state.Compilations), token);
+            if (closing || !settings.FloatingSearch) return;
+            searchIndex = built; searchIndexState = state;
+            if (jump != null) jump.Index = built;
+        }
+        catch (OperationCanceledException) { }
+        catch (Microsoft.Data.Sqlite.SqliteException e) { if (!closing && !lifetime.IsCancellationRequested) Status.Text = $"Jump could not read the library: {e.Message}"; }
+    }
+    async Task RunJumpAsync(JumpItem item, bool showInLibrary)
+    {
+        try
+        {
+            var compilations = GroupCompilations.IsChecked == true;
+            switch (item.Payload)
+            {
+                case JumpPlaylist playlist: ShowPlaylist(playlist.Id); break;
+                case ArtistHit artist when showInLibrary: await ShowInLibraryAsync("Artist", artist.Name); break;
+                case AlbumHit album when showInLibrary: await ShowInLibraryAsync("Album", album.Album); break;
+                case SongHit song when showInLibrary: await ShowInLibraryAsync("Title", song.Title); break;
+                case ArtistHit artist:
+                    await PlayQueryAsync(new TrackQuery { Artists = new() { artist.Name }, Limit = 1000000 }, new QueueEntry(artist.FirstTrackId, null), true);
+                    break;
+                case AlbumHit album:
+                    var albumQuery = VisualAlbumsWindow.AlbumQuery(new TrackQuery(), album.Album, album.Owner, album.Compilation, null, compilations);
+                    var first = (await Task.Run(() => store.QueryQueue(albumQuery))).FirstOrDefault();
+                    if (first != null) await PlayQueryAsync(albumQuery, first, false);
+                    break;
+                case SongHit song:
+                    // The album plays on from the song, or the song plays alone if it has no album.
+                    if (song.Album.Length > 0) await PlayQueryAsync(VisualAlbumsWindow.AlbumQuery(new TrackQuery(), song.Album, song.Owner, song.Compilation, null, compilations), new QueueEntry(song.Id, null), false);
+                    else { sharedPlaybackClient = null; sharedPlaybackId = 0; queue = new[] { new QueueEntry(song.Id, null) }; failedQueueTracks.Clear(); queueIndex = 0; await PlayAvailableFromCurrentAsync(); }
+                    break;
+            }
+        }
+        catch (Exception e) { Report(e); }
+    }
+    void ShowPlaylist(long id)
+    {
+        CloseNowPlaying();
+        static TreeViewItem? Find(ItemsControl parent, long playlist, List<TreeViewItem> path)
+        {
+            foreach (TreeViewItem node in parent.Items)
+            {
+                if (node.Tag is Playlist p && p.Id == playlist) return node;
+                path.Add(node);
+                if (Find(node, playlist, path) is { } found) return found;
+                path.RemoveAt(path.Count - 1);
+            }
+            return null;
+        }
+        var ancestors = new List<TreeViewItem>();
+        if (Find(PlaylistsTree, id, ancestors) is not { } target) return;
+        foreach (var ancestor in ancestors) ancestor.IsExpanded = true;
+        if (settings.SidebarCollapsed) SetSidebarCollapsed(false, save: true);
+        target.IsSelected = true; target.BringIntoView();
+    }
+    async Task ShowInLibraryAsync(string field, string text)
+    {
+        CloseNowPlaying();
+        await ShowAllAudioAsync();
+        SetLibraryView(false);
+        SearchField.SelectedItem = SearchField.Items.OfType<ComboBoxItem>().FirstOrDefault(x => Equals(x.Tag, field)) ?? SearchField.SelectedItem;
+        SearchBox.Text = text;
+    }
     void VisualAlbums_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Album browsing is available for the local library."; return; }
         if (visualLibrary == null)
         {
-            visualLibrary = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, async (albumQuery, entry, shuffle) =>
-            {
-                sharedPlaybackClient = null; sharedPlaybackId = 0;
-                var request = ++playRequest;
-                var matching = await Task.Run(() => store.QueryQueue(albumQuery));
-                if (request != playRequest || closing) return;
-                if (shuffle)
-                {
-                    matching = matching.OrderBy(_ => Random.Shared.Next()).ToArray();
-                    if (matching.Count > 1 && matching[0] == entry)
-                        matching = matching.Skip(1).Append(matching[0]).ToArray();
-                    entry = matching[0];
-                }
-                queue = matching; failedQueueTracks.Clear();
-                queueIndex = -1;
-                for (var i = 0; i < queue.Count; i++)
-                    if (queue[i].TrackId == entry.TrackId && queue[i].PlaylistPosition == entry.PlaylistPosition) { queueIndex = i; break; }
-                await PlayAvailableFromCurrentAsync();
-            }, settings.VisualAlbumSort, settings.VisualRecentlyAdded, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, recent => { settings.VisualRecentlyAdded = recent; SelectLibrarySection(recent ? "RecentlyAdded" : "Albums"); SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
+            visualLibrary = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, PlayQueryAsync, settings.VisualAlbumSort, settings.VisualRecentlyAdded, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, recent => { settings.VisualRecentlyAdded = recent; SelectLibrarySection(recent ? "RecentlyAdded" : "Albums"); SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
             {
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
@@ -2373,8 +2486,32 @@ public partial class MainWindow : Window
             Pause_Click(sender, e);
         }
     }
+    /// <summary>Typing with nothing to type into starts a search, unless the focused control has a use for the letters itself.</summary>
+    void Window_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (JumpOpen) { if (!string.IsNullOrEmpty(e.Text) && !char.IsControl(e.Text[0]) && jump!.TakeStrayText(e.Text)) e.Handled = true; return; }
+        if (!settings.FloatingSearch || JumpOpen || NowPlayingOpen || inlineEditing || string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0]) || char.IsWhiteSpace(e.Text[0])) return;
+        if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) is ModifierKeys.Control or ModifierKeys.Alt) return;
+        var focused = Keyboard.FocusedElement as DependencyObject;
+        if (focused is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox or MenuItem) return;
+        if (FindParent<ComboBox>(focused) != null || FindParent<System.Windows.Controls.Primitives.MenuBase>(focused) != null) return;
+        if (FindParent<ListBox>(focused) is { } list && !ReferenceEquals(list, LibraryNavigation)) return;
+        e.Handled = true;
+        OpenJump(e.Text);
+    }
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (settings.FloatingSearch && e.Key == Key.K && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            e.Handled = true;
+            if (JumpOpen) jump!.Close(); else OpenJump();
+            return;
+        }
+        if (JumpOpen)
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; jump!.Close(); }
+            return;
+        }
         if (e.Key == Key.F11)
         {
             e.Handled = true;
@@ -2539,6 +2676,7 @@ public partial class MainWindow : Window
         public bool Muted { get; set; }
         public bool DarkMode { get; set; }
         public bool VisualLibraryView { get; set; }
+        public bool FloatingSearch { get; set; } = true;
         public int VisualLayoutVersion { get; set; }
         public bool VisualRecentlyAdded { get; set; }
         public bool ColumnBrowserVisibleSongs { get; set; } = true;

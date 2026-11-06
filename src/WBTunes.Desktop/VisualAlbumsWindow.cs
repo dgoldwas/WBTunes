@@ -241,6 +241,17 @@ internal sealed class VisualAlbumsWindow : UserControl
         if (!IsLoaded || lifetime.IsCancellationRequested) return;
         foreach (var entry in visibleArtwork.ToArray()) _ = LoadArtworkAsync(entry.Value, entry.Key, generation, lifetime.Token);
     }
+    /// <summary>The songs of one album in playing order, within whatever <paramref name="baseQuery"/> already narrows to.</summary>
+    internal static TrackQuery AlbumQuery(TrackQuery baseQuery, string album, string owner, bool compilation, string? selectedArtist, bool groupCompilations)
+    {
+        var query = System.Text.Json.JsonSerializer.Deserialize<TrackQuery>(System.Text.Json.JsonSerializer.Serialize(baseQuery))!;
+        if (selectedArtist != null) { query.AlbumArtist = null; query.AlbumArtists = new() { selectedArtist }; }
+        query.Album = album;
+        if (groupCompilations && selectedArtist == null && compilation) query.CompilationStates = new() { 1 };
+        else { query.AlbumArtist = null; query.AlbumArtists = new() { owner }; if (groupCompilations && selectedArtist == null) query.CompilationStates = new() { 0 }; }
+        query.Offset = 0; query.Limit = 1000000; query.SortBy = "DiscNumber"; query.Desc = false; query.Sorts = new() { new("DiscNumber"), new("TrackNumber"), new("Title") };
+        return query;
+    }
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
         var token = lifetime.Token; var request = ++generation;
@@ -265,12 +276,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         var message = new TextBlock { Text = "Loading tracks…" }; message.SetResourceReference(ForegroundProperty, "TextMuted"); root.Children.Add(message);
         try
         {
-            var query = System.Text.Json.JsonSerializer.Deserialize<TrackQuery>(System.Text.Json.JsonSerializer.Serialize(baseQuery))!;
-            if (selectedArtist != null) { query.AlbumArtist = null; query.AlbumArtists = new() { selectedArtist }; }
-            query.Album = album.Album;
-            if (groupCompilations && selectedArtist == null && album.Compilation) query.CompilationStates = new() { 1 };
-            else { query.AlbumArtist = null; query.AlbumArtists = new() { album.Artist }; if (groupCompilations && selectedArtist == null) query.CompilationStates = new() { 0 }; }
-            query.Offset = 0; query.Limit = 1000000; query.SortBy = "DiscNumber"; query.Desc = false; query.Sorts = new() { new("DiscNumber"), new("TrackNumber"), new("Title") };
+            var query = AlbumQuery(baseQuery, album.Album, album.Artist, album.Compilation, selectedArtist, groupCompilations);
             var tracks = await Task.Run(() => store.QueryTracks(query, token), token);
             if (token.IsCancellationRequested || request != generation) return;
             root.Children.Remove(message);

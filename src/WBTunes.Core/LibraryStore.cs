@@ -774,6 +774,21 @@ public sealed partial class LibraryStore
         return rows;
     }
 
+    /// <summary>Everything the search index needs from every track, read in one pass.</summary>
+    public IReadOnlyList<SearchRow> ReadSearchRows(CancellationToken cancellationToken = default)
+    {
+        using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id,title,artist,album_artist,album,compilation,imported_plays+local_plays,duration_ms FROM tracks";
+        using var r = cmd.ExecuteReader();
+        var rows = new List<SearchRow>();
+        string Text(int column) => r.IsDBNull(column) ? "" : r.GetString(column);
+        while (r.Read()) rows.Add(new SearchRow(r.GetInt64(0), Text(1), Text(2), Text(3), Text(4), !r.IsDBNull(5) && r.GetInt64(5) != 0, r.IsDBNull(6) ? 0 : r.GetInt64(6), r.IsDBNull(7) ? 0 : r.GetInt64(7)));
+        return rows;
+    }
+
     /// <summary>Builds a lightweight playback queue for the entire matching view, independent of page offset/size.</summary>
     public IReadOnlyList<QueueEntry> QueryQueue(TrackQuery query)
     {

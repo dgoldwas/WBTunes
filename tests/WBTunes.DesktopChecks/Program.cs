@@ -688,6 +688,56 @@ internal static class Program
                 if (reduced.Length != 4 || Math.Abs(reduced.Max() - 1) > .001 || WaveformReader.Reduce(Array.Empty<float>(), 4).Length != 0 || WaveformReader.Reduce(new float[] { 0, 0 }, 3).Any(level => level != 0)) throw new Exception("Waveform reduction gave the wrong bars");
                 Console.WriteLine("PASS Waveforms fit any bar count and scale to the loudest bar");
                 var stageFlags = BindingFlags.NonPublic | BindingFlags.Instance;
+                {
+                    var jumpTrack = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Jump target", Artist = "Jump artist", Album = "Jump album", Location = System.IO.Path.Combine(App.DataDirectory, "jump-target.mp3") });
+                    await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
+                    await (Task)windowType.GetMethod("BuildSearchIndexAsync", stageFlags)!.Invoke(window, new object[] { ((long)-2, true) })!;
+                    var openJump = windowType.GetMethod("OpenJump", stageFlags)!; var jumpField = windowType.GetField("jump", stageFlags)!;
+                    openJump.Invoke(window, new object[] { "jump tar" });
+                    var overlay = (JumpOverlay)jumpField.GetValue(window)!;
+                    await overlay.SearchAsync(); window.UpdateLayout();
+                    if (!overlay.IsOpen || overlay.Text != "jump tar") throw new Exception("Jump did not open with the typed text");
+                    if (overlay.SelectedItem is not { Kind: JumpKind.Song, Title: "Jump target" }) throw new Exception("Jump did not highlight the matching song: " + overlay.SelectedItem);
+                    static void PressJumpKey(Window target, Key key) => target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    if (Keyboard.FocusedElement is not TextBox { Text: "jump tar" }) throw new Exception("Jump did not take the keyboard as it opened, so fast typing would lose letters");
+                    Keyboard.ClearFocus();
+                    if (!overlay.TakeStrayText("g") || overlay.Text != "jump targ") throw new Exception("A letter typed before Jump had focus was lost");
+                    PressJumpKey(window, Key.Escape);
+                    if (overlay.IsOpen) throw new Exception("Esc did not close Jump");
+                    var hit = new WBTunes.Core.AlbumHit("Jump album", "Jump artist", false, 1, jumpTrack, 1);
+                    var albumEntries = liveStore.QueryQueue(typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.VisualAlbumsWindow")!.GetMethod("AlbumQuery", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object?[] { new WBTunes.Core.TrackQuery(), hit.Album, hit.Owner, false, null, true }) as WBTunes.Core.TrackQuery ?? throw new Exception("No album query"));
+                    if (albumEntries.Count != 1 || albumEntries[0].TrackId != jumpTrack) throw new Exception("A Jump album does not resolve to its songs");
+                    // Preferences switches it off entirely, and on again.
+                    var jumpSettings = (MainWindow.Settings)windowType.GetField("settings", stageFlags)!.GetValue(window)!;
+                    var applySearch = windowType.GetMethod("ApplyFloatingSearch", stageFlags)!; var jumpMenu = (MenuItem)window.FindName("JumpMenu");
+                    if (!jumpSettings.FloatingSearch || new MainWindow.Settings().FloatingSearch != true) throw new Exception("Floating search should be on by default");
+                    jumpSettings.FloatingSearch = false; applySearch.Invoke(window, null);
+                    if (jumpMenu.Visibility != Visibility.Collapsed || windowType.GetField("searchIndex", stageFlags)!.GetValue(window) != null) throw new Exception("Turning floating search off left its menu or index behind");
+                    openJump.Invoke(window, new object[] { "x" });
+                    PressJumpKey(window, Key.K);
+                    if (overlay.IsOpen) throw new Exception("Floating search opened while turned off");
+                    jumpSettings.FloatingSearch = true; applySearch.Invoke(window, null);
+                    await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
+                    if (jumpMenu.Visibility != Visibility.Visible || windowType.GetField("searchIndex", stageFlags)!.GetValue(window) == null) throw new Exception("Turning floating search back on did not restore it");
+                    // What each result does when chosen.
+                    var runJump = windowType.GetMethod("RunJumpAsync", stageFlags)!; var queueField = windowType.GetField("queue", stageFlags)!;
+                    var jumpSong = new JumpItem(JumpKind.Song, "Jump target", "Jump artist", "", jumpTrack, new WBTunes.Core.SongHit(jumpTrack, "Jump target", "Jump artist", "Jump album", "Jump artist", false, 0, 0, 1));
+                    await (Task)runJump.Invoke(window, new object[] { jumpSong, false })!;
+                    if (((IReadOnlyList<WBTunes.Core.QueueEntry>)queueField.GetValue(window)!).All(x => x.TrackId != jumpTrack)) throw new Exception("Enter on a song did not queue it");
+                    var jumpSearchBox = (TextBox)window.FindName("SearchBox");
+                    await (Task)runJump.Invoke(window, new object[] { jumpSong, true })!;
+                    if (jumpSearchBox.Text != "Jump target" || ((ComboBox)window.FindName("SearchField")).SelectedItem is not ComboBoxItem { Tag: "Title" }) throw new Exception("Ctrl+Enter did not show the song in the library");
+                    jumpSearchBox.Text = ""; ((ComboBox)window.FindName("SearchField")).SelectedIndex = 0;
+                    // The switch is on the General tab, and Preferences keeps what it is given.
+                    var jumpPrefs = (Window)Activator.CreateInstance(windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!, new object[] { window, jumpSettings, WBTunes.Audio.AudioPlayer.GetOutputDevices(), App.DataDirectory })!;
+                    jumpPrefs.ShowActivated = false; jumpPrefs.Show(); jumpPrefs.UpdateLayout();
+                    var jumpSwitch = Descendants(jumpPrefs).OfType<CheckBox>().First(x => Equals(x.Content, "Use floating search"));
+                    if (jumpSwitch.IsChecked != true) throw new Exception("Preferences does not show floating search as on");
+                    var switchBottom = jumpSwitch.TranslatePoint(new Point(0, jumpSwitch.ActualHeight), jumpPrefs).Y;
+                    if (switchBottom > jumpPrefs.ActualHeight - 60) throw new Exception("The floating search option does not fit on the General tab");
+                    jumpPrefs.Close();
+                    Console.WriteLine("PASS Floating search opens as you type, plays or shows results, and turns off in Preferences");
+                }
                 var currentField = windowType.GetField("current", stageFlags)!; var setArtwork = windowType.GetMethod("SetPlayerArtwork", stageFlags)!;
                 var openStage = windowType.GetMethod("OpenNowPlaying", stageFlags)!; var stageField = windowType.GetField("nowPlayingStage", stageFlags)!;
                 var stageButton = (Button)window.FindName("NowPlayingButton");
