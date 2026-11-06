@@ -2,7 +2,7 @@
 
 ## 2026.11.06.05 — 2026-11-06
 
-- The song list in Now Playing now shows each song's place on its album in small text under the title, such as "5 of 34". Songs whose tags give a track number but no total show "Track 5", and songs with no track number show nothing.
+- The song list in Now Playing now shows each song's place on its album in small text under the title, such as "5 of 34", or "Disc 2, Track 5 of 20" on a multi-disc album. Songs whose tags give a track number but no total show "Track 5", and songs with no track number show nothing.
 
 ## 2026.11.06.04 — 2026-11-06
 

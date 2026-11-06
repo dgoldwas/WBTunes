@@ -1775,7 +1775,7 @@ public partial class MainWindow : Window
             try
             {
                 var found = await Task.Run(() => rows.Select(row => (Row: row, Track: row.TrackId is { } id ? store.GetTrack(id) : null)).ToArray());
-                foreach (var (row, track) in found) row.Fill(track?.Title ?? "No longer in your library", track?.Artist ?? "", track?.Duration ?? "", track?.TrackNumber ?? 0, track?.TrackCount ?? 0);
+                foreach (var (row, track) in found) row.Fill(track?.Title ?? "No longer in your library", track?.Artist ?? "", track?.Duration ?? "", track?.TrackNumber ?? 0, track?.TrackCount ?? 0, track?.DiscNumber ?? 0, track?.DiscCount ?? 0);
             }
             catch (Microsoft.Data.Sqlite.SqliteException e) { Status.Text = $"Could not read the song list: {e.Message}"; }
         };
@@ -1823,7 +1823,7 @@ public partial class MainWindow : Window
         {
             stageQueueSource = source;
             stageQueueEntries = shared
-                ? sharedPlaybackPage.Select((item, index) => { var entry = new StageQueueEntry(index, null); entry.Fill(item.Metadata.Title, item.Metadata.Artist, item.Metadata.Duration, item.Metadata.TrackNumber, item.Metadata.TrackCount); return entry; }).ToArray()
+                ? sharedPlaybackPage.Select((item, index) => { var entry = new StageQueueEntry(index, null); entry.Fill(item.Metadata.Title, item.Metadata.Artist, item.Metadata.Duration, item.Metadata.TrackNumber, item.Metadata.TrackCount, item.Metadata.DiscNumber, item.Metadata.DiscCount); return entry; }).ToArray()
                 : queue.Select((item, index) => new StageQueueEntry(index, item.TrackId)).ToArray();
         }
         var note = !shared && Shuffle.IsChecked == true ? "Shuffle is on, so the next song is picked at random." : "";

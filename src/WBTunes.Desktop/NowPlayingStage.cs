@@ -17,7 +17,7 @@ public sealed record StageTrack(string Title, string Artist, string Album, strin
 /// <summary>One song in the sequence. A queue can be the whole library, so its words are filled in only as it scrolls into view.</summary>
 public sealed class StageQueueEntry(int index, long? trackId) : System.ComponentModel.INotifyPropertyChanged
 {
-    string title = "", artist = "", duration = ""; int trackNumber, trackCount; bool isCurrent;
+    string title = "", artist = "", duration = ""; int trackNumber, trackCount, discNumber, discCount; bool isCurrent;
     public int Index { get; } = index;
     public long? TrackId { get; } = trackId;
     public string Number { get; } = (index + 1).ToString("N0");
@@ -26,17 +26,20 @@ public sealed class StageQueueEntry(int index, long? trackId) : System.Component
     public string Artist => artist;
     public string Duration => duration;
     /// <summary>Where the song sits on its own album, which a sequence's row number does not say. Empty when its tags do not say either.</summary>
-    public string AlbumPosition => trackNumber <= 0 ? "" : trackCount >= trackNumber ? $"{trackNumber} of {trackCount}" : $"Track {trackNumber}";
+    public string AlbumPosition => trackNumber <= 0 ? "" : OnNamedDisc ? $"Disc {discNumber}, Track {TrackOfTotal}" : HasTrackTotal ? TrackOfTotal : $"Track {TrackOfTotal}";
+    bool OnNamedDisc => discNumber > 0 && (discCount > 1 || discNumber > 1);
+    bool HasTrackTotal => trackCount >= trackNumber;
+    string TrackOfTotal => HasTrackTotal ? $"{trackNumber} of {trackCount}" : $"{trackNumber}";
     public bool IsCurrent { get => isCurrent; set { if (isCurrent == value) return; isCurrent = value; Changed(nameof(IsCurrent)); } }
-    public void Fill(string newTitle, string newArtist, string newDuration, int newTrackNumber, int newTrackCount)
+    public void Fill(string newTitle, string newArtist, string newDuration, int newTrackNumber, int newTrackCount, int newDiscNumber, int newDiscCount)
     {
-        title = newTitle; artist = newArtist; duration = newDuration; trackNumber = newTrackNumber; trackCount = newTrackCount; LoadRequested = true;
+        title = newTitle; artist = newArtist; duration = newDuration; trackNumber = newTrackNumber; trackCount = newTrackCount; discNumber = newDiscNumber; discCount = newDiscCount; LoadRequested = true;
         Changed(nameof(Title)); Changed(nameof(Artist)); Changed(nameof(Duration)); Changed(nameof(AlbumPosition));
     }
     void Changed(string name) => PropertyChanged?.Invoke(this, new(name));
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     /// <summary>What a screen reader says for the row.</summary>
-    public override string ToString() => $"{Number}. {title}, {artist}{(trackNumber > 0 ? $", track {trackNumber}{(trackCount >= trackNumber ? $" of {trackCount}" : "")}" : "")}{(isCurrent ? ", now playing" : "")}";
+    public override string ToString() => $"{Number}. {title}, {artist}{(trackNumber > 0 ? $", {(OnNamedDisc ? $"disc {discNumber}, " : "")}track {TrackOfTotal}" : "")}{(isCurrent ? ", now playing" : "")}";
 }
 
 /// <summary>
