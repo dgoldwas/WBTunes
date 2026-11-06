@@ -667,6 +667,53 @@ internal static class Program
                 gate.SetResult(); await running;
                 if (panel.Visibility != Visibility.Collapsed) throw new Exception("Progress panel remained visible after completion");
                 Console.WriteLine("PASS Progress panel closes after the operation");
+                static byte[] SolidPng(byte red, byte green, byte blue)
+                {
+                    const int side = 32; var pixels = new byte[side * side * 4];
+                    for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = blue; pixels[i + 1] = green; pixels[i + 2] = red; pixels[i + 3] = 255; }
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4)));
+                    using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
+                }
+                static double Luma(Color color) => (.2126 * color.R + .7152 * color.G + .0722 * color.B) / 255;
+                var redAccent = ArtworkAmbience.Analyze(SolidPng(0xC0, 0x20, 0x20)).Accent;
+                if (redAccent.R <= redAccent.G || redAccent.R <= redAccent.B || Luma(redAccent) < .3) throw new Exception($"A red cover gave the accent {redAccent}");
+                if (ArtworkAmbience.Analyze(SolidPng(0x80, 0x80, 0x80)).Accent != ArtworkAmbience.NeutralAccent) throw new Exception("A grey cover was given a colour");
+                if (ArtworkAmbience.Analyze(new byte[] { 1, 2, 3 }) is not { Backdrop: null } unreadable || unreadable.Accent != ArtworkAmbience.NeutralAccent) throw new Exception("Unreadable artwork did not fall back to neutral");
+                var paleBackdrop = ArtworkAmbience.Analyze(SolidPng(0xF8, 0xF4, 0xEC)).Backdrop!;
+                var palePixel = new byte[4]; paleBackdrop.CopyPixels(new Int32Rect(0, 0, 1, 1), palePixel, 4, 0);
+                if (Luma(Color.FromRgb(palePixel[2], palePixel[1], palePixel[0])) > .33) throw new Exception("A pale cover gave a backdrop too bright for white text");
+                Console.WriteLine("PASS Cover colours stay readable on the Now Playing stage, and grey or unreadable covers stay neutral");
+                var reduced = WaveformReader.Reduce(new float[] { 0, .25f, .5f, .25f, 0, .25f, .125f, 0 }, 4);
+                if (reduced.Length != 4 || Math.Abs(reduced.Max() - 1) > .001 || WaveformReader.Reduce(Array.Empty<float>(), 4).Length != 0 || WaveformReader.Reduce(new float[] { 0, 0 }, 3).Any(level => level != 0)) throw new Exception("Waveform reduction gave the wrong bars");
+                Console.WriteLine("PASS Waveforms fit any bar count and scale to the loudest bar");
+                var stageFlags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var currentField = windowType.GetField("current", stageFlags)!; var setArtwork = windowType.GetMethod("SetPlayerArtwork", stageFlags)!;
+                var openStage = windowType.GetMethod("OpenNowPlaying", stageFlags)!; var stageField = windowType.GetField("nowPlayingStage", stageFlags)!;
+                var stageButton = (Button)window.FindName("NowPlayingButton");
+                static void PressStageKey(Window target, Key key) => target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                openStage.Invoke(window, null);
+                if (stageField.GetValue(window) is NowPlayingStage { IsOpen: true } || stageButton.IsEnabled) throw new Exception("Now Playing can open with nothing playing");
+                currentField.SetValue(window, new WBTunes.Core.Track { Title = "Stage check", Artist = "Stage artist", Album = "Stage album", Location = "" });
+                setArtwork.Invoke(window, new object?[] { SolidPng(0x20, 0x60, 0xC0) });
+                if (!stageButton.IsEnabled) throw new Exception("Now Playing can't be opened while a song is playing");
+                var (stageWidth, stageHeight) = (window.Width, window.Height);
+                window.Width = 860; window.Height = 700;
+                PressStageKey(window, Key.F11); await Task.Delay(150); window.UpdateLayout();
+                var stage = (NowPlayingStage)stageField.GetValue(window)!;
+                if (!stage.IsOpen) throw new Exception("F11 did not open Now Playing");
+                if (stage.Waveform.ActualWidth < 400 || Descendants(stage).OfType<TextBlock>().First(text => text.Text == "Stage check").ActualWidth < 200) throw new Exception("Now Playing does not fit the smallest window");
+                stage.Waveform.ShowPlayback(30, 200);
+                if (stage.Waveform.IsScrubbing || stage.Waveform.Value != 30) throw new Exception("Following playback was mistaken for the listener seeking");
+                stage.Waveform.ShowPlayback(5, 10);
+                if (stage.Waveform.IsScrubbing || stage.Waveform.Value != 5 || stage.Waveform.Maximum != 10) throw new Exception("A shorter song left the waveform in the wrong state");
+                PressStageKey(window, Key.Escape);
+                if (stage.IsOpen) throw new Exception("Esc did not close Now Playing");
+                openStage.Invoke(window, null);
+                currentField.SetValue(window, null); setArtwork.Invoke(window, new object?[] { null });
+                if (stage.IsOpen || stageButton.IsEnabled) throw new Exception("Now Playing stayed open after playback ended");
+                window.Width = stageWidth; window.Height = stageHeight;
+                Console.WriteLine("PASS Now Playing opens with F11, fits the smallest window, and closes with Esc or when playback ends");
                 exitCode = 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); }

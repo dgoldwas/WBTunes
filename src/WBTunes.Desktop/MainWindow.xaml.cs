@@ -157,7 +157,7 @@ public partial class MainWindow : Window
         UpdateSearchPlaceholder();
         RebuildFacets();
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
-        playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; };
+        playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; if (NowPlayingOpen) nowPlayingStage!.UpdatePlayback(position, duration, player.WantsPlayback); };
         playerTimer.Start();
         jobTimer.Tick += (_, _) => UpdateJobTiming();
         try { xmlMonitor = new LibraryChangeMonitor(store.DatabasePath); xmlTimer.Tick += (_, _) => CheckXmlExport(); xmlTimer.Start(); CheckXmlExport(); }
@@ -182,7 +182,7 @@ public partial class MainWindow : Window
                 failedQueueTracks.Add(playbackTrack.TrackId);
                 Status.Text = $"Playback failed for {Path.GetFileName(e.SourcePath)}; skipping to the next track. {e.Exception.Message}";
                 if (failedQueueTracks.Count < queue.Select(item => item.TrackId).Distinct().Count()) await AdvanceAsync(1);
-                else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; SetPlayerArtwork(null); await RefreshAsync(); }
+                else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; SetPlayerArtwork(null); CloseNowPlaying(); await RefreshAsync(); }
             }
             else { Status.Text = $"Playback failed: {e.Exception.Message}"; ShowNotice($"Playback error: {e.Exception.Message}", warning: true); }
         });
@@ -1732,6 +1732,79 @@ public partial class MainWindow : Window
         playerArtwork = bytes;
         NowArtwork.Source = null;
         if (bytes != null) try { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); NowArtwork.Source = bitmap; } catch { NowArtwork.Source = null; }
+        NowPlayingButton.IsEnabled = NowArtworkButton.IsEnabled = NowPlayingMenu.IsEnabled = current != null;
+        SyncNowPlaying();
+    }
+    NowPlayingStage? nowPlayingStage; Track? stageTrack; int stageQueueRequest;
+    bool NowPlayingOpen => nowPlayingStage?.IsOpen == true;
+    NowPlayingStage EnsureNowPlayingStage()
+    {
+        if (nowPlayingStage != null) return nowPlayingStage;
+        var stage = new NowPlayingStage(this, VolumeBar, Shuffle, Repeat, MuteButton);
+        stage.CloseRequested += CloseNowPlaying;
+        stage.PreviousRequested += () => PreviousTrack_Click(this, new RoutedEventArgs());
+        stage.PlayPauseRequested += () => Pause_Click(this, new RoutedEventArgs());
+        stage.NextRequested += () => NextTrack_Click(this, new RoutedEventArgs());
+        stage.MuteRequested += () => Mute_Click(this, new RoutedEventArgs());
+        stage.SeekRequested += seconds => { if (current != null) player.Seek(TimeSpan.FromSeconds(seconds)); };
+        RoutedEventHandler shuffleChanged = async (_, _) => { if (NowPlayingOpen) await RefreshNowPlayingQueueAsync(); };
+        Shuffle.Checked += shuffleChanged; Shuffle.Unchecked += shuffleChanged;
+        NowPlayingHost.Children.Add(stage);
+        return nowPlayingStage = stage;
+    }
+    void OpenNowPlaying()
+    {
+        if (current == null) { Status.Text = "Play a song first, then open Now Playing."; return; }
+        EnsureNowPlayingStage().Open();
+        ThemePalette.SetDarkTitleBar(this);
+        stageTrack = null;
+        SyncNowPlaying();
+        nowPlayingStage!.UpdatePlayback(player.Position, player.Duration, player.WantsPlayback);
+    }
+    void CloseNowPlaying()
+    {
+        if (!NowPlayingOpen) return;
+        nowPlayingStage!.Close();
+        ThemePalette.ApplyTitleBar(this);
+    }
+    void NowPlaying_Click(object sender, RoutedEventArgs e) => OpenNowPlaying();
+    /// <summary>Called whenever the player's artwork changes, which every track change and every stop goes through.</summary>
+    void SyncNowPlaying()
+    {
+        if (!NowPlayingOpen) return;
+        if (current == null) { CloseNowPlaying(); return; }
+        if (!ReferenceEquals(current, stageTrack))
+        {
+            stageTrack = current;
+            var details = string.Join("  ·  ", new[] { current.Year > 0 ? current.Year.ToString() : "", current.Genre }.Where(part => part.Length > 0));
+            nowPlayingStage!.SetTrack(new StageTrack(current.Title, current.Artist, current.Album, details, sharedPlaybackClient != null ? sharedPlaybackPath : current.Location));
+            _ = RefreshNowPlayingQueueAsync();
+        }
+        nowPlayingStage!.SetArtwork(playerArtwork, NowArtwork.Source);
+    }
+    async Task RefreshNowPlayingQueueAsync()
+    {
+        const int UpNextCount = 8;
+        var request = ++stageQueueRequest; var items = new List<StageQueueItem>(); var note = "";
+        if (sharedPlaybackClient != null)
+        {
+            for (var i = sharedPlaybackIndex + 1; i < sharedPlaybackPage.Count && items.Count < UpNextCount; i++)
+            {
+                var index = i; var track = sharedPlaybackPage[i].Metadata;
+                items.Add(new(track.Title, track.Artist, track.Duration, async () => { sharedPlaybackIndex = index; await PlaySharedTrackAsync(); }));
+            }
+        }
+        else if (Shuffle.IsChecked == true) note = "Shuffle is on, so the next song is picked at random.";
+        else
+        {
+            var upcoming = queue.Select((entry, index) => (entry.TrackId, Index: index)).Skip(queueIndex + 1).Where(item => !failedQueueTracks.Contains(item.TrackId)).Take(UpNextCount).ToArray();
+            var tracks = await Task.Run(() => upcoming.Select(item => (item.Index, Track: store.GetTrack(item.TrackId))).Where(item => item.Track != null).ToArray());
+            if (request != stageQueueRequest || !NowPlayingOpen) return;
+            foreach (var (index, track) in tracks)
+                items.Add(new(track!.Title, track.Artist, track.Duration, async () => { queueIndex = index; await PlayAvailableFromCurrentAsync(); }));
+        }
+        if (items.Count == 0 && note.Length == 0) note = "This is the last song in the queue.";
+        nowPlayingStage!.SetQueue(items, note);
     }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
@@ -2099,10 +2172,10 @@ public partial class MainWindow : Window
         if (sharedPlaybackIndex < 0 || sharedPlaybackIndex >= sharedPlaybackPage.Count)
         {
             var nextOffset = sharedPlaybackOffset + (step > 0 ? PageSize : -PageSize);
-            if (nextOffset < 0 || step > 0 && sharedPlaybackPage.Count < PageSize) { current = null; player.Stop(); Status.Text = "Shared playback finished."; return; }
+            if (nextOffset < 0 || step > 0 && sharedPlaybackPage.Count < PageSize) { current = null; player.Stop(); Status.Text = "Shared playback finished."; SetPlayerArtwork(null); return; }
             var q = CopyQuery(sharedPlaybackQuery); q.Offset = nextOffset; q.Limit = PageSize;
             var result = await sharedPlaybackClient.BrowseAsync(q, lifetime.Token);
-            if (result.Tracks.Count == 0) { current = null; player.Stop(); Status.Text = "Shared playback finished."; return; }
+            if (result.Tracks.Count == 0) { current = null; player.Stop(); Status.Text = "Shared playback finished."; SetPlayerArtwork(null); return; }
             sharedPlaybackPage = result.Tracks; sharedPlaybackOffset = nextOffset; sharedPlaybackIndex = step > 0 ? 0 : sharedPlaybackPage.Count - 1;
         }
         await PlaySharedTrackAsync();
@@ -2302,6 +2375,18 @@ public partial class MainWindow : Window
     }
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F11)
+        {
+            e.Handled = true;
+            if (NowPlayingOpen) CloseNowPlaying(); else OpenNowPlaying();
+            return;
+        }
+        if (NowPlayingOpen)
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; CloseNowPlaying(); return; }
+            // Space on a focused button should press that button.
+            if (e.Key == Key.Space && !e.IsRepeat && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase) { e.Handled = true; Pause_Click(sender, new RoutedEventArgs()); return; }
+        }
         if (e.Key == Key.I && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {
             e.Handled = true;
@@ -2392,6 +2477,7 @@ public partial class MainWindow : Window
         if (allowClose) return;
         e.Cancel = true;
         if (closing) return;
+        CloseNowPlaying();
         if (busy)
         {
             MessageBox.Show(this, "Wait for the current operation to finish before closing WBTunes.");

@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.11.05.02 — 2026-11-05
+
+- New Now Playing view: a full-window stage for the song you're listening to. Open it by clicking the cover in the player, the expand button beside it, **View > Now Playing**, or F11. Esc takes you back and the music keeps playing.
+- The stage takes its colour from the cover: a soft backdrop that follows each song, with an accent picked to stay readable. The rest of WBTunes stays monochrome.
+- The seek bar on the stage is the song's real waveform, so you can see the quiet parts and the loud parts before you jump to them. Hover for the time; the arrow keys seek 5 seconds.
+- Up Next shows the songs coming in the queue. Click one to play it.
+
 ## 2026.11.05.01 — 2026-11-05
 
 - Renaming an album, or changing a track or disc number, now moves the audio file in your managed folder automatically.

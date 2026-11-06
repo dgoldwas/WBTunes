@@ -90,6 +90,8 @@ Resize a song-list column by dragging the visible boundary in its header. Double
 
 ## Player and display
 
+While a song plays, click its cover in the player, the expand button beside it, **View > Now Playing**, or press F11 to open the full-window Now Playing stage. It shows the cover at full size, a backdrop and accent colour taken from that cover, the song's waveform as the seek bar, and an Up Next list you can click. Space plays or pauses, the left and right arrows seek 5 seconds, and Esc returns to the library while the music continues. Waveforms are decoded with FFmpeg when a song first appears on the stage and kept in memory for the last 12 songs; if a file can't be decoded, the bar is flat and still seeks. Animations follow the Windows "Show animations" setting.
+
 Drag the playback-position handle to seek, or click the bar to jump to a position. The speaker button toggles mute without changing the volume slider. Choose **View > Dark mode** to switch themes; WBTunes remembers the setting. When the song list is grouped, click a group heading to collapse or expand it. Grouping applies to the currently loaded page of tracks.
 
 

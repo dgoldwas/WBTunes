@@ -49,6 +49,21 @@ internal static class ThemePalette
         try { DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)); } catch (DllNotFoundException) { }
     }
 
+    /// <summary>Gives a part of the window the dark roles whatever the theme, for views that are always dark.</summary>
+    public static void CopyDarkRoles(ResourceDictionary resources)
+    {
+        foreach (var (role, _, darkValue) in Roles) resources[role] = Brush(darkValue);
+    }
+
+    /// <summary>Darkens the title bar while an always-dark view fills the window. ApplyTitleBar restores the theme's.</summary>
+    public static void SetDarkTitleBar(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero || !OperatingSystem.IsWindows()) return;
+        var enabled = 1;
+        try { DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)); } catch (DllNotFoundException) { }
+    }
+
     public static void Apply(bool dark)
     {
         isDark = dark;

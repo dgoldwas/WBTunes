@@ -1,0 +1,335 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using WBTunes.Audio;
+
+namespace WBTunes.Desktop;
+
+public sealed record StageTrack(string Title, string Artist, string Album, string Details, string? AudioPath);
+public sealed record StageQueueItem(string Title, string Artist, string Duration, Action Play);
+
+/// <summary>
+/// The full-window listening view. The app itself stays monochrome; here the colour comes from the cover of whatever is
+/// playing, so the stage is always dark and carries its own copy of the dark theme roles.
+/// </summary>
+public sealed class NowPlayingStage : Grid
+{
+    const int WaveformBars = 480, WaveformCacheSize = 12;
+    const double UpNextRowHeight = 36;
+    static readonly TimeSpan CrossfadeTime = TimeSpan.FromMilliseconds(650);
+
+    readonly Image[] backdrops = { NewBackdropImage(), NewBackdropImage() }, covers = { NewCoverImage(), NewCoverImage() };
+    int visibleBackdrop, visibleCover;
+    readonly Grid backdropLayer = new() { RenderTransformOrigin = new Point(.5, .5) };
+    readonly ScaleTransform backdropScale = new(1.12, 1.12), coverScale = new(1, 1);
+    readonly Border coverFrame, coverPlaceholder;
+    readonly SolidColorBrush accent = new(ArtworkAmbience.NeutralAccent);
+    readonly System.Windows.Media.Effects.DropShadowEffect coverShadow = new() { BlurRadius = 70, ShadowDepth = 18, Direction = 270, Opacity = .55, Color = Colors.Black };
+    readonly TextBlock title = NewText(44, FontWeights.Bold), artist = NewText(20, FontWeights.SemiBold), details = NewText(13, FontWeights.Normal), elapsed = NewText(12, FontWeights.Normal), remaining = NewText(12, FontWeights.Normal), upNextNote = NewText(13, FontWeights.Normal);
+    readonly TranslateTransform textOffset = new();
+    readonly StackPanel textBlock = new(), upNextRows = new(), upNextPanel = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    readonly Button playPause, muteButton;
+    readonly Grid body = new(), waveformRow = new(), words = new() { Margin = new Thickness(52, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly DispatcherTimer artworkClearTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    readonly Dictionary<string, float[]> waveformCache = new(StringComparer.OrdinalIgnoreCase);
+    readonly Queue<string> waveformOrder = new();
+    byte[]? shownArtwork; bool hasArtwork, shownPlaying = true; string? waveformPath; int artworkVersion; CancellationTokenSource? waveformCancel;
+
+    public WaveformSeekBar Waveform { get; } = new() { Height = 72 };
+    public bool IsOpen => Visibility == Visibility.Visible;
+    /// <summary>The colour the current cover gave the stage.</summary>
+    public Color AccentColor => accent.Color;
+    public event Action? CloseRequested, PreviousRequested, PlayPauseRequested, NextRequested, MuteRequested;
+    public event Action<double>? SeekRequested;
+
+    public NowPlayingStage(FrameworkElement owner, Slider volume, ToggleButton shuffle, ToggleButton repeat, Button mute)
+    {
+        Visibility = Visibility.Collapsed; Background = new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x10)); ClipToBounds = true; Focusable = true; FocusVisualStyle = null;
+        KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Cycle);
+        ThemePalette.CopyDarkRoles(Resources);
+        TextElement.SetForeground(this, Resources["TextPrimary"] as Brush);
+        System.Windows.Automation.AutomationProperties.SetName(this, "Now Playing");
+
+        backdropLayer.Children.Add(backdrops[0]); backdropLayer.Children.Add(backdrops[1]); backdropLayer.RenderTransform = backdropScale;
+        Children.Add(backdropLayer);
+        Children.Add(new Border { Background = new LinearGradientBrush(new GradientStopCollection { new(Color.FromArgb(0x30, 0, 0, 0), 0), new(Color.FromArgb(0x60, 0, 0, 0), .55), new(Color.FromArgb(0xD8, 0, 0, 0), 1) }, 90) });
+
+        var layout = new Grid { Margin = new Thickness(44, 18, 44, 22) };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Children.Add(layout);
+
+        var back = new Button { Style = (Style)owner.FindResource("SidebarButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-8, 0, 0, 0), ToolTip = "Back to your library (Esc)" };
+        var backContent = new StackPanel { Orientation = Orientation.Horizontal };
+        backContent.Children.Add(new TextBlock { Text = "\uE70D", FontFamily = (FontFamily)owner.FindResource("IconFont"), FontSize = 11, Margin = new Thickness(0, 1, 9, 0), VerticalAlignment = VerticalAlignment.Center });
+        backContent.Children.Add(new TextBlock { Text = "Library", VerticalAlignment = VerticalAlignment.Center });
+        back.Content = backContent; back.Click += (_, _) => CloseRequested?.Invoke();
+        layout.Children.Add(back);
+
+        // Cover on the left, words on the right.
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.Margin = new Thickness(0, 12, 0, 22); body.SizeChanged += (_, _) => FitToSize();
+        SetRow(body, 1); layout.Children.Add(body);
+
+        coverPlaceholder = new Border { Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), Child = new TextBlock { Text = "\uEC4F", FontFamily = (FontFamily)owner.FindResource("IconFont"), FontSize = 96, Foreground = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+        var coverContent = new Grid(); coverContent.Children.Add(coverPlaceholder); coverContent.Children.Add(covers[0]); coverContent.Children.Add(covers[1]);
+        var coverClip = new Border { CornerRadius = new CornerRadius(10), Child = coverContent, ClipToBounds = true };
+        coverClip.SizeChanged += (_, e) => coverClip.Clip = new RectangleGeometry(new Rect(e.NewSize), 10, 10);
+        coverFrame = new Border { Child = coverClip, Effect = coverShadow, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, RenderTransformOrigin = new Point(.5, .5), RenderTransform = coverScale };
+        body.Children.Add(coverFrame);
+
+        title.TextWrapping = TextWrapping.Wrap; title.TextTrimming = TextTrimming.CharacterEllipsis; title.MaxHeight = 124; title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        artist.Foreground = accent; artist.Margin = new Thickness(0, 8, 0, 0); artist.TextTrimming = TextTrimming.CharacterEllipsis;
+        details.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); details.Margin = new Thickness(0, 5, 0, 0); details.TextTrimming = TextTrimming.CharacterEllipsis;
+        textBlock.Children.Add(title); textBlock.Children.Add(artist); textBlock.Children.Add(details); textBlock.RenderTransform = textOffset;
+        textBlock.VerticalAlignment = VerticalAlignment.Top;
+        var upNextHeading = new TextBlock { Text = "UP NEXT", FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
+        upNextHeading.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+        upNextNote.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); upNextNote.TextWrapping = TextWrapping.Wrap;
+        upNextPanel.Children.Add(upNextHeading); upNextPanel.Children.Add(upNextRows); upNextPanel.Children.Add(upNextNote);
+        words.Children.Add(textBlock); words.Children.Add(upNextPanel);
+        SetColumn(words, 1); body.Children.Add(words);
+
+        // The waveform runs the full width of the window: the song is the biggest control on the stage.
+        waveformRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
+        waveformRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        waveformRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
+        elapsed.VerticalAlignment = remaining.VerticalAlignment = VerticalAlignment.Center;
+        elapsed.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); remaining.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+        remaining.HorizontalAlignment = HorizontalAlignment.Right;
+        Waveform.PlayedBrush = accent; System.Windows.Automation.AutomationProperties.SetName(Waveform, "Playback position");
+        Waveform.Scrubbed += ShowScrubTime;
+        Waveform.SeekCommitted += seconds => SeekRequested?.Invoke(seconds);
+        SetColumn(Waveform, 1); SetColumn(remaining, 2);
+        waveformRow.Children.Add(elapsed); waveformRow.Children.Add(Waveform); waveformRow.Children.Add(remaining);
+        SetRow(waveformRow, 2); layout.Children.Add(waveformRow);
+
+        var controls = new Grid { Margin = new Thickness(0, 16, 0, 0) };
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var modes = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        modes.Children.Add(MirrorToggle(owner, shuffle, "Shuffle tracks", "\uE8B1")); modes.Children.Add(MirrorToggle(owner, repeat, "Repeat current track", "\uE8ED"));
+        controls.Children.Add(modes);
+        var transport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var previous = TransportButton(owner, "\uE892", "Previous track"); previous.Click += (_, _) => PreviousRequested?.Invoke();
+        playPause = TransportButton(owner, "\uE769", "Play or pause", primary: true); playPause.Background = accent; playPause.Foreground = Brushes.Black; playPause.Click += (_, _) => PlayPauseRequested?.Invoke();
+        var next = TransportButton(owner, "\uE893", "Next track"); next.Click += (_, _) => NextRequested?.Invoke();
+        transport.Children.Add(previous); transport.Children.Add(playPause); transport.Children.Add(next);
+        SetColumn(transport, 1); controls.Children.Add(transport);
+        var loudness = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        muteButton = new Button { Style = (Style)owner.FindResource("IconButton"), ToolTip = "Mute" };
+        muteButton.SetBinding(ContentControl.ContentProperty, new Binding(nameof(Button.Content)) { Source = mute, Mode = BindingMode.OneWay });
+        System.Windows.Automation.AutomationProperties.SetName(muteButton, "Mute");
+        muteButton.Click += (_, _) => MuteRequested?.Invoke();
+        var volumeSlider = new Slider { Style = (Style)owner.FindResource("PlaybackSeekSlider"), Width = 110, Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Volume" };
+        volumeSlider.SetBinding(RangeBase.ValueProperty, new Binding(nameof(Slider.Value)) { Source = volume, Mode = BindingMode.TwoWay });
+        System.Windows.Automation.AutomationProperties.SetName(volumeSlider, "Volume");
+        loudness.Children.Add(muteButton); loudness.Children.Add(volumeSlider);
+        SetColumn(loudness, 2); controls.Children.Add(loudness);
+        SetRow(controls, 3); layout.Children.Add(controls);
+
+        artworkClearTimer.Tick += (_, _) => { artworkClearTimer.Stop(); ShowArtwork(null, null); };
+    }
+
+    static Image NewBackdropImage() { var image = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.Linear); return image; }
+    static Image NewCoverImage() { var image = new Image { Stretch = Stretch.UniformToFill, Opacity = 0 }; RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.Fant); return image; }
+    static TextBlock NewText(double size, FontWeight weight) => new() { FontSize = size, FontWeight = weight };
+    static CheckBox MirrorToggle(FrameworkElement owner, ToggleButton source, string name, string glyph)
+    {
+        var toggle = new CheckBox { Style = (Style)owner.FindResource("TransportToggle"), Content = glyph, ToolTip = name };
+        toggle.SetBinding(ToggleButton.IsCheckedProperty, new Binding(nameof(ToggleButton.IsChecked)) { Source = source, Mode = BindingMode.TwoWay });
+        System.Windows.Automation.AutomationProperties.SetName(toggle, name);
+        return toggle;
+    }
+    static Button TransportButton(FrameworkElement owner, string glyph, string name, bool primary = false)
+    {
+        var button = new Button { Style = (Style)owner.FindResource(primary ? "PrimaryTransportButton" : "TransportButton"), Content = glyph, ToolTip = name, Margin = new Thickness(5, 0, 5, 0) };
+        if (primary) { button.Width = button.Height = 56; button.FontSize = 20; button.Clip = new EllipseGeometry(new Point(28, 28), 28, 28); } else { button.Width = button.Height = 44; button.FontSize = 18; }
+        System.Windows.Automation.AutomationProperties.SetName(button, name);
+        return button;
+    }
+
+    public static string FormatTime(TimeSpan time) => time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"m\:ss");
+
+    public void Open()
+    {
+        if (IsOpen) return;
+        Visibility = Visibility.Visible; Opacity = 1;
+        FitToSize();
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+            var drift = new DoubleAnimation(1.12, 1.3, TimeSpan.FromSeconds(48)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+            Timeline.SetDesiredFrameRate(drift, 24);
+            backdropScale.BeginAnimation(ScaleTransform.ScaleXProperty, drift); backdropScale.BeginAnimation(ScaleTransform.ScaleYProperty, drift);
+        }
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { if (IsOpen) Focus(); });
+    }
+
+    public void Close()
+    {
+        if (!IsOpen) return;
+        Visibility = Visibility.Collapsed;
+        BeginAnimation(OpacityProperty, null);
+        backdropScale.BeginAnimation(ScaleTransform.ScaleXProperty, null); backdropScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        artworkClearTimer.Stop();
+        waveformCancel?.Cancel(); waveformPath = null;
+    }
+
+    /// <summary>Shrinks the type and cover together so the stage holds up at the smallest window size.</summary>
+    void FitToSize()
+    {
+        if (body.ActualWidth <= 0 || body.ActualHeight <= 0) return;
+        var side = Math.Floor(Math.Max(160, Math.Min(body.ActualHeight, body.ActualWidth * .44)));
+        coverFrame.Width = coverFrame.Height = side;
+        var large = ActualWidth >= 1200 && ActualHeight >= 780;
+        title.FontSize = large ? 44 : 30; title.LineHeight = large ? 52 : 37; title.MaxHeight = title.LineHeight * 2;
+        artist.FontSize = large ? 20 : 16;
+        Waveform.Height = ActualHeight >= 780 ? 72 : 52;
+        words.Height = side;
+        // Up Next gets what the words above leave beside the cover: two title lines, artist, details and its heading.
+        var fit = (int)Math.Floor((side - (large ? 210 : 170)) / UpNextRowHeight);
+        var shown = 0;
+        foreach (UIElement row in upNextRows.Children) row.Visibility = shown++ < fit ? Visibility.Visible : Visibility.Collapsed;
+        upNextPanel.Visibility = fit >= 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The arrow keys seek from anywhere on the stage, unless a control has a use for them.</summary>
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (e.OriginalSource != this || e.Key is not (Key.Left or Key.Right)) return;
+        Waveform.Focus();
+        Waveform.Value += e.Key == Key.Left ? -Waveform.SmallChange : Waveform.SmallChange;
+        e.Handled = true;
+    }
+
+    public void SetTrack(StageTrack track)
+    {
+        title.Text = track.Title; artist.Text = track.Artist;
+        details.Text = string.Join("  ·  ", new[] { track.Album, track.Details }.Where(part => !string.IsNullOrWhiteSpace(part)));
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            textBlock.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(360)) { EasingFunction = ease });
+            textOffset.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(360)) { EasingFunction = ease });
+        }
+        LoadWaveform(track.AudioPath);
+    }
+
+    /// <summary>Artwork arrives a moment after the track starts, so a brief "none" must not flash the stage to black.</summary>
+    public void SetArtwork(byte[]? artwork, ImageSource? cover)
+    {
+        if (artwork == null) { artworkClearTimer.Stop(); artworkClearTimer.Start(); return; }
+        artworkClearTimer.Stop();
+        ShowArtwork(artwork, cover);
+    }
+
+    async void ShowArtwork(byte[]? artwork, ImageSource? cover)
+    {
+        var sameCover = artwork != null && shownArtwork != null && artwork.AsSpan().SequenceEqual(shownArtwork);
+        if (sameCover || artwork == null && !hasArtwork) return;
+        shownArtwork = artwork; hasArtwork = artwork != null;
+        var version = ++artworkVersion;
+        Crossfade(covers, ref visibleCover, cover);
+        coverPlaceholder.Visibility = cover == null ? Visibility.Visible : Visibility.Collapsed;
+        var ambience = await Task.Run(() => ArtworkAmbience.Analyze(artwork));
+        if (version != artworkVersion) return;
+        Crossfade(backdrops, ref visibleBackdrop, ambience.Backdrop);
+        if (SystemParameters.ClientAreaAnimation) accent.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(ambience.Accent, CrossfadeTime));
+        else { accent.BeginAnimation(SolidColorBrush.ColorProperty, null); accent.Color = ambience.Accent; }
+        Waveform.InvalidateVisual();
+    }
+
+    static void Crossfade(Image[] layers, ref int visible, ImageSource? source)
+    {
+        var outgoing = layers[visible]; visible = 1 - visible; var incoming = layers[visible];
+        incoming.Source = source;
+        var time = SystemParameters.ClientAreaAnimation ? CrossfadeTime : TimeSpan.Zero;
+        incoming.BeginAnimation(OpacityProperty, new DoubleAnimation(source == null ? 0 : 1, time));
+        outgoing.BeginAnimation(OpacityProperty, new DoubleAnimation(0, time));
+    }
+
+    public void SetQueue(IReadOnlyList<StageQueueItem> items, string note)
+    {
+        upNextRows.Children.Clear();
+        foreach (var item in items) upNextRows.Children.Add(BuildQueueRow(item));
+        upNextNote.Text = note; upNextNote.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        FitToSize();
+    }
+
+    Button BuildQueueRow(StageQueueItem item)
+    {
+        var line = new Grid();
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var names = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        names.Inlines.Add(new System.Windows.Documents.Run(item.Title) { FontWeight = FontWeights.SemiBold });
+        if (item.Artist.Length > 0) { var by = new System.Windows.Documents.Run("   " + item.Artist); by.SetResourceReference(TextElement.ForegroundProperty, "TextSecondary"); names.Inlines.Add(by); }
+        var duration = new TextBlock { Text = item.Duration, FontSize = 12, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        duration.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+        SetColumn(duration, 1); line.Children.Add(names); line.Children.Add(duration);
+        var row = new Button { Style = (Style)FindResource("SidebarButton"), Content = line, Margin = new Thickness(-8, 0, 0, 0), Height = UpNextRowHeight, ToolTip = "Play " + item.Title };
+        System.Windows.Automation.AutomationProperties.SetName(row, $"Play {item.Title}");
+        row.Click += (_, _) => item.Play();
+        return row;
+    }
+
+    public void UpdatePlayback(TimeSpan position, TimeSpan duration, bool playing)
+    {
+        if (!Waveform.IsScrubbing) { Waveform.ShowPlayback(position.TotalSeconds, Math.Max(1, duration.TotalSeconds)); ShowTimes(position, duration); }
+        var glyph = playing ? "\uE769" : "\uE768";
+        if (!Equals(playPause.Content, glyph)) playPause.Content = glyph;
+        if (playing != shownPlaying)
+        {
+            shownPlaying = playing;
+            // A paused record sits back slightly, and the backdrop stops drifting.
+            var scale = playing ? 1 : .94;
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                var settle = new DoubleAnimation(scale, TimeSpan.FromMilliseconds(320)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+                coverScale.BeginAnimation(ScaleTransform.ScaleXProperty, settle); coverScale.BeginAnimation(ScaleTransform.ScaleYProperty, settle);
+            }
+            else coverScale.ScaleX = coverScale.ScaleY = scale;
+        }
+    }
+
+    void ShowScrubTime(double seconds) => ShowTimes(TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(Waveform.Maximum));
+    void ShowTimes(TimeSpan position, TimeSpan duration)
+    {
+        elapsed.Text = FormatTime(position);
+        remaining.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero);
+    }
+
+    async void LoadWaveform(string? path)
+    {
+        if (string.Equals(path, waveformPath, StringComparison.OrdinalIgnoreCase)) return;
+        waveformCancel?.Cancel(); waveformPath = path;
+        var cancel = waveformCancel = new CancellationTokenSource();
+        if (path == null) { Waveform.SetPeaks(Array.Empty<float>(), false); return; }
+        if (waveformCache.TryGetValue(path, out var cached)) { Waveform.SetPeaks(cached, true); return; }
+        Waveform.SetPeaks(Array.Empty<float>(), false);
+        try
+        {
+            var peaks = await Task.Run(() => WaveformReader.ReadAsync(path, WaveformBars, cancel.Token));
+            if (cancel.IsCancellationRequested) return;
+            waveformCache[path] = peaks; waveformOrder.Enqueue(path);
+            while (waveformOrder.Count > WaveformCacheSize) waveformCache.Remove(waveformOrder.Dequeue());
+            Waveform.SetPeaks(peaks, true);
+        }
+        // No outline is not a failure worth interrupting the music for: the seek bar still works.
+        catch (OperationCanceledException) { }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException) { }
+    }
+}
