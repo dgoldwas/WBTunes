@@ -112,17 +112,17 @@ public sealed class AudioMetadata
     }
 
     public string Codec { get; init; } = "";
+    /// <summary>Worded as iTunes words it, so a song reads and filters the same however it reached the library.</summary>
     public string DescribeKind(string path)
     {
         var format = Codec.ToLowerInvariant() switch
         {
-            "flac" => "FLAC", "alac" => "Apple Lossless", "aac" => "AAC", "mp3" => "MP3",
+            "flac" => "FLAC", "alac" => "Apple Lossless", "aac" => "AAC", "mp3" => "MPEG",
             "vorbis" => "Ogg Vorbis", "opus" => "Opus", "wma2" or "wmav1" => "WMA",
             var c when c.StartsWith("pcm_") => Path.GetExtension(path).TrimStart('.').ToUpperInvariant(),
             _ => Path.GetExtension(path).TrimStart('.').ToUpperInvariant()
         };
-        if (string.IsNullOrWhiteSpace(format)) format = "Audio";
-        return format;
+        return string.IsNullOrWhiteSpace(format) ? "Audio file" : format + " audio file";
     }
     public static async Task<AudioMetadata> ReadAsync(string path, CancellationToken cancellationToken = default)
     {

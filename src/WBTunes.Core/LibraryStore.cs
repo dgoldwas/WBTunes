@@ -134,18 +134,26 @@ public sealed partial class LibraryStore
                 UPDATE tracks SET kind = CASE
                   WHEN kind LIKE '% · %' AND json_valid(raw_metadata) AND coalesce(json_extract(raw_metadata, '$.Kind'), '') <> '' THEN CAST(json_extract(raw_metadata, '$.Kind') AS TEXT)
                   WHEN kind LIKE '% · %' THEN substr(kind, 1, instr(kind, ' · ') - 1)
-                  WHEN lower(location) LIKE '%.flac' THEN 'FLAC'
-                  WHEN lower(location) LIKE '%.mp3' THEN 'MP3'
-                  WHEN lower(location) LIKE '%.m4a' OR lower(location) LIKE '%.aac' THEN 'AAC / M4A'
-                  WHEN lower(location) LIKE '%.wav' THEN 'WAV'
-                  WHEN lower(location) LIKE '%.aif' OR lower(location) LIKE '%.aiff' THEN 'AIFF'
-                  WHEN lower(location) LIKE '%.wma' THEN 'WMA'
-                  WHEN lower(location) LIKE '%.ogg' THEN 'Ogg'
-                  WHEN lower(location) LIKE '%.opus' THEN 'Opus'
+                  WHEN lower(location) LIKE '%.flac' THEN 'FLAC audio file'
+                  WHEN lower(location) LIKE '%.mp3' THEN 'MPEG audio file'
+                  WHEN lower(location) LIKE '%.m4a' THEN 'M4A audio file'
+                  WHEN lower(location) LIKE '%.aac' THEN 'AAC audio file'
+                  WHEN lower(location) LIKE '%.wav' THEN 'WAV audio file'
+                  WHEN lower(location) LIKE '%.aif' OR lower(location) LIKE '%.aiff' THEN 'AIFF audio file'
+                  WHEN lower(location) LIKE '%.wma' THEN 'WMA audio file'
+                  WHEN lower(location) LIKE '%.ogg' THEN 'Ogg audio file'
+                  WHEN lower(location) LIKE '%.opus' THEN 'Opus audio file'
                   ELSE kind END
                 WHERE (kind = '' AND (lower(location) LIKE '%.flac' OR lower(location) LIKE '%.mp3' OR lower(location) LIKE '%.m4a' OR lower(location) LIKE '%.aac' OR lower(location) LIKE '%.wav'
                     OR lower(location) LIKE '%.aif' OR lower(location) LIKE '%.aiff' OR lower(location) LIKE '%.wma' OR lower(location) LIKE '%.ogg' OR lower(location) LIKE '%.opus'))
                   OR (kind LIKE '% · %' AND (kind LIKE '%kHz%' OR kind LIKE '%kbps%' OR kind LIKE '%-bit%'));
+                -- Songs added before Kind used iTunes' wording. An .m4a labelled only by its filename could be AAC or Apple Lossless, so it doesn't claim either.
+                UPDATE tracks SET kind = CASE kind
+                  WHEN 'MP3' THEN 'MPEG audio file'
+                  WHEN 'Audio' THEN 'Audio file'
+                  WHEN 'AAC / M4A' THEN CASE WHEN lower(location) LIKE '%.aac' THEN 'AAC audio file' ELSE 'M4A audio file' END
+                  ELSE kind || ' audio file' END
+                WHERE kind IN ('MP3','Audio','AAC / M4A','AAC','Apple Lossless','FLAC','Ogg','Ogg Vorbis','Opus','WMA','WAV','AIFF','AIF','MP2','M4A','M4B','M4P','OGG','OPUS','APE','WV','MPC','MKA','AC3');
                 """;
             kindMigration.ExecuteNonQuery();
         }
