@@ -806,7 +806,7 @@ internal static class Program
                 if (!stage.IsOpen) throw new Exception("F11 did not open Now Playing");
                 {
                     // The stage lists the whole sequence, songs already played included, and marks where we are.
-                    var ids = Enumerable.Range(0, 5).Select(i => liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Sequence {i}", Artist = "Sequence artist", DurationMs = 60000, Location = System.IO.Path.Combine(App.DataDirectory, $"sequence-{i}.mp3") })).ToArray();
+                    var ids = Enumerable.Range(0, 5).Select(i => liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Sequence {i}", Artist = "Sequence artist", TrackNumber = i, TrackCount = i == 4 ? 0 : 12, DurationMs = 60000, Location = System.IO.Path.Combine(App.DataDirectory, $"sequence-{i}.mp3") })).ToArray();
                     windowType.GetField("queue", stageFlags)!.SetValue(window, ids.Select(id => new WBTunes.Core.QueueEntry(id, null)).ToArray());
                     windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 2);
                     var refreshStageQueue = windowType.GetMethod("RefreshNowPlayingQueue", stageFlags)!;
@@ -815,6 +815,10 @@ internal static class Program
                     if (rows.Count != 5 || stage.QueueHeading != "SONG 3 OF 5" || !rows[2].IsCurrent || rows.Count(x => x.IsCurrent) != 1) throw new Exception("Now Playing does not show the whole sequence and where we are in it: " + stage.QueueHeading);
                     for (var wait = 0; wait < 60 && rows[0].Title != "Sequence 0"; wait++) await Task.Delay(50);
                     if (rows[0].Title != "Sequence 0" || rows[4].Title != "Sequence 4" || rows[4].Duration != "1:00" || rows[0].Number != "1") throw new Exception("The sequence's rows did not fill in: " + rows[0]);
+                    if (rows[0].AlbumPosition != "" || rows[3].AlbumPosition != "3 of 12" || rows[4].AlbumPosition != "Track 4" || !rows[3].ToString().Contains("track 3 of 12")) throw new Exception($"The sequence's rows did not say where each song sits on its album: '{rows[0].AlbumPosition}', '{rows[3].AlbumPosition}', '{rows[4].AlbumPosition}'");
+                    window.UpdateLayout();
+                    var positionTexts = Descendants(stage).OfType<TextBlock>().Where(text => text.Name == "AlbumPosition").ToArray();
+                    if (!positionTexts.Any(text => text.Text == "3 of 12" && text.Visibility == Visibility.Visible) || positionTexts.Any(text => text.Text == "" && text.Visibility == Visibility.Visible)) throw new Exception("The album position is not shown under the song, or an empty one still takes up room");
                     windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 4); refreshStageQueue.Invoke(window, null);
                     if (!ReferenceEquals(stage.QueueEntries, firstRows) || !rows[4].IsCurrent || rows[2].IsCurrent || stage.QueueHeading != "SONG 5 OF 5") throw new Exception("Moving on a song should only move the marker");
                     windowType.GetField("queue", stageFlags)!.SetValue(window, Array.Empty<WBTunes.Core.QueueEntry>()); windowType.GetField("queueIndex", stageFlags)!.SetValue(window, -1); refreshStageQueue.Invoke(window, null);
