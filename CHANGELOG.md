@@ -1,5 +1,13 @@
 # Update log
 
+## 2026.11.05.01 — 2026-11-05
+
+- Renaming an album, or changing a track or disc number, now moves the audio file in your managed folder automatically.
+- Organize files now moves audio that's already inside the chosen folder instead of leaving the original behind. Audio from elsewhere is still copied, and the preview says which will happen.
+- Cancelling Organize files or moving files part way no longer leaves copies that aren't in the library.
+- Fix copying from a shared library wrongly reporting songs as already in your library when the other computer had reused their internal IDs for different songs.
+- Saving settings retries when the settings file is briefly busy.
+
 ## 2026.11.04.05 — 2026-11-04
 
 - Song Info stays open when you use the previous and next buttons, showing the new song in the same window.
