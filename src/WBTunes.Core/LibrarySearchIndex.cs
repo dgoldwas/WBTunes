@@ -9,9 +9,10 @@ public readonly record struct SearchRow(long Id, string Title, string Artist, st
 public sealed record ArtistHit(string Name, long Songs, long FirstTrackId, double Score);
 public sealed record AlbumHit(string Album, string Owner, bool Compilation, long Songs, long FirstTrackId, double Score);
 public sealed record SongHit(long Id, string Title, string Artist, string Album, string Owner, bool Compilation, long DurationMs, long Plays, double Score);
-public sealed record SearchResults(IReadOnlyList<ArtistHit> Artists, IReadOnlyList<AlbumHit> Albums, IReadOnlyList<SongHit> Songs, TimeSpan Elapsed)
+/// <summary>The best matches of each kind, and how many matched in all.</summary>
+public sealed record SearchResults(IReadOnlyList<ArtistHit> Artists, long ArtistTotal, IReadOnlyList<AlbumHit> Albums, long AlbumTotal, IReadOnlyList<SongHit> Songs, long SongTotal, TimeSpan Elapsed)
 {
-    public static readonly SearchResults Empty = new(Array.Empty<ArtistHit>(), Array.Empty<AlbumHit>(), Array.Empty<SongHit>(), TimeSpan.Zero);
+    public static readonly SearchResults Empty = new(Array.Empty<ArtistHit>(), 0, Array.Empty<AlbumHit>(), 0, Array.Empty<SongHit>(), 0, TimeSpan.Zero);
 }
 
 /// <summary>
@@ -58,23 +59,27 @@ public sealed class LibrarySearchIndex
         songs = songList.ToArray(); artists = artistMap.Values.ToArray(); albums = albumMap.Values.ToArray();
     }
 
-    public SearchResults Search(string text, int artistLimit = 3, int albumLimit = 4, int songLimit = 7)
+    public SearchResults Search(string text, int artistLimit = 5, int albumLimit = 8, int songLimit = 8)
     {
         var timer = Stopwatch.StartNew();
         var phrase = Fold(text ?? "").Trim();
         var words = phrase.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return SearchResults.Empty;
-        var artistHits = artists.Select(x => (Item: x, Score: Score(x.Key, phrase, words, x.Plays))).Where(x => x.Score > 0)
+        var artistMatches = artists.Select(x => (Item: x, Score: Score(x.Key, phrase, words, x.Plays))).Where(x => x.Score > 0).ToArray();
+        var artistHits = artistMatches
             .OrderByDescending(x => x.Score).ThenBy(x => x.Item.Name, StringComparer.OrdinalIgnoreCase).Take(artistLimit)
             .Select(x => new ArtistHit(x.Item.Name, x.Item.Songs, x.Item.FirstTrackId, x.Score)).ToArray();
-        var albumHits = albums.Select(x => (Item: x, Score: ScoreAcross(x.Key, phrase, words, x.Plays, x.OwnerKey))).Where(x => x.Score > 0)
+        var albumMatches = albums.Select(x => (Item: x, Score: ScoreAcross(x.Key, phrase, words, x.Plays, x.OwnerKey))).Where(x => x.Score > 0).ToArray();
+        var albumHits = albumMatches
             .OrderByDescending(x => x.Score).ThenBy(x => x.Item.Name, StringComparer.OrdinalIgnoreCase).Take(albumLimit)
             .Select(x => new AlbumHit(x.Item.Name, x.Item.Owner, x.Item.Compilation, x.Item.Songs, x.Item.FirstTrackId, x.Score)).ToArray();
-        return new(artistHits, albumHits, TopSongs(phrase, words, songLimit), timer.Elapsed);
+        var songHits = TopSongs(phrase, words, songLimit, out var songTotal);
+        return new(artistHits, artistMatches.Length, albumHits, albumMatches.Length, songHits, songTotal, timer.Elapsed);
     }
 
-    SongHit[] TopSongs(string phrase, string[] words, int limit)
+    SongHit[] TopSongs(string phrase, string[] words, int limit, out long total)
     {
+        long matched = 0;
         // Each thread keeps only its own best few, so a one-letter search costs no more memory than a precise one.
         var best = new ConcurrentBag<(double Score, Song Song)>();
         if (songs.Length > 0)
@@ -86,11 +91,13 @@ public sealed class LibrarySearchIndex
                     var song = songs[i];
                     var score = ScoreAcross(song.TitleKey, phrase, words, song.Plays, song.ArtistKey, song.AlbumKey);
                     if (score <= 0) continue;
+                    Interlocked.Increment(ref matched);
                     if (top.Count < limit) top.Enqueue(song, score);
                     else if (top.TryPeek(out _, out var worst) && score > worst) top.EnqueueDequeue(song, score);
                 }
                 while (top.TryDequeue(out var song, out var score)) best.Add((score, song));
             });
+        total = matched;
         return best.OrderByDescending(x => x.Score).ThenBy(x => x.Song.Title.Length).ThenBy(x => x.Song.Title, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Song.Id).Take(limit)
             .Select(x => new SongHit(x.Song.Id, x.Song.Title, x.Song.Artist, x.Song.Album, x.Song.Owner, x.Song.Compilation, x.Song.DurationMs, x.Song.Plays, x.Score)).ToArray();
     }

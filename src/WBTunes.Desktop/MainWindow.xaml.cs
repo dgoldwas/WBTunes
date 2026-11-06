@@ -2097,7 +2097,7 @@ public partial class MainWindow : Window
                 case JumpPlaylist playlist: ShowPlaylist(playlist.Id); break;
                 case ArtistHit artist when showInLibrary: await ShowInLibraryAsync("Artist", artist.Name); break;
                 case AlbumHit album when showInLibrary: await ShowInLibraryAsync("Album", album.Album); break;
-                case SongHit song when showInLibrary: await ShowInLibraryAsync("Title", song.Title); break;
+                case SongHit song when showInLibrary: await ShowInLibraryAsync("Title", song.Title, song.Id); break;
                 case ArtistHit artist:
                     await PlayQueryAsync(new TrackQuery { Artists = new() { artist.Name }, Limit = 1000000 }, new QueueEntry(artist.FirstTrackId, null), true);
                     break;
@@ -2135,13 +2135,18 @@ public partial class MainWindow : Window
         if (settings.SidebarCollapsed) SetSidebarCollapsed(false, save: true);
         target.IsSelected = true; target.BringIntoView();
     }
-    async Task ShowInLibraryAsync(string field, string text)
+    async Task ShowInLibraryAsync(string field, string text, long? selectTrack = null)
     {
         CloseNowPlaying();
         await ShowAllAudioAsync();
         SetLibraryView(false);
         SearchField.SelectedItem = SearchField.Items.OfType<ComboBoxItem>().FirstOrDefault(x => Equals(x.Tag, field)) ?? SearchField.SelectedItem;
         SearchBox.Text = text;
+        // Refreshing now rather than after the typing delay, so that the song can be selected once it is listed.
+        searchTimer.Stop(); offset = 0; SaveViewSettings();
+        await RefreshAsync();
+        if (selectTrack is not { } id || TracksGrid.Items.OfType<TrackRow>().FirstOrDefault(row => row.Track.Id == id) is not { } target) return;
+        TracksGrid.SelectedItem = target; TracksGrid.ScrollIntoView(target);
     }
     void VisualAlbums_Click(object sender, RoutedEventArgs e)
     {

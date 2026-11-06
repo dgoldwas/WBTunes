@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.06.02 — 2026-11-06
+
+- In floating search, Enter or a click now shows the artist, album or song in your library instead of playing it. A song is also selected in the list. Ctrl+Enter or Ctrl+click plays it, and an artist shuffles.
+- Floating search shows more results in each section, and a section with more ends in a "Show all" row that lists them in place, up to 100.
+
 ## 2026.11.06.01 — 2026-11-06
 
 - New floating search. Start typing in any view, or press Ctrl+K, and results appear over the app as you type: artists, albums, songs and playlists, with the strongest match first.

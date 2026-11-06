@@ -727,6 +727,34 @@ internal static class Program
                     var jumpSearchBox = (TextBox)window.FindName("SearchBox");
                     await (Task)runJump.Invoke(window, new object[] { jumpSong, true })!;
                     if (jumpSearchBox.Text != "Jump target" || ((ComboBox)window.FindName("SearchField")).SelectedItem is not ComboBoxItem { Tag: "Title" }) throw new Exception("Ctrl+Enter did not show the song in the library");
+                    if (((DataGrid)window.FindName("TracksGrid")).SelectedItem is not MainWindow.TrackRow shownRow || shownRow.Track.Id != jumpTrack) throw new Exception("Showing a song in the library did not select it");
+                    jumpSearchBox.Text = ""; ((ComboBox)window.FindName("SearchField")).SelectedIndex = 0;
+                    // Choosing a result shows it; Ctrl plays it.
+                    bool? chosenShows = null; Action<JumpItem, bool> noteChoice = (_, shows) => chosenShows = shows;
+                    overlay.Activated += noteChoice;
+                    openJump.Invoke(window, new object[] { "jump target" }); await overlay.SearchAsync();
+                    overlay.Activate(play: false);
+                    if (chosenShows != true) throw new Exception("Enter or a click should show the result in the library");
+                    await Task.Delay(300);
+                    openJump.Invoke(window, new object[] { "jump target" }); await overlay.SearchAsync();
+                    var jumpNowTitle = (TextBlock)window.FindName("NowTitle"); jumpNowTitle.Text = "";
+                    overlay.Activate(play: true);
+                    if (chosenShows != false) throw new Exception("Ctrl+Enter or Ctrl+click should play the result");
+                    overlay.Activated -= noteChoice;
+                    // That track has no audio file, so let the attempt finish before anything else uses the player.
+                    for (var wait = 0; wait < 100 && jumpNowTitle.Text != "Queue finished"; wait++) await Task.Delay(50);
+                    // A section with more results than it shows says so, and expands in place.
+                    var showAllOverlay = new JumpOverlay(_ => null);
+                    ((Grid)window.FindName("JumpHost")).Children.Add(showAllOverlay);
+                    showAllOverlay.Index = new WBTunes.Core.LibrarySearchIndex(Enumerable.Range(1, 30).Select(i => new WBTunes.Core.SearchRow(i, "Tune", "Prolific", "", $"Record {i}", false, 0, 1000)), true);
+                    showAllOverlay.Open("record"); await showAllOverlay.SearchAsync();
+                    var albumRows = showAllOverlay.Results.Count(x => x.Kind == JumpKind.Album);
+                    var showAllRow = showAllOverlay.Results.FirstOrDefault(x => x.Kind == JumpKind.ShowAll && x.Title == "Show all 30 albums") ?? throw new Exception("No way to see every album");
+                    if (albumRows != 8) throw new Exception($"Expected 8 albums at first, saw {albumRows}");
+                    var showAllPosition = showAllOverlay.Results.ToList().IndexOf(showAllRow); typeof(JumpOverlay).GetMethod("Select", stageFlags)!.Invoke(showAllOverlay, new object[] { showAllPosition });
+                    showAllOverlay.Activate(play: false); await Task.Delay(100);
+                    if (!showAllOverlay.IsOpen || showAllOverlay.Results.Count(x => x.Kind == JumpKind.Album) != 30 || showAllOverlay.Results.Any(x => x.Title == "Show all 30 albums") || showAllOverlay.SelectedItem != showAllOverlay.Results[showAllPosition]) throw new Exception("Show all did not list every album");
+                    showAllOverlay.Close(); ((Grid)window.FindName("JumpHost")).Children.Remove(showAllOverlay);
                     jumpSearchBox.Text = ""; ((ComboBox)window.FindName("SearchField")).SelectedIndex = 0;
                     // The switch is on the General tab, and Preferences keeps what it is given.
                     var jumpPrefs = (Window)Activator.CreateInstance(windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!, new object[] { window, jumpSettings, WBTunes.Audio.AudioPlayer.GetOutputDevices(), App.DataDirectory })!;

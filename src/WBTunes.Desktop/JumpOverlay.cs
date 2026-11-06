@@ -11,7 +11,7 @@ using WBTunes.Core;
 
 namespace WBTunes.Desktop;
 
-public enum JumpKind { Artist, Album, Song, Playlist }
+public enum JumpKind { Artist, Album, Song, Playlist, ShowAll }
 public sealed record JumpItem(JumpKind Kind, string Title, string Subtitle, string Detail, long? ArtworkTrackId, object Payload);
 public sealed record JumpPlaylist(long Id, string Name, string Detail);
 
@@ -22,7 +22,7 @@ public sealed record JumpPlaylist(long Id, string Name, string Detail);
 public sealed class JumpOverlay : Grid
 {
     const double RowHeight = 50, PanelMaxWidth = 860, PanelMaxHeight = 560, PreviewMinPanelWidth = 720, PreviewSide = 244, ThumbSide = 36;
-    const int ThumbCacheSize = 300, PreviewCacheSize = 30, RecentSize = 6;
+    const int ThumbCacheSize = 300, PreviewCacheSize = 30, RecentSize = 6, ExpandedLimit = 100;
     static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     readonly Func<long, byte[]?> readArtwork;
@@ -43,6 +43,8 @@ public sealed class JumpOverlay : Grid
     readonly Dictionary<long, (BitmapSource? Cover, ArtworkAmbienceResult Ambience)> previews = new();
     readonly List<Row> shown = new();
     readonly List<JumpItem> recent = new();
+    readonly HashSet<string> expanded = new();
+    int? selectAfterRender;
     IReadOnlyList<JumpPlaylist> playlists = Array.Empty<JumpPlaylist>();
     LibrarySearchIndex? index;
     int selected = -1, searchVersion, renderVersion, previewVersion;
@@ -91,12 +93,12 @@ public sealed class JumpOverlay : Grid
 
         // The search line.
         var searchLine = new DockPanel { Margin = new Thickness(22, 16, 22, 14) };
-        var glyph = new TextBlock { Text = "", FontFamily = IconFont, FontSize = 20, Foreground = accent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+        var glyph = new TextBlock { Text = "\uE721", FontFamily = IconFont, FontSize = 20, Foreground = accent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
         DockPanel.SetDock(glyph, Dock.Left); searchLine.Children.Add(glyph);
         input.Background = Brushes.Transparent; input.BorderThickness = new Thickness(0); input.FontSize = 22; input.Padding = new Thickness(0); input.Foreground = Brushes.White; input.CaretBrush = accent; input.SelectionBrush = accent;
         input.VerticalContentAlignment = VerticalAlignment.Center;
         System.Windows.Automation.AutomationProperties.SetName(input, "Jump to an artist, album, song or playlist");
-        input.TextChanged += (_, _) => _ = SearchAsync();
+        input.TextChanged += (_, _) => { expanded.Clear(); _ = SearchAsync(); };
         input.PreviewKeyDown += Input_PreviewKeyDown;
         var placeholder = NewText(22, FontWeights.Normal); placeholder.Text = "Artist, album, song or playlist"; placeholder.Foreground = Muted(0x80); placeholder.IsHitTestVisible = false; placeholder.VerticalAlignment = VerticalAlignment.Center;
         input.TextChanged += (_, _) => placeholder.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -160,6 +162,7 @@ public sealed class JumpOverlay : Grid
                 panelOffset.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-10, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             }
         }
+        expanded.Clear();
         if (input.Text == text) _ = SearchAsync();
         else input.Text = text;
         input.CaretIndex = input.Text.Length;
@@ -217,14 +220,22 @@ public sealed class JumpOverlay : Grid
         Select(step is 1 or -1 ? (selected + step + shown.Count) % shown.Count : Math.Clamp(selected + step, 0, shown.Count - 1));
     }
 
-    public void Activate(bool showInLibrary)
+    /// <summary>Choosing a result shows it in the library; holding Ctrl plays it instead.</summary>
+    public void Activate(bool play)
     {
         if (SelectedItem is not { } item) return;
+        if (item is { Kind: JumpKind.ShowAll, Payload: string section })
+        {
+            // The highlight lands on the first newly revealed result, where the row that was chosen used to be.
+            expanded.Add(section); selectAfterRender = selected;
+            _ = SearchAsync();
+            return;
+        }
         recent.RemoveAll(x => x.Kind == item.Kind && x.Title == item.Title && x.Subtitle == item.Subtitle);
         recent.Insert(0, item);
         if (recent.Count > RecentSize) recent.RemoveRange(RecentSize, recent.Count - RecentSize);
         Close();
-        Activated?.Invoke(item, showInLibrary);
+        Activated?.Invoke(item, !play);
     }
 
     /// <summary>The search runs off the UI thread so that typing never waits for it. Awaitable for checks.</summary>
@@ -233,7 +244,9 @@ public sealed class JumpOverlay : Grid
         var version = ++searchVersion; var text = input.Text; var library = index;
         if (text.Trim().Length == 0) { RenderIdle(); return; }
         if (library == null) { Render(Array.Empty<(string, JumpItem[])>(), text, "Getting your library ready…", ""); return; }
-        var found = await Task.Run(() => library.Search(text));
+        int Limit(string section, int usual) => expanded.Contains(section) ? ExpandedLimit : usual;
+        int artistLimit = Limit("ARTISTS", 5), albumLimit = Limit("ALBUMS", 8), songLimit = Limit("SONGS", 8);
+        var found = await Task.Run(() => library.Search(text, artistLimit, albumLimit, songLimit));
         if (version != searchVersion || !IsOpen) return;
         var sections = BuildSections(found, MatchingPlaylists(text));
         Render(sections, text, sections.Length == 0 ? $"Nothing in your library matches “{text.Trim()}”." : "", $"Searched {library.SongCount:N0} songs in {Math.Max(1, found.Elapsed.TotalMilliseconds):N0} ms");
@@ -242,7 +255,7 @@ public sealed class JumpOverlay : Grid
     void RenderIdle()
     {
         var sections = recent.Count == 0 ? Array.Empty<(string, JumpItem[])>() : new[] { ("RECENT", recent.ToArray()) };
-        Render(sections, "", recent.Count == 0 ? "Start typing. Results appear as you go, and Enter plays the one that's highlighted." : "", index == null ? "" : $"{index.SongCount:N0} songs ready");
+        Render(sections, "", recent.Count == 0 ? "Start typing. Results appear as you go, and Enter shows the highlighted one in your library." : "", index == null ? "" : $"{index.SongCount:N0} songs ready");
     }
 
     JumpItem[] MatchingPlaylists(string text)
@@ -253,18 +266,27 @@ public sealed class JumpOverlay : Grid
             .Select(p => new JumpItem(JumpKind.Playlist, p.Name, p.Detail, "", null, p)).ToArray();
     }
 
-    /// <summary>The section holding the strongest match comes first, so its top row is what Enter plays.</summary>
+    /// <summary>The section holding the strongest match comes first, so its top row is what Enter chooses.</summary>
     static (string Heading, JumpItem[] Items)[] BuildSections(SearchResults found, JumpItem[] playlistItems)
     {
         static string Songs(long count) => count == 1 ? "1 song" : $"{count:N0} songs";
         var artists = found.Artists.Select(x => new JumpItem(JumpKind.Artist, x.Name, Songs(x.Songs), "Artist", x.FirstTrackId, x)).ToArray();
         var albums = found.Albums.Select(x => new JumpItem(JumpKind.Album, x.Album, x.Owner, Songs(x.Songs), x.FirstTrackId, x)).ToArray();
+        static JumpItem[] WithShowAll(JumpItem[] items, long total, string section, string noun)
+        {
+            if (total <= items.Length) return items;
+            var label = total <= ExpandedLimit ? $"Show all {total:N0} {noun}" : items.Length >= ExpandedLimit ? "" : $"Show {ExpandedLimit:N0} of {total:N0} {noun}";
+            var more = items.Length >= ExpandedLimit
+                ? new JumpItem(JumpKind.ShowAll, $"First {ExpandedLimit:N0} of {total:N0} {noun}", "Type more to narrow these down", "", null, "")
+                : new JumpItem(JumpKind.ShowAll, label, "", "", null, section);
+            return items.Append(more).ToArray();
+        }
         var songs = found.Songs.Select(x => new JumpItem(JumpKind.Song, x.Title, x.Artist, string.Join("  ·  ", new[] { x.Album, x.DurationMs > 0 ? NowPlayingStage.FormatTime(TimeSpan.FromMilliseconds(x.DurationMs)) : "" }.Where(part => part.Length > 0)), x.Id, x)).ToArray();
         return new (string Heading, JumpItem[] Items, double Best)[]
         {
-            ("ARTISTS", artists, found.Artists.Select(x => x.Score).DefaultIfEmpty().Max()),
-            ("ALBUMS", albums, found.Albums.Select(x => x.Score).DefaultIfEmpty().Max()),
-            ("SONGS", songs, found.Songs.Select(x => x.Score).DefaultIfEmpty().Max()),
+            ("ARTISTS", WithShowAll(artists, found.ArtistTotal, "ARTISTS", "artists"), found.Artists.Select(x => x.Score).DefaultIfEmpty().Max()),
+            ("ALBUMS", WithShowAll(albums, found.AlbumTotal, "ALBUMS", "albums"), found.Albums.Select(x => x.Score).DefaultIfEmpty().Max()),
+            ("SONGS", WithShowAll(songs, found.SongTotal, "SONGS", "songs"), found.Songs.Select(x => x.Score).DefaultIfEmpty().Max()),
             ("PLAYLISTS", playlistItems, playlistItems.Length > 0 ? 450 : 0)
         }.Where(x => x.Items.Length > 0).OrderByDescending(x => x.Best).Select(x => (x.Heading, x.Items)).ToArray();
     }
@@ -279,11 +301,12 @@ public sealed class JumpOverlay : Grid
             rows.Children.Add(label);
             foreach (var item in items) { var row = BuildRow(item, query, shown.Count); shown.Add(row); rows.Children.Add(row.Chrome); }
         }
-        rowScroller.ScrollToTop();
+        var keepPlace = selectAfterRender; selectAfterRender = null;
+        if (keepPlace == null) rowScroller.ScrollToTop();
         message.Text = note; message.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         stat.Text = statText;
         ShowPreviewPane();
-        if (shown.Count > 0) Select(0);
+        if (shown.Count > 0) Select(Math.Clamp(keepPlace ?? 0, 0, shown.Count - 1));
         else { hints.Text = "Esc  Close"; previewTitle.Text = previewSubtitle.Text = previewDetail.Text = previewGlyph.Text = ""; previewTimer.Stop(); _ = ShowPreviewAsync(null); }
     }
 
@@ -328,7 +351,7 @@ public sealed class JumpOverlay : Grid
         return new Row(item, chrome, marker);
     }
 
-    static string Glyph(JumpKind kind) => kind switch { JumpKind.Artist => "", JumpKind.Album => "", JumpKind.Playlist => "", _ => "" };
+    static string Glyph(JumpKind kind) => kind switch { JumpKind.Artist => "\uE77B", JumpKind.Album => "\uE93C", JumpKind.Playlist => "\uE8FD", JumpKind.ShowAll => "\uE712", _ => "\uEC4F" };
 
     /// <summary>Marks the typed words in a result, which is how the eye finds why it matched.</summary>
     void AddHighlighted(TextBlock target, string text, string query)
@@ -361,8 +384,9 @@ public sealed class JumpOverlay : Grid
         hints.Text = item.Kind switch
         {
             JumpKind.Playlist => "↵  Open   ·   Esc  Close",
-            JumpKind.Artist => "↵  Shuffle   ·   Ctrl+↵  Show in library   ·   Esc  Close",
-            _ => "↵  Play   ·   Ctrl+↵  Show in library   ·   Esc  Close"
+            JumpKind.ShowAll => item.Payload is string { Length: > 0 } ? "↵  Show all   ·   Esc  Close" : "Esc  Close",
+            JumpKind.Artist => "↵  Show in library   ·   Ctrl+↵  Shuffle   ·   Esc  Close",
+            _ => "↵  Show in library   ·   Ctrl+↵  Play   ·   Esc  Close"
         };
         System.Windows.Automation.AutomationProperties.SetHelpText(input, $"{item.Kind}: {item.Title}, {item.Subtitle}");
         previewTitle.Text = item.Title; previewSubtitle.Text = item.Subtitle; previewDetail.Text = item.Detail;

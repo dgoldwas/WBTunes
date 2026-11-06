@@ -590,7 +590,11 @@ try
     Check(groupedAlbum.Songs == 2 && groupedAlbum.Owner == "Compilations" && groupedAlbum.Compilation, "Jump: compilations group into one album");
     Check(new LibrarySearchIndex(searchRows, groupCompilations: false).Search("summer hits").Albums.Count == 2, "Jump: compilation grouping follows the setting");
     Check(searchIndex.Search("buck").Albums.Count == 0 && searchIndex.Search("buck").Songs.Single().Album == "", "Jump: a song with no album is not an album");
-    Check(searchIndex.Search("t", songLimit: 2).Songs.Count == 2, "Jump: results stop at the limit");
+    var limited = searchIndex.Search("t", songLimit: 2);
+    Check(limited.Songs.Count == 2 && limited.SongTotal > 2, "Jump: results stop at the limit but count every match");
+    var manyAlbums = new LibrarySearchIndex(Enumerable.Range(1, 30).Select(i => new SearchRow(i, "Song", "Prolific", "", $"Album {i}", false, 0, 1000)), true).Search("prolific");
+    Check(manyAlbums.Albums.Count == 8 && manyAlbums.AlbumTotal == 30, "Jump: an artist's albums beyond the first few are counted");
+    Check(new LibrarySearchIndex(Enumerable.Range(1, 30).Select(i => new SearchRow(i, "Song", "Prolific", "", $"Album {i}", false, 0, 1000)), true).Search("prolific", albumLimit: 100).Albums.Count == 30, "Jump: every album can be listed");
     Check(new LibrarySearchIndex(Array.Empty<SearchRow>(), true).Search("x").Songs.Count == 0, "Jump: an empty library is searchable");
     var searchStore = new LibraryStore(Path.Combine(folder, "jump-search.db"));
     var searchId = searchStore.AddTrack(new Track { Title = "Indexed", Artist = "Index Artist", Album = "Index Album", Location = Path.Combine(folder, "indexed.mp3"), DurationMs = 1234 });
