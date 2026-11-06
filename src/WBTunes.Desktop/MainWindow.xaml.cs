@@ -1685,7 +1685,7 @@ public partial class MainWindow : Window
         var previousTitles = tracks.ToDictionary(track => track.Id, track => track.Title);
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return true;
         async Task WriteDetails() { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); }
-        var organize = changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Compilation" });
+        var organize = changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Album", "TrackNumber", "DiscNumber", "Compilation" });
         async Task RenameFiles()
         {
             var problems = await Task.Run(() => tracks.Where(track => store.GetTrack(track.Id)?.Title == track.Title).Select(track => ManagedFileRename.Apply(store, settings.MediaRoot, track, previousTitles[track.Id], Path.Combine(App.DataDirectory, "journals"))).OfType<string>().ToArray());
@@ -1710,26 +1710,21 @@ public partial class MainWindow : Window
     }
     async Task AutoOrganizeEditedTracksAsync(IReadOnlyList<Track> tracks)
     {
+        if (string.IsNullOrWhiteSpace(settings.MediaRoot)) return;
         var root = Path.GetFullPath(settings.MediaRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var managed = tracks.Where(track => { var relative = Path.GetRelativePath(root, Path.GetFullPath(track.Location)); return relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative); }).ToArray();
+        // Stepping through Song Info can edit the same song more than once before this runs.
+        var managed = tracks.GroupBy(track => track.Id).Select(same => same.Last()).Where(track => ManagedImportMove.IsInside(root, Path.GetFullPath(track.Location))).ToArray();
         if (managed.Length == 0) return;
         try
         {
-            await RunJob("Organizing updated artist folders…", async () =>
+            await RunJob("Moving audio files…", async () =>
             {
-                var plan = await Task.Run(() => new FileOrganizer().Preview(managed.Select(ToOrganize), root), JobToken);
-                var locations = await new FileOrganizer().ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken);
-                foreach (var track in managed)
-                {
-                    var oldPath = track.Location; var newPath = locations[track.Id];
-                    if (string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase)) continue;
-                    track.Location = newPath; await Task.Run(() => store.SaveTrack(track));
-                    try { File.Delete(oldPath); EmptyManagedFolders.RemoveForDeletedFile(root, oldPath); }
-                    catch (Exception ex) { ShowNotice($"{track.Title} was organized, but the old file remains at {oldPath}: {ex.Message}", warning: true); }
-                }
+                var token = JobToken; var journals = Path.Combine(App.DataDirectory, "journals");
+                var problems = await Task.Run(() => ManagedOrganize.ApplyAsync(store, managed, new FileOrganizer().Preview(managed.Select(ToOrganize), root), root, journals, token), token);
+                if (problems.Count > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
             });
         }
-        catch (Exception ex) { ShowNotice($"Artist metadata was saved, but automatic file organization could not finish: {ex.Message}", warning: true); }
+        catch (Exception ex) { ShowNotice($"Your changes were saved, but the audio files couldn't all be moved: {ex.Message}", warning: true); }
     }
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
     void SetPlayerArtwork(byte[]? bytes)
@@ -1815,9 +1810,17 @@ public partial class MainWindow : Window
             var org = new FileOrganizer();
             var plan = org.Preview(tracks.Select(ToOrganize), d.FolderName);
             var preview = string.Join("\n", plan.Take(8).Select(p => $"{Path.GetFileName(p.Source)}\n  → {p.Destination}"));
-            if (MessageBox.Show(this, $"Copy {plan.Count} selected files into organized album folders?\n\n{preview}\n\nOriginals are retained. WBTunes will use the verified copies.", "Organize files — preview", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
+            var moving = plan.Count(p => !p.AlreadyOrganized && ManagedImportMove.IsInside(d.FolderName, p.Source)); var copying = plan.Count(p => !p.AlreadyOrganized) - moving;
+            var effect = string.Join(" ", new[] { moving > 0 ? $"{moving:N0} already in this folder will be moved." : "", copying > 0 ? $"{copying:N0} from elsewhere will be copied, keeping the originals." : "", moving + copying < plan.Count ? $"{plan.Count - moving - copying:N0} already in place will stay." : "" }.Where(text => text.Length > 0));
+            if (MessageBox.Show(this, $"Organize {plan.Count:N0} selected files into album folders?\n\n{preview}\n\n{effect}", "Organize files — preview", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
                 return;
-            await RunJob("Copying and verifying audio…", async () => { var paths = await org.ApplyAsync(plan, Path.Combine(App.DataDirectory, "journals"), JobToken); await Task.Run(() => { foreach (var track in tracks) if (paths.TryGetValue(track.Id, out var path)) { if (string.IsNullOrWhiteSpace(track.SourceLocation)) track.SourceLocation = track.Location; track.Location = path; store.SaveTrack(track); } }); settings.MediaRoot = d.FolderName; SaveSettings(); });
+            await RunJob("Organizing and verifying audio…", async () =>
+            {
+                var token = JobToken; var journals = Path.Combine(App.DataDirectory, "journals");
+                var problems = await Task.Run(() => ManagedOrganize.ApplyAsync(store, tracks, plan, d.FolderName, journals, token), token);
+                if (problems.Count > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
+                settings.MediaRoot = d.FolderName; SaveSettings();
+            });
         }
         catch (Exception ex) { Report(ex); }
     }

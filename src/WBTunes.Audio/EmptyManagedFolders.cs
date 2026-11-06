@@ -14,9 +14,9 @@ public static class ManagedImportMove
         store.ForgetMovedSource(source, destination);
         if (store.HasTrackAtLocation(source)) return null;
         try { File.Delete(source); EmptyManagedFolders.RemoveForDeletedFile(managedRoot, source); return null; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"{Path.GetFileName(source)} was imported, but the original remains at {source}: {ex.Message}"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"{Path.GetFileName(source)} is in its new place, but the original remains at {source}: {ex.Message}"; }
     }
-    internal static bool IsInside(string managedRoot, string path)
+    public static bool IsInside(string managedRoot, string path)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managedRoot));
         if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
@@ -24,6 +24,28 @@ public static class ManagedImportMove
         for (var directory = Path.GetDirectoryName(path); directory != null && !string.Equals(directory, root, StringComparison.OrdinalIgnoreCase); directory = Path.GetDirectoryName(directory))
             if (Directory.Exists(directory) && (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return false;
         return true;
+    }
+}
+
+/// <summary>Puts tracks in their organized places: files inside the root are moved, and files outside it are copied and left where they are.</summary>
+public static class ManagedOrganize
+{
+    /// <summary>Works one track at a time so that stopping part way leaves every finished track complete. Returns problems to report; an original is only removed once its verified copy is in the library and no other track uses it.</summary>
+    public static async Task<IReadOnlyList<string>> ApplyAsync(LibraryStore store, IReadOnlyCollection<Track> tracks, IReadOnlyList<OrganizeItem> plan, string root, string journalDirectory, CancellationToken cancellationToken = default)
+    {
+        var problems = new List<string>(); var organizer = new FileOrganizer(); var byId = tracks.ToDictionary(track => track.Id);
+        foreach (var item in plan)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (item.AlreadyOrganized) continue;
+            await organizer.ApplyAsync(new[] { item }, journalDirectory, cancellationToken).ConfigureAwait(false);
+            var track = byId[item.TrackId];
+            if (string.IsNullOrWhiteSpace(track.SourceLocation)) track.SourceLocation = item.Source;
+            if (ManagedImportMove.IsInside(root, item.Source) && string.Equals(track.SourceLocation, item.Source, StringComparison.OrdinalIgnoreCase)) track.SourceLocation = item.Destination;
+            track.Location = item.Destination; store.SaveTrack(track);
+            if (ManagedImportMove.Complete(store, root, item.Source, item.Destination) is { } problem) problems.Add(problem);
+        }
+        return problems;
     }
 }
 
