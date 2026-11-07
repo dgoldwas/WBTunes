@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.07.01 — 2026-11-07
+
+- Songs you drag to a new place in a playlist, or move up or down, stay selected afterwards, so you can keep moving them.
+- If WBTunes can't save your settings because the settings file is in use or can't be written, a warning now stays at the top of the window until a later save works. Closing WBTunes offers to try again or to close without saving your latest settings.
+
 ## 2026.11.06.06 — 2026-11-06
 
 - The Kind column now uses the same wording for every song, so "AAC audio file" no longer appears alongside "AAC". Songs added directly to WBTunes now use iTunes' wording, and songs already in your library are updated the next time it opens. The Kind filter and sorting treat them as the same format.

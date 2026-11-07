@@ -1301,9 +1301,10 @@ public sealed partial class LibraryStore
         cmd.CommandText = "UPDATE playlists SET parent_persistent_id=$parent,locally_edited=1 WHERE id=$id";
         cmd.Parameters.AddWithValue("$parent", folderId.HasValue ? target.Persistent : ""); cmd.Parameters.AddWithValue("$id", playlistId); cmd.ExecuteNonQuery(); tx.Commit();
     }
-    public void ReorderPlaylistItems(long playlistId, IReadOnlyCollection<long> positions, long targetPosition, bool after)
+    /// <summary>Moves the given occurrences next to the target and returns their new positions, in playlist order.</summary>
+    public long[] ReorderPlaylistItems(long playlistId, IReadOnlyCollection<long> positions, long targetPosition, bool after)
     {
-        if (positions.Count == 0) return;
+        if (positions.Count == 0) return Array.Empty<long>();
         using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
         cmd.CommandText = "SELECT is_folder OR is_smart FROM playlists WHERE id=$p"; cmd.Parameters.AddWithValue("$p", playlistId);
         if (cmd.ExecuteScalar() is not long valid || valid != 0) throw new InvalidOperationException("Choose a regular playlist.");
@@ -1311,7 +1312,7 @@ public sealed partial class LibraryStore
         var all = new List<(long Position, long TrackId)>(); using (var reader = cmd.ExecuteReader()) while (reader.Read()) all.Add((reader.GetInt64(0), reader.GetInt64(1)));
         var selected = positions.ToHashSet(); var moved = all.Where(x => selected.Contains(x.Position)).ToList();
         if (moved.Count != selected.Count || !all.Any(x => x.Position == targetPosition)) throw new InvalidOperationException("Playlist order changed; refresh and try again.");
-        if (selected.Contains(targetPosition)) { tx.Commit(); return; }
+        if (selected.Contains(targetPosition)) { tx.Commit(); return moved.Select(x => x.Position).ToArray(); }
         all.RemoveAll(x => selected.Contains(x.Position));
         var insertion = all.FindIndex(x => x.Position == targetPosition) + (after ? 1 : 0);
         all.InsertRange(insertion, moved);
@@ -1320,6 +1321,7 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$position", 0L); cmd.Parameters.AddWithValue("$track", 0L); cmd.Prepare();
         for (var index = 0; index < all.Count; index++) { cmd.Parameters["$position"].Value = index; cmd.Parameters["$track"].Value = all[index].TrackId; cmd.ExecuteNonQuery(); }
         cmd.Parameters.Clear(); cmd.CommandText = "UPDATE playlists SET locally_edited=1 WHERE id=$p"; cmd.Parameters.AddWithValue("$p", playlistId); cmd.ExecuteNonQuery(); tx.Commit();
+        return Enumerable.Range(insertion, moved.Count).Select(index => (long)index).ToArray();
     }
     public void AddToPlaylist(long playlistId, IEnumerable<long> trackIds)
     {
@@ -1398,10 +1400,11 @@ public sealed partial class LibraryStore
         """;
         cmd.ExecuteNonQuery();
     }
-    public void MovePlaylistItem(long playlistId, long position, int delta)
+    /// <summary>Swaps the occurrence with its neighbor and returns the occurrence's new position.</summary>
+    public long MovePlaylistItem(long playlistId, long position, int delta)
     {
         if (delta == 0)
-            return;
+            return position;
         using var c = Open();
         using var tx = c.BeginTransaction();
         using var cmd = c.CreateCommand();
@@ -1418,7 +1421,7 @@ public sealed partial class LibraryStore
         if (cmd.ExecuteScalar() is not long neighbor)
         {
             tx.Commit();
-            return;
+            return position;
         }
         cmd.Parameters.AddWithValue("$neighbor", neighbor);
         cmd.CommandText = """
@@ -1429,6 +1432,7 @@ public sealed partial class LibraryStore
         """;
         cmd.ExecuteNonQuery();
         tx.Commit();
+        return neighbor;
     }
     public void DeletePlaylist(long playlistId)
     {

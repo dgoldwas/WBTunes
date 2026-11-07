@@ -400,13 +400,13 @@ try
     var dragOrder = store.CreatePlaylist("Drag order");
     var otherTrack = store.QueryTracks(new() { SearchField = "Title", Search = "100%" }).Single();
     store.AddToPlaylist(dragOrder, new[] { track.Id, otherTrack.Id, track.Id, otherTrack.Id });
-    store.ReorderPlaylistItems(dragOrder, new long[] { 0, 2 }, 3, true);
+    Check(store.ReorderPlaylistItems(dragOrder, new long[] { 0, 2 }, 3, true).SequenceEqual(new long[] { 2, 3 }), "Drag reordering reports where the moved occurrences landed");
     Check(store.QueryTracks(new() { PlaylistId = dragOrder, SortBy = "PlaylistOrder" }).Select(x => x.Id).SequenceEqual(new[] { otherTrack.Id, otherTrack.Id, track.Id, track.Id }), "Drag reordering preserves selected duplicate occurrences and relative order");
-    store.ReorderPlaylistItems(dragOrder, new long[] { 2 }, 0, false);
+    Check(store.ReorderPlaylistItems(dragOrder, new long[] { 2 }, 0, false).SequenceEqual(new long[] { 0 }), "Dropping before an occurrence reports the new position");
     Check(store.QueryTracks(new() { PlaylistId = dragOrder, SortBy = "PlaylistOrder" }).Select(x => x.Id).SequenceEqual(new[] { track.Id, otherTrack.Id, otherTrack.Id, track.Id }), "Playlist occurrences can be dropped before another occurrence");
     var reorder = store.CreatePlaylist("Reorder");
     store.AddToPlaylist(reorder, new[] { track.Id, items[0].Id, track.Id });
-    store.MovePlaylistItem(reorder, 2, -1);
+    Check(store.MovePlaylistItem(reorder, 2, -1) == 1, "Moving a playlist occurrence reports its new position");
     Check(store.QueryTracks(new()
     {
         PlaylistId = reorder,

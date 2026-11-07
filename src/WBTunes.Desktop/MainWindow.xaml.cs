@@ -107,6 +107,7 @@ public partial class MainWindow : Window
     readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
     string viewSummary = "Your library starts here";
+    HashSet<long>? reselectPlaylistPositions;
     void ShowNotice(string message, bool warning = false)
     {
         Notice.Text = message;
@@ -383,11 +384,13 @@ public partial class MainWindow : Window
             var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
             // Changing the selection would end an edit that started while this refresh was running, so leave the list alone until it ends.
             if (inlineEditing) { inlineEditsPending = true; return; }
+            // A reorder renumbers the playlist, so the moved tracks are found again by their new positions.
+            var movedPositions = reselectPlaylistPositions; reselectPlaylistPositions = null;
             TracksGrid.SelectedItems.Clear();
             TracksGrid.ItemsSource = rows;
             UpdateSortControls();
             foreach (var row in rows)
-                if (selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
+                if (movedPositions != null ? row.Track.PlaylistPosition is long moved && movedPositions.Contains(moved) : selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
             ApplyGrouping();
             viewSummary = $"{total:N0} {(total == 1 ? "track" : "tracks")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)} · {playlists.Count(p => !p.IsFolder):N0} playlists";
             UpdateSummary();
@@ -1229,7 +1232,9 @@ public partial class MainWindow : Window
         var t = Selection().FirstOrDefault();
         if (t?.PlaylistPosition is not long position)
             return;
-        await Task.Run(() => store.MovePlaylistItem(playlistId.Value, position, delta));
+        var list = playlistId.Value;
+        var moved = await Task.Run(() => store.MovePlaylistItem(list, position, delta));
+        reselectPlaylistPositions = new() { moved };
         sortBy = "PlaylistOrder";
         sortTerms.Clear(); sortTerms.Add(new SortTerm("PlaylistOrder")); desc = false; UpdateSortControls();
         RememberViewSort(); SaveSettings();
@@ -1501,7 +1506,7 @@ public partial class MainWindow : Window
         if (e.Data.GetData("WBTunesPlaylistOccurrences") is not PlaylistDrag drag || drag.PlaylistId != playlistId || sortBy != "PlaylistOrder" || desc || sortTerms.Count > 1) return;
         if (FindParent<DataGridRow>(e.OriginalSource as DependencyObject) is not DataGridRow row || row.Item is not TrackRow target || target.Track.PlaylistPosition is not long position) return;
         var after = e.GetPosition(row).Y > row.ActualHeight / 2;
-        try { await Task.Run(() => store.ReorderPlaylistItems(drag.PlaylistId, drag.Positions, position, after)); await RefreshAsync(); }
+        try { var moved = await Task.Run(() => store.ReorderPlaylistItems(drag.PlaylistId, drag.Positions, position, after)); reselectPlaylistPositions = moved.ToHashSet(); await RefreshAsync(); }
         catch (Exception ex) { Report(ex); }
         e.Handled = true;
     }
@@ -1966,16 +1971,34 @@ public partial class MainWindow : Window
         ApplyFloatingSearch();
         SaveSettings();
     }
-    void SaveSettings()
+    bool SaveSettings()
     {
         settings.Volume = (float)VolumeBar.Value;
         if (SidebarColumn.ActualWidth >= 180) settings.SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 420);
         settings.WindowWidth = WindowState == WindowState.Normal ? Width : RestoreBounds.Width;
         settings.WindowHeight = WindowState == WindowState.Normal ? Height : RestoreBounds.Height;
         settings.Columns = TracksGrid.Columns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
-        if (!TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
-            Status.Text = "Settings could not be saved just now; WBTunes will try again at the next change.";
+        if (TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
+        {
+            // The warning stays up until a later save succeeds or the user dismisses it.
+            if (NoticeBox.Visibility == Visibility.Visible && Notice.Text == SettingsSaveWarning) NoticeBox.Visibility = Visibility.Collapsed;
+            return true;
+        }
+        Status.Text = SettingsSaveWarning;
+        ShowNotice(SettingsSaveWarning, warning: true);
+        return false;
     }
+    const string SettingsSaveWarning = "Your settings couldn't be saved because the settings file is in use or can't be written. WBTunes will try again at the next change.";
+    // Keeps offering to retry the final save until it works or the user chooses to close without it. Returns whether the settings were saved.
+    static bool FinishSettingsSave(Func<bool> trySave, Func<bool> askToRetry)
+    {
+        while (!trySave())
+            if (!askToRetry()) return false;
+        return true;
+    }
+    bool AskToRetrySettingsSave() => MessageBox.Show(this,
+        $"WBTunes couldn't save your settings because the settings file is in use by another program or can't be written:\n{SettingsPath}\n\nClose any program that may be using it, then choose Yes to try again. Choose No to close WBTunes without saving your latest settings.",
+        "Settings not saved", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.Yes) == MessageBoxResult.Yes;
     // Antivirus and search indexers can briefly hold these files open, so a busy file gets a few short retries rather than an error.
     static bool TryWriteSettingsFile(string path, string json)
     {
@@ -2020,13 +2043,13 @@ public partial class MainWindow : Window
         if (SelectedArtworkPanel != null && SidebarRoot != null && SidebarContent != null && SidebarRoot.ActualWidth > 0)
             SelectedArtworkPanel.Height = Math.Min(Math.Min(260, Math.Max(0, SidebarRoot.ActualWidth - 32)), Math.Max(0, SidebarContent.ActualHeight - 130));
     }
-    void SaveViewSettings()
+    bool SaveViewSettings()
     {
         settings.SearchText = SearchBox.Text;
         settings.BrowserSelections ??= new();
         foreach (var pair in facetLists) settings.BrowserSelections[pair.Key] = SelectedValues(pair.Value);
         RememberViewSort();
-        SaveSettings();
+        return SaveSettings();
     }
     void Reveal_Click(object sender, RoutedEventArgs e)
     {
@@ -2686,7 +2709,7 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } SaveViewSettings(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");

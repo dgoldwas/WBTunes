@@ -494,6 +494,44 @@ internal static class Program
                 if (savedWhileHeld || System.IO.File.ReadAllText(busySettings) != "new") throw new Exception("A settings file that stayed busy was not reported or was damaged");
                 if (!(bool)writeSettings.Invoke(null, new object[] { busySettings, "later" })! || System.IO.File.ReadAllText(busySettings) != "later") throw new Exception("Settings did not save once the file was free");
                 Console.WriteLine("PASS Settings retry when the file is busy and never raise an error");
+                var finishSettings = windowType.GetMethod("FinishSettingsSave", BindingFlags.NonPublic | BindingFlags.Static)!;
+                bool Finish(Queue<bool> saves, Queue<bool> answers, out int asked)
+                {
+                    var count = 0;
+                    var saved = (bool)finishSettings.Invoke(null, new object[] { new Func<bool>(() => saves.Dequeue()), new Func<bool>(() => { count++; return answers.Dequeue(); }) })!;
+                    asked = count; return saved;
+                }
+                if (!Finish(new(new[] { true }), new(), out var askedNone) || askedNone != 0) throw new Exception("A successful final settings save asked the user anything");
+                if (!Finish(new(new[] { false, false, true }), new(new[] { true, true }), out var askedTwice) || askedTwice != 2) throw new Exception("Retrying the final settings save did not try again until it worked");
+                if (Finish(new(new[] { false }), new(new[] { false }), out var askedOnce) || askedOnce != 1) throw new Exception("Choosing to close without saving settings did not stop retrying");
+                var saveSettings = windowType.GetMethod("SaveSettings", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var noticeBox = (Border)window.FindName("NoticeBox"); var noticeText = (TextBlock)window.FindName("Notice"); var statusText = (TextBlock)window.FindName("Status");
+                var settingsFile = System.IO.Path.Combine(App.DataDirectory, "settings.json");
+                bool savedLocked; using (new System.IO.FileStream(settingsFile, System.IO.FileMode.OpenOrCreate, System.IO.FileAccess.Read, System.IO.FileShare.None)) savedLocked = (bool)saveSettings.Invoke(window, null)!;
+                statusText.Text = "Ready";
+                if (savedLocked || noticeBox.Visibility != Visibility.Visible || !noticeText.Text.Contains("settings couldn't be saved")) throw new Exception("A failed settings save was not shown as a lasting warning");
+                if (!(bool)saveSettings.Invoke(window, null)! || noticeBox.Visibility == Visibility.Visible) throw new Exception("The settings warning stayed after the settings saved");
+                Console.WriteLine("PASS A failed settings save stays visible until it saves, and closing offers to retry or close without saving");
+                var dragList = liveStore.CreatePlaylist("UI Drag order");
+                var dragIds = liveStore.QueryTracks(new TrackQuery { Limit = 4 }).Select(t => t.Id).ToArray();
+                if (dragIds.Length != 4) throw new Exception("The drag reorder check needs four tracks");
+                liveStore.AddToPlaylist(dragList, dragIds);
+                await (Task)reload.Invoke(window, null)!;
+                Node(dragList).IsSelected = true; await Task.Delay(400);
+                var dragTerms = (List<SortTerm>)termsField.GetValue(window)!; dragTerms.Clear(); dragTerms.Add(new SortTerm("PlaylistOrder")); sortField.SetValue(window, "PlaylistOrder"); directionField.SetValue(window, false);
+                await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                grid.SelectedItems.Clear(); grid.SelectedItems.Add(grid.Items[0]); grid.SelectedItems.Add(grid.Items[1]); grid.UpdateLayout();
+                var dropRow = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(3);
+                var occurrenceType = windowType.GetNestedType("PlaylistDrag", BindingFlags.NonPublic)!;
+                var reorderData = new DataObject(); reorderData.SetData("WBTunesPlaylistOccurrences", Activator.CreateInstance(occurrenceType, dragList, new long[] { 0, 1 })!);
+                var reorderDrop = (DragEventArgs)dragConstructor.Invoke(new object[] { reorderData, DragDropKeyStates.LeftMouseButton, DragDropEffects.Move, dropRow, new Point(0, dropRow.ActualHeight - 1) });
+                reorderDrop.RoutedEvent = DragDrop.DropEvent; reorderDrop.Source = dropRow;
+                windowType.GetMethod("Tracks_Drop", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { grid, reorderDrop }); await Task.Delay(600);
+                var reordered = grid.Items.Cast<MainWindow.TrackRow>().Select(r => r.Track.Id).ToArray();
+                var stillSelected = grid.SelectedItems.Cast<MainWindow.TrackRow>().Select(r => (r.Track.Id, r.Track.PlaylistPosition)).OrderBy(x => x.PlaylistPosition).ToArray();
+                if (!reordered.SequenceEqual(new[] { dragIds[2], dragIds[3], dragIds[0], dragIds[1] })) throw new Exception("Dragging two playlist tracks did not move them");
+                if (!stillSelected.SequenceEqual(new (long, long?)[] { (dragIds[0], 2), (dragIds[1], 3) })) throw new Exception($"Dragged tracks were not still selected after the move: {string.Join(", ", stillSelected)}");
+                Console.WriteLine("PASS Tracks dragged to a new place in a playlist stay selected");
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;
