@@ -108,6 +108,7 @@ public partial class MainWindow : Window
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
     string viewSummary = "Your library starts here";
     HashSet<long>? reselectPlaylistPositions;
+    AlbumArtLoader albumArt = null!; long? markedPlayingTrack;
     void ShowNotice(string message, bool warning = false)
     {
         Notice.Text = message;
@@ -141,6 +142,8 @@ public partial class MainWindow : Window
             if (!column.IsReadOnly && column is DataGridTextColumn text) text.EditingElementStyle = (Style)FindResource("InlineTrackEditor");
         }
         SourceInitialized += (_, _) => UpdateTitleBarTheme();
+        albumArt = new AlbumArtLoader(Dispatcher, () => VisualTreeHelper.GetDpi(TracksGrid).DpiScaleX, lifetime.Token);
+        AlbumArtworkMenu.IsChecked = settings.AlbumArtworkInSongList;
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
@@ -159,6 +162,7 @@ public partial class MainWindow : Window
         UpdateSearchPlaceholder();
         RebuildFacets();
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
+        playerTimer.Tick += (_, _) => UpdatePlayingMarkers();
         playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; if (NowPlayingOpen) nowPlayingStage!.UpdatePlayback(position, duration, player.WantsPlayback); };
         playerTimer.Start();
         jobTimer.Tick += (_, _) => UpdateJobTiming();
@@ -213,7 +217,7 @@ public partial class MainWindow : Window
             Height = settings.WindowHeight;
         foreach (var layout in settings.Columns.OrderBy(c => c.Index))
         {
-            var column = TracksGrid.Columns.FirstOrDefault(c => c.SortMemberPath == layout.Field);
+            var column = TracksGrid.Columns.FirstOrDefault(c => c != ArtworkGutterColumn && c.SortMemberPath == layout.Field);
             if (column == null)
                 continue;
             if (layout.Width >= 30 && layout.Width <= 2000)
@@ -222,8 +226,9 @@ public partial class MainWindow : Window
                 column.DisplayIndex = layout.Index;
             column.Visibility = layout.Visible ? Visibility.Visible : Visibility.Collapsed;
         }
-        if (TracksGrid.Columns.All(c => c.Visibility == Visibility.Collapsed))
-            (TracksGrid.Columns.FirstOrDefault(c => c.SortMemberPath == "Title") ?? TracksGrid.Columns[0]).Visibility = Visibility.Visible;
+        ArtworkGutterColumn.DisplayIndex = 0;
+        if (SongColumns.All(c => c.Visibility == Visibility.Collapsed))
+            (SongColumns.FirstOrDefault(c => c.SortMemberPath == "Title") ?? SongColumns.First()).Visibility = Visibility.Visible;
         await ReloadPlaylistsAsync();
         await RefreshAsync();
         changing = true;
@@ -382,6 +387,7 @@ public partial class MainWindow : Window
             finally { changing = false; }
             var selectedKeys = TracksGrid.SelectedItems.Cast<TrackRow>().Select(row => (row.Track.Id, row.Track.PlaylistPosition)).ToHashSet();
             var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
+            if (selectedClient == null) AssignAlbumBlocks(rows);
             // Changing the selection would end an edit that started while this refresh was running, so leave the list alone until it ends.
             if (inlineEditing) { inlineEditsPending = true; return; }
             // A reorder renumbers the playlist, so the moved tracks are found again by their new positions.
@@ -392,6 +398,8 @@ public partial class MainWindow : Window
             foreach (var row in rows)
                 if (movedPositions != null ? row.Track.PlaylistPosition is long moved && movedPositions.Contains(moved) : selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
             ApplyGrouping();
+            UpdatePlayingMarkers(force: true);
+            if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
             viewSummary = $"{total:N0} {(total == 1 ? "track" : "tracks")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)} · {playlists.Count(p => !p.IsFolder):N0} playlists";
             UpdateSummary();
             PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
@@ -699,11 +707,13 @@ public partial class MainWindow : Window
         menu.Opened += (_, _) =>
         {
             menu.Items.Clear();
-            var sizeColumn = new MenuItem { Header = "Auto Size Column", IsEnabled = header.Column != null, Style = (Style)FindResource("ColumnChecklistItem") };
+            // The artwork column keeps the cover's width.
+            var sizable = header.Column != null && header.Column != ArtworkGutterColumn;
+            var sizeColumn = new MenuItem { Header = "Auto Size Column", IsEnabled = sizable, Style = (Style)FindResource("ColumnChecklistItem") };
             sizeColumn.Click += (_, _) => { if (header.Column != null) { header.Column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); } };
             var sizeAll = new MenuItem { Header = "Auto Size All Columns", Style = (Style)FindResource("ColumnChecklistItem") };
-            sizeAll.Click += (_, _) => { foreach (var column in TracksGrid.Columns) column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); };
-            var setWidth = new MenuItem { Header = "Set Column Width…", IsEnabled = header.Column != null, Style = (Style)FindResource("ColumnChecklistItem") };
+            sizeAll.Click += (_, _) => { foreach (var column in SongColumns) column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); };
+            var setWidth = new MenuItem { Header = "Set Column Width…", IsEnabled = sizable, Style = (Style)FindResource("ColumnChecklistItem") };
             setWidth.Click += (_, _) =>
             {
                 if (header.Column == null) return;
@@ -722,10 +732,10 @@ public partial class MainWindow : Window
         if (parent == null) return;
         if (clear) parent.Items.Clear();
         var orderedPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder);
-        foreach (var column in TracksGrid.Columns.Where(c => c.SortMemberPath != "PlaylistOrder" || orderedPlaylist).OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
+        foreach (var column in SongColumns.Where(c => c.SortMemberPath != "PlaylistOrder" || orderedPlaylist).OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
         {
             var item = new MenuItem { Header = column.Header, IsCheckable = true, IsChecked = column.Visibility == Visibility.Visible, Tag = column, StaysOpenOnClick = true, Style = (Style)FindResource("ColumnChecklistItem") };
-            item.Click += (_, _) => { var col = (DataGridColumn)item.Tag; if (item.IsChecked || TracksGrid.Columns.Count(c => c.Visibility == Visibility.Visible) > 1) { col.Visibility = item.IsChecked ? Visibility.Visible : Visibility.Collapsed; SaveSettings(); } else item.IsChecked = true; };
+            item.Click += (_, _) => { var col = (DataGridColumn)item.Tag; if (item.IsChecked || SongColumns.Count(c => c.Visibility == Visibility.Visible) > 1) { col.Visibility = item.IsChecked ? Visibility.Visible : Visibility.Collapsed; SaveSettings(); } else item.IsChecked = true; };
             parent.Items.Add(item);
         }
     }
@@ -740,11 +750,102 @@ public partial class MainWindow : Window
     {
         if (TracksGrid.ItemsSource == null)
             return;
+        var blocks = AlbumBlocksActive;
+        ArtworkGutterColumn.Visibility = blocks ? Visibility.Visible : Visibility.Collapsed;
+        if (blocks && ArtworkGutterColumn.DisplayIndex != 0) ArtworkGutterColumn.DisplayIndex = 0;
         var v = CollectionViewSource.GetDefaultView(TracksGrid.ItemsSource);
         v.GroupDescriptions.Clear();
         var field = SelectedGroupField();
-        if (field != null && field != "None")
+        if (blocks)
+            v.GroupDescriptions.Add(new PropertyGroupDescription(nameof(TrackRow.Block)));
+        else if (field != null && field != "None")
             v.GroupDescriptions.Add(new PropertyGroupDescription(nameof(TrackRow.GroupLabel)));
+    }
+    /// <summary>Every column but the blank one the album covers sit in.</summary>
+    IEnumerable<DataGridColumn> SongColumns => TracksGrid.Columns.Where(column => column != ArtworkGutterColumn);
+    /// <summary>A list sorted by album, or one album opened from search, shows each album under its own heading with its cover.
+    /// Choosing a Group by field shows that grouping instead, and shared libraries keep the plain list.</summary>
+    bool AlbumBlocksActive => settings.AlbumArtworkInSongList && !RemoteView && SelectedGroupField() == "None"
+        && (sortBy is "Album" or "AlbumArtist" || albumScope is { InAlbumOrder: true });
+    /// <summary>Gives the songs of each album on the page one shared block, which the list groups them by.</summary>
+    void AssignAlbumBlocks(IReadOnlyList<TrackRow> rows)
+    {
+        var compilations = GroupCompilations.IsChecked == true;
+        foreach (var album in rows.GroupBy(row => AlbumBlock.Identify(row.Track, compilations).Key, StringComparer.Ordinal))
+        {
+            var first = album.First().Track;
+            var (key, owner, compilation) = AlbumBlock.Identify(first, compilations);
+            var block = new AlbumBlock(key, first.Album, owner, compilation, AlbumBlock.ArtistFor(first, compilation), album.Max(row => row.Track.Year), album.Count(), album.Sum(row => Math.Max(0, row.Track.DurationMs)), first.Location, albumArt, album.Count());
+            foreach (var row in album) row.Block = block;
+        }
+    }
+    /// <summary>The page holds 500 songs, so an album at its start or end may be cut short; the headings show the whole album's totals.</summary>
+    async Task LoadAlbumTotalsAsync(TrackQuery query, IReadOnlyList<TrackRow> rows, int version)
+    {
+        var blocks = rows.Select(row => row.Block).OfType<AlbumBlock>().Distinct().ToArray();
+        var compilations = GroupCompilations.IsChecked == true;
+        var token = lifetime.Token;
+        try
+        {
+            var totals = await Task.Run(() => store.GetAlbumBlockStats(query, compilations, blocks.Select(block => block.Album).ToArray(), token), token);
+            if (version != refreshVersion || closing) return;
+            var byKey = new Dictionary<string, LibraryStore.AlbumBlockStats>(StringComparer.Ordinal);
+            foreach (var album in totals) byKey.TryAdd(AlbumBlock.KeyOf(album.Album, album.Owner, album.Compilation), album);
+            foreach (var block in blocks)
+                if (byKey.TryGetValue(block.Key, out var album)) block.SetTotals(album.Year, album.Tracks, album.DurationMs);
+        }
+        catch (OperationCanceledException) { }
+        catch (Microsoft.Data.Sqlite.SqliteException) { /* The headings keep the totals of the songs on this page. */ }
+    }
+    /// <summary>Marks the playing song in bold and its album's heading with a speaker; checked on the player's timer, so every way of changing songs is covered.</summary>
+    void UpdatePlayingMarkers(bool force = false)
+    {
+        var playing = RemoteView || sharedPlaybackClient != null ? null : current?.Id;
+        if (!force && playing == markedPlayingTrack) return;
+        markedPlayingTrack = playing;
+        if (TracksGrid.ItemsSource is not IReadOnlyList<TrackRow> rows) return;
+        var playingBlocks = new HashSet<AlbumBlock>();
+        foreach (var row in rows)
+        {
+            row.IsPlaying = playing.HasValue && row.Track.Id == playing.Value;
+            if (row.IsPlaying && row.Block != null) playingBlocks.Add(row.Block);
+        }
+        foreach (var block in rows.Select(row => row.Block).OfType<AlbumBlock>().Distinct()) block.IsPlaying = playingBlocks.Contains(block);
+    }
+    static AlbumBlock? BlockOf(object sender) => (sender as FrameworkElement)?.DataContext is CollectionViewGroup { Name: AlbumBlock block } ? block : null;
+    async void AlbumBlockPlay_Click(object sender, RoutedEventArgs e) => await PlayAlbumBlockAsync(BlockOf(sender), shuffle: false);
+    async void AlbumBlockShuffle_Click(object sender, RoutedEventArgs e) => await PlayAlbumBlockAsync(BlockOf(sender), shuffle: true);
+    /// <summary>Plays the album's songs that the list shows, in disc and track order, within the current playlist, filters and search.</summary>
+    async Task PlayAlbumBlockAsync(AlbumBlock? block, bool shuffle)
+    {
+        if (block == null) return;
+        try
+        {
+            var query = VisualAlbumsWindow.AlbumQuery(Query(false), block.Album, block.Owner, block.Compilation, null, GroupCompilations.IsChecked == true);
+            var first = (await Task.Run(() => store.QueryQueue(query))).FirstOrDefault();
+            if (first != null) await PlayQueryAsync(query, first, shuffle);
+        }
+        catch (Exception ex) { Report(ex); }
+    }
+    /// <summary>Clicking a cover selects the album's songs, ready to edit, add to a playlist or drag.</summary>
+    void AlbumCover_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not CollectionViewGroup album) return;
+        TracksGrid.SelectedItems.Clear();
+        foreach (var row in album.Items) TracksGrid.SelectedItems.Add(row);
+        TracksGrid.Focus();
+        e.Handled = true;
+    }
+    void AlbumArtworkMenu_Click(object sender, RoutedEventArgs e)
+    {
+        settings.AlbumArtworkInSongList = AlbumArtworkMenu.IsChecked;
+        SaveSettings();
+        _ = RefreshAsync();
+    }
+    // The covers sit over the first column, so other columns can't be dragged in front of it.
+    void Tracks_ColumnReordered(object? sender, DataGridColumnEventArgs e)
+    {
+        if (ArtworkGutterColumn.DisplayIndex != 0) ArtworkGutterColumn.DisplayIndex = 0;
     }
     async void PreviousPage_Click(object sender, RoutedEventArgs e)
     {
@@ -1724,7 +1825,7 @@ public partial class MainWindow : Window
             if (organize) await AutoOrganizeEditedTracksAsync(tracks);
             else if (changedFields.Contains("Title")) await RunJob("Renaming audio files…", RenameFiles);
         }
-        if (result.ArtworkChanged) visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location));
+        if (result.ArtworkChanged) { visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location)); albumArt.Clear(); _ = RefreshAsync(); }
         return true;
     }
     async Task AutoOrganizeEditedTracksAsync(IReadOnlyList<Track> tracks)
@@ -1977,7 +2078,7 @@ public partial class MainWindow : Window
         if (SidebarColumn.ActualWidth >= 180) settings.SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 420);
         settings.WindowWidth = WindowState == WindowState.Normal ? Width : RestoreBounds.Width;
         settings.WindowHeight = WindowState == WindowState.Normal ? Height : RestoreBounds.Height;
-        settings.Columns = TracksGrid.Columns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
+        settings.Columns = SongColumns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
         if (TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
         {
             // The warning stays up until a later save succeeds or the user dismisses it.
@@ -2729,6 +2830,7 @@ public partial class MainWindow : Window
         public bool DarkMode { get; set; }
         public bool VisualLibraryView { get; set; }
         public bool FloatingSearch { get; set; } = true;
+        public bool AlbumArtworkInSongList { get; set; } = true;
         public int VisualLayoutVersion { get; set; }
         public bool VisualRecentlyAdded { get; set; }
         public bool ColumnBrowserVisibleSongs { get; set; } = true;
@@ -2775,14 +2877,19 @@ public partial class MainWindow : Window
         }
         public bool Visible { get; set; } = true;
     }
-    public class TrackRow
+    public class TrackRow : INotifyPropertyChanged
     {
         readonly string groupField; readonly IReadOnlyDictionary<string, long> groups;
+        bool isPlaying;
         public TrackRow(Track t, string groupField = "None", IReadOnlyDictionary<string, long>? groups = null)
         {
             Track = t;
             this.groupField = groupField; this.groups = groups ?? new Dictionary<string, long>();
         }
+        public event PropertyChangedEventHandler? PropertyChanged;
+        /// <summary>The album this song is listed under while the song list is sorted by album.</summary>
+        public AlbumBlock? Block { get; set; }
+        public bool IsPlaying { get => isPlaying; set { if (isPlaying == value) return; isPlaying = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPlaying))); } }
         public Track Track
         {
             get;

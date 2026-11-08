@@ -172,7 +172,7 @@ public sealed partial class LibraryStore
         }
         using (var trackIndexes = c.CreateCommand()) { trackIndexes.CommandText = "CREATE INDEX IF NOT EXISTS tracks_file_size ON tracks(file_size_bytes); CREATE INDEX IF NOT EXISTS tracks_summary ON tracks(file_size_bytes,duration_ms); CREATE INDEX IF NOT EXISTS tracks_effective_album_artist ON tracks(coalesce(nullif(trim(album_artist),''),artist) COLLATE NOCASE); CREATE INDEX IF NOT EXISTS tracks_duration ON tracks(duration_ms); CREATE INDEX IF NOT EXISTS tracks_rating ON tracks(rating); CREATE INDEX IF NOT EXISTS tracks_total_plays ON tracks(imported_plays+local_plays); CREATE INDEX IF NOT EXISTS tracks_source_location ON tracks(source_location COLLATE NOCASE) WHERE source_location<>''"; trackIndexes.ExecuteNonQuery(); }
         InitializeSearchIndex(c);
-        using (var sorts = c.CreateCommand()) { sorts.CommandText = "CREATE INDEX IF NOT EXISTS tracks_sort_title ON tracks(coalesce(nullif(sort_title,''),title) COLLATE WBTUNES_NOCASE,disc_number,track_number,id); CREATE INDEX IF NOT EXISTS tracks_sort_artist ON tracks(coalesce(nullif(sort_artist,''),artist) COLLATE WBTUNES_NOCASE,disc_number,track_number,id); CREATE INDEX IF NOT EXISTS tracks_sort_album ON tracks(coalesce(nullif(sort_album,''),album) COLLATE WBTUNES_NOCASE,disc_number,track_number,id);"; sorts.ExecuteNonQuery(); }
+        using (var sorts = c.CreateCommand()) { sorts.CommandText = "CREATE INDEX IF NOT EXISTS tracks_sort_title ON tracks(coalesce(nullif(sort_title,''),title) COLLATE WBTUNES_NOCASE,disc_number,track_number,id); CREATE INDEX IF NOT EXISTS tracks_sort_artist ON tracks(coalesce(nullif(sort_artist,''),artist) COLLATE WBTUNES_NOCASE,disc_number,track_number,id); DROP INDEX IF EXISTS tracks_sort_album; CREATE INDEX IF NOT EXISTS tracks_sort_album_owner ON tracks(coalesce(nullif(sort_album,''),album) COLLATE WBTUNES_NOCASE," + AlbumOwnerSortIndexed + " COLLATE WBTUNES_NOCASE,disc_number,track_number,id); CREATE INDEX IF NOT EXISTS tracks_sort_album_artist_album ON tracks(coalesce(nullif(sort_album_artist,''),album_artist) COLLATE WBTUNES_NOCASE,coalesce(nullif(sort_album,''),album) COLLATE WBTUNES_NOCASE," + AlbumOwnerSortIndexed + " COLLATE WBTUNES_NOCASE,disc_number,track_number,id);"; sorts.ExecuteNonQuery(); }
     }
     private static void InitializeSearchIndex(SqliteConnection c)
     {
@@ -683,10 +683,18 @@ public sealed partial class LibraryStore
         query.SmartPlaylistId = source.PlaylistId;
         return query;
     }
+    // Who an album belongs to when sorting: its album artist, else its artist. A compilation's songs stay together whoever sings them.
+    private const string AlbumOwnerSortIndexed = "CASE WHEN compilation!=0 THEN '' ELSE coalesce(nullif(trim(album_artist),''),artist) END";
+    private const string AlbumOwnerSort = "CASE WHEN t.compilation!=0 THEN '' ELSE coalesce(nullif(trim(t.album_artist),''),t.artist) END";
+    // The album an album heading in the song list stands for: the same owner and compilation grouping the Albums view uses.
+    private static string AlbumOwner(bool groupCompilations) => groupCompilations ? "CASE WHEN t.compilation!=0 THEN 'Compilations' ELSE coalesce(nullif(trim(t.album_artist),''),t.artist) END" : "coalesce(nullif(trim(t.album_artist),''),t.artist)";
+    private static string AlbumCompilation(bool groupCompilations) => groupCompilations ? "CASE WHEN t.compilation!=0 THEN 1 ELSE 0 END" : "0";
     private static string SortExpression(TrackQuery q)
     {
         var terms = q.Sorts is { Count: > 0 } ? q.Sorts : new List<SortTerm> { new(q.SortBy, q.Desc) };
         var expressions = new List<string>();
+        var albumTerm = terms.FirstOrDefault(term => term.Field.Equals("Album", StringComparison.OrdinalIgnoreCase));
+        var albumArtistTerm = terms.FirstOrDefault(term => term.Field.Equals("AlbumArtist", StringComparison.OrdinalIgnoreCase));
         foreach (var term in terms)
         {
             var sort = Fields.TryGetValue(term.Field, out var field) ? field : "title";
@@ -708,6 +716,10 @@ public sealed partial class LibraryStore
                 sort = "so.ord";
             expressions.Add($"{sort} COLLATE WBTUNES_NOCASE {(term.Desc ? "DESC" : "ASC")}");
         }
+        // By album name alone, two albums called "Greatest Hits" would interleave track by track; by album artist alone, every album
+        // of one artist would. Each album stays together, in disc and track order.
+        if (albumArtistTerm != null && albumTerm == null) expressions.Add($"coalesce(nullif(t.sort_album,''),t.album) COLLATE WBTUNES_NOCASE {(albumArtistTerm.Desc ? "DESC" : "ASC")}");
+        if ((albumTerm ?? albumArtistTerm) is { } owned) expressions.Add($"{AlbumOwnerSort} COLLATE WBTUNES_NOCASE {(owned.Desc ? "DESC" : "ASC")}");
         expressions.Add("t.disc_number,t.track_number,t.id");
         if (q.PlaylistId.HasValue)
             expressions.Add("pi.position");
@@ -762,8 +774,8 @@ public sealed partial class LibraryStore
         var q = ExpandSmart(query, c);
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd);
-        var artist = groupCompilations ? "CASE WHEN t.compilation!=0 THEN 'Compilations' ELSE coalesce(nullif(trim(t.album_artist),''),t.artist) END" : "coalesce(nullif(trim(t.album_artist),''),t.artist)";
-        var compilation = groupCompilations ? "CASE WHEN t.compilation!=0 THEN 1 ELSE 0 END" : "0";
+        var artist = AlbumOwner(groupCompilations);
+        var compilation = AlbumCompilation(groupCompilations);
         var ordering = sortBy switch
         {
             "Album" => "t.album COLLATE WBTUNES_NOCASE,album_owner COLLATE WBTUNES_NOCASE",
@@ -779,6 +791,26 @@ public sealed partial class LibraryStore
         var rows = new List<VisualAlbum>();
         while (reader.Read()) rows.Add(new VisualAlbum(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.IsDBNull(4) ? "" : reader.GetString(4), reader.IsDBNull(5) ? "" : reader.GetString(5), reader.GetInt64(6)));
         reader.Close();
+        return rows;
+    }
+
+    public sealed record AlbumBlockStats(string Album, string Owner, bool Compilation, long Tracks, long DurationMs, int Year);
+
+    /// <summary>The song count, length and year of each named album within what the query matches, however the song list pages it.</summary>
+    public IReadOnlyList<AlbumBlockStats> GetAlbumBlockStats(TrackQuery query, bool groupCompilations, IReadOnlyCollection<string> albums, CancellationToken cancellationToken = default)
+    {
+        if (albums.Count == 0) return Array.Empty<AlbumBlockStats>();
+        using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        var q = ExpandSmart(query, c);
+        using var cmd = c.CreateCommand();
+        var where = Filter(q, cmd);
+        cmd.CommandText = $"SELECT t.album,{AlbumOwner(groupCompilations)} AS album_owner,{AlbumCompilation(groupCompilations)} AS compilation,count(*),sum(t.duration_ms),max(t.year) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} AND t.album COLLATE NOCASE IN (SELECT value FROM json_each($block_albums)) GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation";
+        cmd.Parameters.AddWithValue("$block_albums", System.Text.Json.JsonSerializer.Serialize(albums.Distinct(StringComparer.OrdinalIgnoreCase)));
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<AlbumBlockStats>();
+        while (reader.Read()) rows.Add(new AlbumBlockStats(reader.IsDBNull(0) ? "" : reader.GetString(0), reader.IsDBNull(1) ? "" : reader.GetString(1), reader.GetInt64(2) != 0, reader.GetInt64(3), reader.IsDBNull(4) ? 0 : reader.GetInt64(4), reader.IsDBNull(5) ? 0 : (int)reader.GetInt64(5)));
         return rows;
     }
 

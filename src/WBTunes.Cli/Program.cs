@@ -4,7 +4,26 @@ if (args.Length < 2) { Console.WriteLine("WBTunes library tool: stats DATABASE |
 try
 {
     if (!File.Exists(args[1]) && (args[0] == "radiostudio-event" || args[0] == "radiostudio-events")) throw new FileNotFoundException("WBTunes database not found.");
+    var openWatch = System.Diagnostics.Stopwatch.StartNew();
     var store = new LibraryStore(args[1]);
+    if (args[0] == "benchmark-sort")
+    {
+        // Times the song list's first and middle pages and the play queue for each sort field, as the Songs view asks for them.
+        Console.WriteLine(JsonSerializer.Serialize(new { OpenMs = openWatch.ElapsedMilliseconds }));
+        var total = store.CountTracks();
+        foreach (var field in args.Length > 2 ? args[2..] : new[] { "Album", "AlbumArtist", "Title" })
+            for (var run = 0; run < 2; run++)
+            {
+                var query = new TrackQuery { SortBy = field, Sorts = new() { new(field) }, Limit = 500 };
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var first = store.QueryTracks(query); var firstMs = watch.ElapsedMilliseconds; watch.Restart();
+                var albums = store.GetAlbumBlockStats(query, true, first.Select(track => track.Album).ToArray()); var headingsMs = watch.ElapsedMilliseconds; watch.Restart();
+                query.Offset = (int)(total / 2); store.QueryTracks(query); var middleMs = watch.ElapsedMilliseconds; watch.Restart();
+                var queue = store.QueryQueue(query); var queueMs = watch.ElapsedMilliseconds;
+                Console.WriteLine(JsonSerializer.Serialize(new { Run = run + 1, Field = field, Tracks = total, FirstPageMs = firstMs, HeadingsMs = headingsMs, Albums = albums.Count, MiddlePageMs = middleMs, QueueMs = queueMs, Queued = queue.Count }));
+            }
+        return 0;
+    }
     if (args[0] == "benchmark-search")
     {
         var term = args.Length > 2 ? args[2] : "Robin";

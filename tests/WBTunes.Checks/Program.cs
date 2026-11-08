@@ -100,6 +100,33 @@ try
         cmd.CommandText = "SELECT raw_metadata FROM playlists WHERE persistent_id='S'";
         Check(((string)cmd.ExecuteScalar()!).Contains("BAUG"), "Apple smart criteria bytes retained unchanged");
     }
+    // Album order: the song list shows each album as one block, so an album's songs must stay together, in disc and track order.
+    var albumDb = Path.Combine(folder, "album-blocks.db");
+    var albumStore = new LibraryStore(albumDb);
+    long AddAlbumTrack(string title, string artist, string album, int number, string albumArtist = "", bool compilation = false, int year = 0) =>
+        albumStore.AddTrack(new Track { Title = title, Artist = artist, AlbumArtist = albumArtist, Album = album, TrackNumber = number, Compilation = compilation, Year = year, DurationMs = 60000, Location = Path.Combine(folder, $"{album} {artist} {number}.mp3") });
+    var queen2 = AddAlbumTrack("Queen two", "Queen", "Greatest Hits", 2, year: 1981); var abba1 = AddAlbumTrack("ABBA one", "ABBA", "Greatest Hits", 1, year: 1975);
+    var queen1 = AddAlbumTrack("Queen one", "Queen", "Greatest Hits", 1, year: 1981); var abba2 = AddAlbumTrack("ABBA two", "ABBA", "Greatest Hits", 2, year: 1976);
+    var hits3 = AddAlbumTrack("Hits three", "Moby", "Hits 2000", 3, compilation: true); var hits1 = AddAlbumTrack("Hits one", "Zeds", "Hits 2000", 1, compilation: true); var hits2 = AddAlbumTrack("Hits two", "Abel", "Hits 2000", 2, compilation: true);
+    var jazz1 = AddAlbumTrack("Jazz one", "Queen", "Jazz", 1, "Queen"); var night2 = AddAlbumTrack("Night two", "Queen", "Bohemian Days", 2, "Queen"); var jazz2 = AddAlbumTrack("Jazz two", "Queen", "Jazz", 2, "Queen"); var night1 = AddAlbumTrack("Night one", "Queen", "Bohemian Days", 1, "Queen");
+    TrackQuery SortedBy(string field) => new() { SortBy = field, Sorts = new() { new SortTerm(field) }, Limit = 100 };
+    var byAlbum = albumStore.QueryTracks(SortedBy("Album")).Select(t => t.Id).ToArray();
+    Check(byAlbum.SequenceEqual(new[] { night1, night2, abba1, abba2, queen1, queen2, hits1, hits2, hits3, jazz1, jazz2 }), "Sorting by album keeps two albums with the same name apart, and a compilation together in track order");
+    Check(albumStore.QueryQueue(SortedBy("Album")).Select(e => e.TrackId).SequenceEqual(byAlbum), "Playing a list sorted by album plays each album through in order");
+    var byAlbumArtist = albumStore.QueryTracks(SortedBy("AlbumArtist")).Where(t => t.AlbumArtist == "Queen").Select(t => t.Id).ToArray();
+    Check(byAlbumArtist.SequenceEqual(new[] { night1, night2, jazz1, jazz2 }), "Sorting by album artist lists each album in turn instead of interleaving their tracks");
+    var totals = albumStore.GetAlbumBlockStats(new TrackQuery(), true, new[] { "Greatest Hits", "hits 2000" });
+    Check(totals.Count == 3 && totals.Any(a => a is { Album: "Greatest Hits", Owner: "ABBA", Tracks: 2, DurationMs: 120000, Year: 1976, Compilation: false })
+        && totals.Any(a => a is { Owner: "Queen", Tracks: 2, Year: 1981 }) && totals.Any(a => a is { Album: "Hits 2000", Owner: "Compilations", Compilation: true, Tracks: 3 }), "Album headings count each album's songs, length and year, with a compilation as one album");
+    var filteredTotals = albumStore.GetAlbumBlockStats(new TrackQuery { Artists = new() { "Queen" } }, true, new[] { "Greatest Hits" });
+    Check(filteredTotals.Count == 1 && filteredTotals[0].Tracks == 2 && filteredTotals[0].Owner == "Queen", "Album heading totals follow the song list's filters");
+    Check(albumStore.GetAlbumBlockStats(new TrackQuery(), false, new[] { "Hits 2000" }).Count == 3, "Without grouping compilations, a compilation's artists are separate albums, as in the Albums view");
+    using (var c = new SqliteConnection($"Data Source={albumDb}"))
+    {
+        c.Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT group_concat(name) FROM sqlite_master WHERE type='index' AND name IN ('tracks_sort_album','tracks_sort_album_owner','tracks_sort_album_artist_album')";
+        Check((string)cmd.ExecuteScalar()! is var names && names.Contains("tracks_sort_album_owner") && names.Contains("tracks_sort_album_artist_album") && !names.Split(',').Contains("tracks_sort_album"), "Album and album artist sorts have indexes in their new order, replacing the old album index");
+    }
     var duplicateStore = new LibraryStore(Path.Combine(folder, "duplicate.db"));
     duplicateStore.ImportXml(path);
     var changedXml = Xml().Replace("<key>Track ID</key><integer>11</integer></dict><dict><key>Track ID</key><integer>10</integer>", "<key>Track ID</key><integer>10</integer></dict><dict><key>Track ID</key><integer>11</integer>");
@@ -470,7 +497,7 @@ try
         c.Open();
         c.CreateCollation("WBTUNES_NOCASE", (a, b) => System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, System.Globalization.CompareOptions.IgnoreCase));
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "DROP TRIGGER tracks_search_insert; DROP TRIGGER tracks_search_update; DROP TRIGGER tracks_search_delete; DROP TABLE tracks_search; ALTER TABLE tracks DROP COLUMN sort_album_artist; ALTER TABLE tracks DROP COLUMN sort_composer;";
+        cmd.CommandText = "DROP TRIGGER tracks_search_insert; DROP TRIGGER tracks_search_update; DROP TRIGGER tracks_search_delete; DROP TABLE tracks_search; DROP INDEX tracks_sort_album_artist_album; ALTER TABLE tracks DROP COLUMN sort_album_artist; ALTER TABLE tracks DROP COLUMN sort_composer;";
         cmd.ExecuteNonQuery();
     }
     var migrated = new LibraryStore(legacy);
