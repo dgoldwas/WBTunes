@@ -25,6 +25,7 @@ internal static class Program
         // App.DataDirectory defaults to the user's real Music/WBTunes library. Never run checks there:
         // without an explicit --data, relaunch against a disposable library and remove it afterwards.
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "--data") < 0) return RunIsolated();
+        CheckUpdateParsing();
         var application = new Application();
         // Load the same app-wide styles the real App merges, so checks exercise them.
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/WBTunes;component/Theme.xaml") });
@@ -988,6 +989,22 @@ internal static class Program
         };
         application.Run(window);
         return exitCode;
+    }
+    private static void CheckUpdateParsing()
+    {
+        if (!UpdateService.IsNewer("2026.11.07.10", "2026.11.07.09") || UpdateService.IsNewer("2026.11.07.01", "2026.11.07.02") || UpdateService.IsNewer("2026.11.07.02", "2026.11.07.02"))
+            throw new Exception("Update version comparison is wrong");
+        const string release = """
+            {"tag_name":"v2026.11.08.01","name":"WBTunes 2026.11.08.01","draft":false,"prerelease":false,"html_url":"https://example.invalid/r",
+             "assets":[{"name":"WBTunes-2026.11.08.01-win-x64.zip","url":"https://example.invalid/zip","size":2},
+                       {"name":"WBTunes-2026.11.08.01-Setup.exe","url":"https://example.invalid/setup","size":5,"digest":"sha256:ABCDEF"}]}
+            """;
+        var update = UpdateService.ParseLatestRelease(release, "2026.11.07.02");
+        if (update is not { Version: "2026.11.08.01", AssetApiUrl: "https://example.invalid/setup", Sha256: "abcdef", Size: 5 })
+            throw new Exception($"Newer release was not offered as an update: {update}");
+        if (UpdateService.ParseLatestRelease(release, "2026.11.08.01") != null) throw new Exception("The installed release was offered as an update");
+        if (UpdateService.ParseLatestRelease(release.Replace("\"prerelease\":false", "\"prerelease\":true"), "2026.11.07.02") != null) throw new Exception("A prerelease was offered as an update");
+        if (UpdateService.ParseLatestRelease(release.Replace("-Setup.exe", "-Other.exe"), "2026.11.07.02") != null) throw new Exception("A release without an installer was offered as an update");
     }
     private static int RunIsolated()
     {

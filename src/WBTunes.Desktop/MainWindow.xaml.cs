@@ -205,6 +205,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowNotice($"Home Sharing could not start: {ex.Message}", warning: true); }
         shareTimer.Start();
         _ = CheckSharedLibrariesAsync();
+        StartUpdateChecks();
         var centeredText = new Style(typeof(TextBlock));
         centeredText.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
         centeredText.Setters.Add(new Setter(TextBlock.MarginProperty, new Thickness(8, 0, 8, 0)));
@@ -2901,7 +2902,7 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); allowClose = true; Close();
+            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");

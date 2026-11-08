@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.08.01 — 2026-11-08
+
+- When a newer version of WBTunes has been released, **Update Available** appears at the bottom of the sidebar. Click it to download the update; WBTunes saves your library, closes, installs the update after Windows asks for permission, and opens again. WBTunes checks shortly after it opens and every six hours. If an update doesn't install, WBTunes says so the next time it opens and keeps offering it.
+
 ## 2026.11.07.02 — 2026-11-07
 
 - Scrubbing to the end of a song and letting it finish now counts as a play, whether it goes on to the next song or ends the playlist. Skipping with Next or stopping still doesn't count.
