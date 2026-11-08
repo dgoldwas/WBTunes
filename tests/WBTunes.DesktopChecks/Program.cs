@@ -269,11 +269,35 @@ internal static class Program
                 viewer.ShowActivated = false; viewer.Opacity = 0; viewer.ShowInTaskbar = false; viewer.Show(); viewer.UpdateLayout();
                 var viewerTexts = Descendants(viewer).OfType<TextBlock>().Select(x => x.Text).ToArray();
                 if (!viewerTexts.Contains("Shown for reference") || !viewerTexts.Contains("Missing playlist or folder")) throw new Exception("Rule view did not explain itself or flag the missing reference");
-                if (!viewerTexts.Contains("on this computer") || !viewerTexts.Contains("music") || !viewerTexts.Contains("media kind")) throw new Exception("Rule dropdowns did not show readable labels");
+                if (!viewerTexts.Contains("on this computer") || !viewerTexts.Contains("music") || !viewerTexts.Contains("Media kind")) throw new Exception("Rule dropdowns did not show readable labels");
                 var viewerButtons = Descendants(viewer).OfType<Button>().Where(x => x.IsVisible && x.Content is string).Select(x => (string)x.Content).ToArray();
                 if (viewerButtons.Contains("Save") || viewerButtons.Contains("+ Rule") || !viewerButtons.Contains("Close")) throw new Exception("Rule view offered a way to change rules");
                 viewer.Close();
                 Console.WriteLine("PASS Built-in and folder rules are visible, flag missing references and cannot be changed");
+                var unitRules = new SmartRuleGroup { Rules =
+                {
+                    new SmartRule { Field = "DurationMs", Operator = "greaterThan", Value = "210000" }, new SmartRule { Field = "FileSizeBytes", Operator = "lessThan", Value = "10485760" },
+                    new SmartRule { Field = "Rating", Operator = "atLeast", Value = "80" }, new SmartRule { Field = "Rating", Operator = "is", Value = "50" },
+                    new SmartRule { Field = "Compilation", Operator = "is", Value = "1" }, new SmartRule { Field = "DurationMs", Operator = "is", Value = "1234567" }
+                } };
+                var unitEditor = (Window)Activator.CreateInstance(editorType, window, "Unit rules", "Units", new TrackQuery { RuleGroup = unitRules }, Array.Empty<Playlist>(), (Func<string, IReadOnlyList<string>>)(_ => Array.Empty<string>()))!;
+                unitEditor.ShowActivated = false; unitEditor.Opacity = 0; unitEditor.ShowInTaskbar = false; unitEditor.Show(); unitEditor.UpdateLayout();
+                var unitTexts = Descendants(unitEditor).OfType<TextBox>().Select(x => x.Text).ToArray();
+                var unitLabels = Descendants(unitEditor).OfType<TextBlock>().Select(x => x.Text).ToArray();
+                if (!unitTexts.Contains("3:30") || !unitTexts.Contains("20:34.567") || !unitTexts.Contains(10.ToString(System.Globalization.CultureInfo.CurrentCulture)) || !unitLabels.Contains("m:ss") || !unitLabels.Contains("MB"))
+                    throw new Exception("Time and size rules were not shown in minutes and megabytes");
+                if (!unitLabels.Contains("Time") || !unitLabels.Contains("is greater than") || !unitLabels.Contains("★★★★") || !unitLabels.Contains("50 of 100") || !unitLabels.Contains("yes"))
+                    throw new Exception("Rating, compilation and operator rules were not shown in plain words");
+                if (unitRules.Rules[5].Value != "1234567") throw new Exception("Showing a time rule changed its stored value");
+                Descendants(unitEditor).OfType<TextBox>().First(x => x.Text == "3:30").Text = "1:02:03";
+                Descendants(unitEditor).OfType<TextBox>().First(x => x.Text == 10.ToString(System.Globalization.CultureInfo.CurrentCulture)).Text = 2.5.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                if (unitRules.Rules[0].Value != "3723000" || unitRules.Rules[1].Value != "2621440") throw new Exception("Edited time and size rules were not stored in milliseconds and bytes");
+                Descendants(unitEditor).OfType<TextBox>().First(x => x.Text == "1:02:03").Text = "3:75";
+                if (unitRules.Rules[0].Value != "") throw new Exception("An invalid time was accepted");
+                var compilationOperators = Descendants(unitEditor).OfType<ComboBox>().First(x => Equals(x.SelectedValue, "1")).Parent is Panel compilationRow ? compilationRow.Children.OfType<ComboBox>().ElementAt(1).Items.Count : 0;
+                if (compilationOperators != 2) throw new Exception("Compilation offered operators other than is and is not");
+                unitEditor.Close();
+                Console.WriteLine("PASS Smart playlist editor shows time, size, rating and compilation rules in plain units");
                 var savedLimitPlaylist = liveStore.CreateSmartPlaylist("Limit before", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "hours", Value = 10 } });
                 await (Task)windowType.GetMethod("ReloadPlaylistsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
                 var selectedBeforeEdit = tree.Items.OfType<TreeViewItem>().FirstOrDefault(x => x.IsSelected)?.Tag as Playlist;

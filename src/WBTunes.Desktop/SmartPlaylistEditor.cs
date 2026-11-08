@@ -55,15 +55,21 @@ internal sealed class SmartPlaylistEditor : Window
         {
             var isNumeric = numeric.Contains(rule.Field);
             var isDate = rule.Field is "DateAdded" or "LastPlayed";
-            if (rule.Field == "Location") continue;
+            if (rule.Field == "Location")
+            {
+                if (rule.Value != "Computer" || rule.Operator is not ("is" or "isNot")) { MessageBox.Show(this, $"Choose a value for {Label(rule.Field)}."); return false; }
+                continue;
+            }
             var isPlaylist = rule.Field is "Playlist" or "MediaKind";
-            if (rule.Field == "Location" ? rule.Value != "Computer" || rule.Operator is not ("is" or "isNot") : rule.Field == "MediaKind" && !MediaKinds.Any(k => k.Value == rule.Value))
+            if ((rule.Field == "MediaKind" && !MediaKinds.Any(k => k.Value == rule.Value)) || (rule.Field is "Rating" or "Compilation" && rule.Value.Length == 0))
             { MessageBox.Show(this, $"Choose a value for {Label(rule.Field)}."); return false; }
+            if (rule.Field == "DurationMs" && !long.TryParse(rule.Value, out _)) { MessageBox.Show(this, "Enter a time such as 3:30 or 1:05:00."); return false; }
+            if (rule.Field == "FileSizeBytes" && !long.TryParse(rule.Value, out _)) { MessageBox.Show(this, "Enter a size in MB, such as 10 or 2.5."); return false; }
             var validDate = rule.Operator is "isAfter" or "isBefore" ? DateTimeOffset.TryParse(rule.Value, out _) :
                 rule.Operator is "withinLast" or "notWithinLast" && long.TryParse(rule.Value, out var seconds) && seconds >= 0;
             if ((isPlaylist && (string.IsNullOrWhiteSpace(rule.SourceLibraryId) || string.IsNullOrWhiteSpace(rule.Value) || rule.Operator is not ("is" or "isNot"))) || (isDate && !validDate) || (isNumeric && (!long.TryParse(rule.Value, out _) || !new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" }.Contains(rule.Operator))) ||
                 (!isNumeric && !isDate && !isPlaylist && !new[] { "is", "isNot", "contains", "doesNotContain", "startsWith", "endsWith" }.Contains(rule.Operator)))
-            { MessageBox.Show(this, $"Choose a valid operator and value for {rule.Field}."); return false; }
+            { MessageBox.Show(this, $"Choose a valid operator and value for {Label(rule.Field)}."); return false; }
         }
         return group.Groups.All(ValidateGroup);
     }
@@ -84,7 +90,13 @@ internal sealed class SmartPlaylistEditor : Window
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) }; body.Children.Add(row);
             var field = new ComboBox { ItemsSource = Fields.Select(x => new { Value = x, Label = Label(x) }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Field, Width = 135 }; row.Children.Add(field);
-            field.SelectionChanged += (_, _) => { rule.Field = (string)field.SelectedValue; rule.Operator = AllowedOperators(rule.Field)[0]; if (rule.Field is "Playlist" or "MediaKind" or "Location") rule.Value = ""; Render(); };
+            field.SelectionChanged += (_, _) =>
+            {
+                // A typed value carries over only between text fields; other fields need a value of their own kind.
+                var wasText = IsText(rule.Field); rule.Field = (string)field.SelectedValue; rule.Operator = AllowedOperators(rule.Field)[0];
+                if (!wasText || !IsText(rule.Field)) rule.Value = "";
+                Render();
+            };
             var op = new ComboBox { ItemsSource = AllowedOperators(rule.Field).Select(x => new { Value = x, Label = Label(x) }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Operator, Width = 135, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(op);
             op.SelectionChanged += (_, _) =>
             {
@@ -109,6 +121,12 @@ internal sealed class SmartPlaylistEditor : Window
                 var picker = new ComboBox { ItemsSource = choices.Select(x => new { x.Value, x.Label }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
                 picker.SelectionChanged += (_, _) => { rule.Value = (string)picker.SelectedValue; if (rule.Field == "MediaKind" && rule.SourceLibraryId.Length == 0) rule.SourceLibraryId = mediaKindLibrary; }; row.Children.Add(picker);
             }
+            else if (rule.Field is "Rating" or "Compilation")
+                row.Children.Add(BuildChoice(rule, rule.Field == "Rating" ? Ratings : Compilations));
+            else if (rule.Field == "DurationMs")
+                row.Children.Add(BuildScaled(rule, "m:ss", FormatTime, ParseTime));
+            else if (rule.Field == "FileSizeBytes")
+                row.Children.Add(BuildScaled(rule, "MB", FormatMegabytes, ParseMegabytes));
             else if (rule.Operator is "isAfter" or "isBefore")
                 row.Children.Add(BuildDate(rule));
             else if (rule.Operator is "withinLast" or "notWithinLast")
@@ -125,6 +143,7 @@ internal sealed class SmartPlaylistEditor : Window
                 else
                 {
                     var value = new TextBox { Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) }; row.Children.Add(value); value.TextChanged += (_, _) => rule.Value = value.Text;
+                    if (rule.Field is "BitRate" or "SampleRate") row.Children.Add(Suffix(rule.Field == "BitRate" ? "kbps" : "Hz"));
                 }
             }
             if (!readOnly) AddButton(row, "−", () => { group.Rules.Remove(rule); Render(); });
@@ -155,6 +174,47 @@ internal sealed class SmartPlaylistEditor : Window
         Update();
         return row;
     }
+    private static readonly (string Value, string Label)[] Ratings = { ("0", "no rating"), ("20", "★"), ("40", "★★"), ("60", "★★★"), ("80", "★★★★"), ("100", "★★★★★") };
+    private static readonly (string Value, string Label)[] Compilations = { ("1", "yes"), ("0", "no") };
+    private static bool IsText(string field) => AllowedOperators(field).Contains("contains");
+    private static TextBlock Suffix(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+    private static UIElement BuildChoice(SmartRule rule, (string Value, string Label)[] choices)
+    {
+        // Imported ratings can fall between whole stars; keep such a value selectable rather than losing it.
+        var items = choices.ToList();
+        if (rule.Value.Length > 0 && !items.Any(x => x.Value == rule.Value)) items.Add((rule.Value, rule.Field == "Rating" ? $"{rule.Value} of 100" : rule.Value));
+        var picker = new ComboBox { ItemsSource = items.Select(x => new { x.Value, x.Label }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+        picker.SelectionChanged += (_, _) => rule.Value = (string)picker.SelectedValue;
+        return picker;
+    }
+    /// <summary>Shows a stored number in friendlier units. The stored value changes only when the text is edited, so an untouched value is never rounded.</summary>
+    private static UIElement BuildScaled(SmartRule rule, string unit, Func<long, string> format, Func<string, long?> parse)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var text = new TextBox { Text = long.TryParse(rule.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var stored) ? format(stored) : "", Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+        text.TextChanged += (_, _) => rule.Value = parse(text.Text.Trim()) is { } value ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+        row.Children.Add(text); row.Children.Add(Suffix(unit));
+        return row;
+    }
+    private static string FormatTime(long ms)
+    {
+        var time = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        var text = time.TotalHours >= 1 ? $"{(int)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}" : $"{time.Minutes}:{time.Seconds:00}";
+        return time.Milliseconds == 0 ? text : text + "." + time.Milliseconds.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
+    }
+    /// <summary>Reads "m:ss" or "h:mm:ss", with optional fractional seconds, as milliseconds.</summary>
+    private static long? ParseTime(string text)
+    {
+        var parts = text.Split(':');
+        if (parts.Length is not (2 or 3) || !decimal.TryParse(parts[^1], System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var seconds) || seconds >= 60) return null;
+        var whole = parts[..^1].Select(p => int.TryParse(p, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : -1).ToArray();
+        if (whole.Any(n => n < 0) || (whole.Length == 2 && whole[1] >= 60)) return null;
+        var minutes = whole.Length == 2 ? whole[0] * 60L + whole[1] : whole[0];
+        return checked(minutes * 60_000 + (long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero));
+    }
+    private static string FormatMegabytes(long bytes) => (bytes / 1048576d).ToString("0.###", System.Globalization.CultureInfo.CurrentCulture);
+    private static long? ParseMegabytes(string text) =>
+        double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var mb) && mb >= 0 && mb < long.MaxValue / 1048576d ? (long)Math.Round(mb * 1048576, MidpointRounding.AwayFromZero) : null;
     // iTunes stores "is after D" as the end of day D and "is before D" as its start, so the chosen day itself is excluded.
     private static DateTime? ParseDay(string value) => DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var date) ? date.UtcDateTime.Date : null;
     private static string DateValue(DateTime day, string op) =>
@@ -183,14 +243,20 @@ internal sealed class SmartPlaylistEditor : Window
     {
         "DateAdded" or "LastPlayed" => new[] { "isAfter", "isBefore", "withinLast", "notWithinLast" },
         "Playlist" or "MediaKind" or "Location" => new[] { "is", "isNot" },
-        "Year" or "Rating" or "PlayCount" or "SkipCount" or "DurationMs" or "FileSizeBytes" or "TrackNumber" or "DiscNumber" or "BitRate" or "SampleRate" or "BPM" or "Compilation" => new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" },
+        "Compilation" => new[] { "is", "isNot" },
+        "Year" or "Rating" or "PlayCount" or "SkipCount" or "DurationMs" or "FileSizeBytes" or "TrackNumber" or "DiscNumber" or "BitRate" or "SampleRate" or "BPM" => new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" },
         _ => new[] { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith" }
     };
+    // Fields are named as in the song list's columns, and operators read as a sentence, as in iTunes.
     private static string Label(string value) => value switch
     {
-        "DurationMs" => "Duration (ms)", "FileSizeBytes" => "File size (bytes)", "BPM" => "BPM",
+        "DurationMs" => "Time", "FileSizeBytes" => "Size", "PlayCount" => "Plays", "SkipCount" => "Skips", "BPM" => "BPM",
+        "greaterThan" => "is greater than", "lessThan" => "is less than", "atLeast" => "is at least", "atMost" => "is at most",
+        "withinLast" => "is in the last", "notWithinLast" => "is not in the last",
+        _ when Fields.Contains(value) => SentenceCase(System.Text.RegularExpressions.Regex.Replace(value, "(?<!^)([A-Z])", " $1")),
         _ => System.Text.RegularExpressions.Regex.Replace(value, "(?<!^)([A-Z])", " $1").ToLowerInvariant()
     };
+    private static string SentenceCase(string words) => words[..1] + words[1..].ToLowerInvariant();
     private static void AddButton(Panel panel, string label, Action action)
     {
         var button = new Button { Content = label, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(6, 2, 6, 2) }; button.Click += (_, _) => action(); panel.Children.Add(button);
