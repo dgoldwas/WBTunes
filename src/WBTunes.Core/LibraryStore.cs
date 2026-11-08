@@ -1192,6 +1192,18 @@ public sealed partial class LibraryStore
         foreach (var trackId in trackIds.Distinct()) { id.Value = trackId; changed += cmd.ExecuteNonQuery(); }
         tx.Commit(); return changed;
     }
+    /// <summary>Add plays to each selected track's total without changing imported counts or last played.</summary>
+    public int IncreasePlayCounts(IEnumerable<long> trackIds, long amount)
+    {
+        if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount));
+        using var c = Open(); using var tx = c.BeginTransaction();
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE tracks SET local_plays=local_plays+$amount WHERE id=$id";
+        cmd.Parameters.AddWithValue("$amount", amount); var id = cmd.Parameters.Add("$id", SqliteType.Integer);
+        int changed = 0;
+        foreach (var trackId in trackIds.Distinct()) { id.Value = trackId; changed += cmd.ExecuteNonQuery(); }
+        tx.Commit(); return changed;
+    }
     public IReadOnlyList<Playlist> GetPlaylists()
     {
         using var c = Open();

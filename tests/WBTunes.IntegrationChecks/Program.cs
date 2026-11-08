@@ -31,6 +31,7 @@ try
     Check(adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 0, "Play-count reduction stops at zero");
     adjustmentStore.RecordPlay(adjustmentId);
     Check(adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 1, "New plays increment a reduced count");
+    Check(adjustmentStore.IncreasePlayCounts(new[] { adjustmentId, adjustmentId }, 4) == 1 && adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 5, "Play-count increase applies once per track");
     var cleanupRoot = Path.Combine(root, "cleanup-managed"); var cleanupAlbum = Path.Combine(cleanupRoot, "Artist", "Album"); Directory.CreateDirectory(cleanupAlbum);
     var deletedPath = Path.Combine(cleanupAlbum, "track.flac"); File.WriteAllText(deletedPath, "x"); File.Delete(deletedPath);
     EmptyManagedFolders.RemoveForDeletedFile(cleanupRoot, deletedPath);
@@ -576,8 +577,7 @@ try
         Check(player.CurrentPlaybackId == secondId && !player.IsPlaying && player.Position.TotalSeconds > 3, "Paused seek preserves playback identity and stays paused");
         player.Resume();
         Check(await completionSignal.WaitAsync(TimeSpan.FromSeconds(10)), "Seeking near the end still finishes the queue item");
-        Check(completions.TryDequeue(out var skipped) && skipped.PlaybackId == secondId && !skipped.ShouldCountPlay, "Seeking directly to the end does not qualify as a completed play");
-        Check(store.QueryTracks(new()).Single(t => t.Id == secondTrack.Id).PlayCount == 0, "Skipped seek never adds to play history");
+        Check(completions.TryDequeue(out var scrubbed) && scrubbed.PlaybackId == secondId && scrubbed.ShouldCountPlay, "Scrubbing to the end and letting it finish counts as a play");
         await player.PlayAsync(longSource);
         player.Stop();
         await Task.Delay(600);

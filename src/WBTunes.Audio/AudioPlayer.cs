@@ -10,8 +10,9 @@ public sealed class PlaybackCompletedEventArgs(string sourcePath, long playbackI
     public long PlaybackId { get; } = playbackId;
     public TimeSpan PlayedDuration { get; } = playedDuration;
     public TimeSpan Duration { get; } = duration;
-    // Completion plus actual listening avoids counting a seek directly to the end as a play.
-    public bool ShouldCountPlay => Duration > TimeSpan.Zero && PlayedDuration >= TimeSpan.FromSeconds(Math.Min(Duration.TotalSeconds / 2, 240));
+    // Any natural end counts, including scrubbing to the end and letting it run out.
+    // Next, Stop, and starting another track raise no completion, so they never count.
+    public bool ShouldCountPlay => Duration > TimeSpan.Zero;
 }
 public sealed class PlaybackFailedEventArgs(long playbackId, string sourcePath, Exception exception) : EventArgs
 {

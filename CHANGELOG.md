@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.07.02 — 2026-11-07
+
+- Scrubbing to the end of a song and letting it finish now counts as a play, whether it goes on to the next song or ends the playlist. Skipping with Next or stopping still doesn't count.
+- New **Increase play count…** in the song list's right-click menu, beside Reduce play count, adds plays to the selected songs.
+
 ## 2026.11.07.01 — 2026-11-07
 
 - New **Discover** view, under Albums in the sidebar, with picks from your whole library based on what you've played and when. Pick up the album you played last, shuffle every song you've never played, or browse shelves of albums: recently played, never played, ones you know but haven't heard in over three years, ones added on today's date in earlier years, and recently added. The picks stay the same all day; **Deal again** draws new ones and **Shuffle these** plays a shelf's albums together. Click an album to open it in the song list, or hover over its cover to play it. WBTunes still opens on your songs or albums, never on Discover.
