@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.08.02 — 2026-11-08
+
+- **Recently Added** now groups albums under headings, as iTunes does: This Week, This Month, Last 3 Months, Last 6 Months and Last Year, then each earlier year. Albums are listed newest first within each heading and are dated by when their first song was added. The new **Show** menu beside Sort limits the view to albums added this month, in the last 3 or 6 months, or in the last year. The added date now appears in each album's tooltip instead of on the card.
+- New **Edit > Check for Updates…** checks for a newer WBTunes right away. It offers to install one if there is one, and otherwise tells you you're up to date.
+
 ## 2026.11.08.01 — 2026-11-08
 
 - When a newer version of WBTunes has been released, **Update Available** appears at the bottom of the sidebar. Click it to download the update; WBTunes saves your library, closes, installs the update after Windows asks for permission, and opens again. WBTunes checks shortly after it opens and every six hours. If an update doesn't install, WBTunes says so the next time it opens and keeps offering it.
