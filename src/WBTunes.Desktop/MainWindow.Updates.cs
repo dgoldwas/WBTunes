@@ -26,19 +26,40 @@ public partial class MainWindow
     async Task CheckForUpdateAsync()
     {
         if (updateDownloading || closing || pendingUpdateSetup != null) return;
+        try { await RefreshUpdateAsync(); }
+        catch (Exception) { } // Offline, GitHub unavailable or WBTunes closing: try again later.
+    }
+
+    async Task<AvailableUpdate?> RefreshUpdateAsync()
+    {
+        var update = await UpdateService.CheckAsync(lifetime.Token);
+        if (closing || updateDownloading) return null;
+        availableUpdate = update;
+        UpdateButton.Visibility = update == null ? Visibility.Collapsed : Visibility.Visible;
+        if (update != null)
+        {
+            UpdateButtonText.Text = "Update Available";
+            UpdateButton.ToolTip = $"WBTunes {update.Version} is available (you have {UpdateService.CurrentVersion}). Click to download and install it.";
+        }
+        return update;
+    }
+
+    // Edit > Check for Updates: asks GitHub now and says what it found, offering to install a newer release.
+    async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        if (updateDownloading) { MessageBox.Show(this, "WBTunes is already downloading an update.", "Check for Updates"); return; }
+        if (pendingUpdateSetup != null) { Update_Click(sender, e); return; }
+        CheckForUpdatesMenu.IsEnabled = false;
         try
         {
-            var update = await UpdateService.CheckAsync(lifetime.Token);
-            if (closing || updateDownloading) return;
-            availableUpdate = update;
-            UpdateButton.Visibility = update == null ? Visibility.Collapsed : Visibility.Visible;
-            if (update != null)
-            {
-                UpdateButtonText.Text = "Update Available";
-                UpdateButton.ToolTip = $"WBTunes {update.Version} is available (you have {UpdateService.CurrentVersion}). Click to download and install it.";
-            }
+            var update = await RefreshUpdateAsync();
+            if (closing) return;
+            if (update == null) MessageBox.Show(this, $"WBTunes is up to date. You have version {UpdateService.CurrentVersion}, the latest release.", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+            else Update_Click(sender, e);
         }
-        catch (Exception) { } // Offline, GitHub unavailable or WBTunes closing: try again later.
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { MessageBox.Show(this, $"WBTunes couldn't check for updates: {ex.Message}", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally { CheckForUpdatesMenu.IsEnabled = true; }
     }
 
     async void Update_Click(object sender, RoutedEventArgs e)
