@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.11.08.03 — 2026-11-08
+
+- The smart playlist editor uses plain units: enter times as 3:30 or 1:05:00 instead of milliseconds, and sizes in MB instead of bytes. Ratings are picked as stars, and Compilation is yes or no. Bit rate and sample rate show kbps and Hz.
+- Rule fields are named as in the song list (Time, Size, Plays), and conditions read as in iTunes, such as "is in the last" and "is greater than".
+- Rules imported from iTunes keep their exact values until you change them, and a rating between whole stars shows as, for example, "50 of 100".
+- A Location rule with no value can no longer be saved.
+
 ## 2026.11.08.02 — 2026-11-08
 
 - **Recently Added** now groups albums under headings, as iTunes does: This Week, This Month, Last 3 Months, Last 6 Months and Last Year, then each earlier year. Albums are listed newest first within each heading and are dated by when their first song was added. The new **Show** menu beside Sort limits the view to albums added this month, in the last 3 or 6 months, or in the last year. The added date now appears in each album's tooltip instead of on the card.
