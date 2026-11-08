@@ -28,6 +28,20 @@ REA PE-resource inventory `ev_14a0da616733a2f894c9ada6546de44a8b5cd4f1eb9f64578f
 
 WBTunes now groups supported details and sorting fields, saves track/disc totals, and offers staged artwork and single-track lyrics edits. BPM, the Options tab, show-composer, play-count reset, and several technical File fields remain unimplemented; the dialog is not yet field-for-field equivalent to iTunes. Exact behavior for every iTunes media type and multi-song dialog was not observed.
 
+## Recently Added follow-up
+
+Investigation date: 2026-11-08, iTunes 12.13.11.1. REA 6.8.0 has no Windows native-UI provider (its UI capture is macOS-only), so the layout comes from a user-supplied screenshot of the running window ([saved image](evidence/itunes-recently-added.webp)); the menu options and bucket definitions come from the installed `iTunes.Resources/en.lproj/Localizable.strings`.
+
+- **Location.** "Recently Added" is the first item in the sidebar's Library section, above Artists, Albums, Songs, Genres and Downloaded.
+- **Layout.** A full-width album grid, one tile per album: square artwork, album title, then artist, both on single truncated lines. Albums without artwork show a grey placeholder with a music note. There is no added date on the tiles.
+- **Grouping.** Albums are divided into bold, left-aligned section headers named for relative date ranges, not calendar years. The screenshot shows "This Month" followed by "Last 3 Months". Each section starts a new row, so a short section leaves the rest of its row empty.
+- **Bucket definitions.** The string table's own comments define the date-range labels: This Week (last 7 days), This Month (last 30 days), Last 3 Months, Last 6 Months, Last Year, and This Year (the rest of the current year). The buckets are rolling windows rather than calendar months, and each album appears once, in the newest bucket that contains it. "Today" and "Yesterday" are commented "Used for Most Recents header in Grid View". Which buckets actually appear depends on how old the library's additions are; only "This Month" and "Last 3 Months" were seen.
+- **Range control.** The View menu has a "Recently Added" submenu with None, This Month, Last 3 Months, Last 6 Months and Last Year, which sets how far back the view reaches. The menu also has "Show Recently Added" and "Hide Recently Added" commands. "Show More", "Show Less" and "Show %S More" strings appear beside a "Recently Added" label, suggesting a shortened, expandable shelf elsewhere (for example in the library selector).
+- **Order and album date (user-confirmed).** Within a section albums are newest first. An album's added date is when its first track was added; tracks added to it later do not move it.
+- **Not established.** The exact boundaries of each bucket.
+
+WBTunes' Recently Added mode (`VisualAlbumsWindow`) already sorts by each album's earliest `date_added`, newest first, which matches iTunes. It shows one undivided, paged grid with "Added <date>" on each card, and has no date-range sections or range limit.
+
 ## Organization model
 
 The useful model is a catalog of tracks plus ordered playlist memberships and a separate folder hierarchy. A playlist refers to catalog tracks; it does not need its own audio-file copies. A playlist folder contains playlists and folders, rather than individual songs. Removing the container is distinct from deleting a song or its physical file. Apple's [playlist-folder guide](https://support.apple.com/en-euro/guide/itunes/itns3140/windows) documents those distinctions. The embedded `IITUserPlaylist` interface independently exposes `Parent`, `CreatePlaylist`, `CreateFolder`, and `Smart`.

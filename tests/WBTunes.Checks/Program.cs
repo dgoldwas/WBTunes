@@ -364,6 +364,26 @@ try
     var generated = orderStore.QueryTracks(new() { PlaylistId = byNameList, SortBy = "PlaylistOrder" });
     Check(generated.Select(t => t.Title).SequenceEqual(new[] { "Alpha", "Beta", "Gamma" }) && generated.Select(t => t.SmartPlaylistOrder).SequenceEqual(new long?[] { 0, 1, 2 }) && generated.All(t => t.PlaylistPosition == null), "Playlist Order shows the order a smart playlist generates");
     Check(orderStore.QueryQueue(new() { PlaylistId = byNameList, SortBy = "PlaylistOrder" }).Select(e => e.TrackId).SequenceEqual(generated.Select(t => t.Id)), "Playing a smart playlist follows its generated order");
+
+    // Recently Added: iTunes-style date-range sections, and the range limit on the album query.
+    var raToday = new DateTime(2026, 11, 8);
+    string RaSection(DateTime localDay) => RecentlyAdded.Section(DateTime.SpecifyKind(localDay.AddHours(12), DateTimeKind.Local).ToUniversalTime().ToString("O"), raToday);
+    Check(RaSection(raToday) == "This Week" && RaSection(raToday.AddDays(-6)) == "This Week" && RaSection(raToday.AddDays(-7)) == "This Month" && RaSection(raToday.AddDays(-29)) == "This Month"
+          && RaSection(raToday.AddDays(-30)) == "Last 3 Months" && RaSection(raToday.AddMonths(-3)) == "Last 3 Months" && RaSection(raToday.AddMonths(-3).AddDays(-1)) == "Last 6 Months"
+          && RaSection(raToday.AddMonths(-6).AddDays(-1)) == "Last Year" && RaSection(raToday.AddYears(-1)) == "Last Year" && RaSection(raToday.AddYears(-1).AddDays(-1)) == "2025"
+          && RaSection(new DateTime(2019, 3, 1)) == "2019" && RecentlyAdded.Section("", raToday) == "Date unknown",
+          "Recently Added groups albums into This Week, This Month, Last 3 and 6 Months, Last Year, then calendar years");
+    Check(RecentlyAdded.AddedSince("All", raToday) == null && RecentlyAdded.AddedSince("bogus", raToday) == null && RecentlyAdded.Normalize("bogus") == "All"
+          && RecentlyAdded.FirstDay("Month", raToday) == raToday.AddDays(-29) && RecentlyAdded.FirstDay("Year", raToday) == raToday.AddYears(-1), "Recently Added ranges start on the expected day, and an unknown range means no limit");
+    var recentStore = new LibraryStore(Path.Combine(folder, "recent.db"));
+    var recentNow = DateTime.UtcNow;
+    foreach (var (title, album, daysAgo) in new[] { ("New 1", "Fresh", 2), ("Old 1", "Grown", 200), ("Old 2", "Grown", 1), ("Older", "Ancient", 900) })
+        recentStore.AddTrack(new Track { Title = title, Album = album, Artist = "A", DateAdded = recentNow.AddDays(-daysAgo), Location = Path.Combine(folder, "recent-" + title + ".mp3") });
+    var allRecent = recentStore.QueryVisualAlbums(new(), 0, 10, false, sortBy: "RecentlyAdded").Select(a => a.Album).ToArray();
+    var lastMonth = recentStore.QueryVisualAlbums(new(), 0, 10, false, sortBy: "RecentlyAdded", addedSince: RecentlyAdded.AddedSince("Month", DateTime.Today)).Select(a => a.Album).ToArray();
+    var lastYear = recentStore.QueryVisualAlbums(new(), 0, 10, false, sortBy: "RecentlyAdded", addedSince: RecentlyAdded.AddedSince("Year", DateTime.Today)).Select(a => a.Album).ToArray();
+    Check(allRecent.SequenceEqual(new[] { "Fresh", "Grown", "Ancient" }) && lastMonth.SequenceEqual(new[] { "Fresh" }) && lastYear.SequenceEqual(new[] { "Fresh", "Grown" }),
+          "Recently Added dates an album by its first song, newest first, and the range limit drops albums first added before it");
     Check(orderStore.QueryTracks(new() { PlaylistId = byNameList, SortBy = "PlaylistOrder", Desc = true, Search = "Gamma", SearchField = "Title" }).Single().SmartPlaylistOrder == 2, "Filtering a smart playlist keeps its generated numbers");
     var playedId = orderStore.QueryTracks(new() { Search = "Beta", SearchField = "Title" }).Single().Id; orderStore.RecordPlay(playedId);
     Check(PickedBy("mostRecentlyPlayed") == "Beta" && PickedBy("leastRecentlyPlayed") != "Beta", "Limits can pick by most or least recently played, with never-played tracks counting as least recent");

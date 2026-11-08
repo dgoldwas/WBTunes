@@ -2326,7 +2326,7 @@ public partial class MainWindow : Window
             {
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
-            });
+            }, settings.VisualRecentlyAddedRange, range => { settings.VisualRecentlyAddedRange = range; SaveSettings(); });
             VisualLibraryHost.Content = visualLibrary;
         }
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
@@ -2925,6 +2925,7 @@ public partial class MainWindow : Window
         public bool AlbumArtworkInSongList { get; set; } = true;
         public int VisualLayoutVersion { get; set; }
         public bool VisualRecentlyAdded { get; set; }
+        public string VisualRecentlyAddedRange { get; set; } = RecentlyAdded.DefaultRange;
         public bool ColumnBrowserVisibleSongs { get; set; } = true;
         public bool ColumnBrowserVisibleAlbums { get; set; }
         public string VisualAlbumSort { get; set; } = "Artist";

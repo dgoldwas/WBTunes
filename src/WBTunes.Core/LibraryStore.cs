@@ -766,7 +766,8 @@ public sealed partial class LibraryStore
         return rows;
     }
 
-    public IReadOnlyList<VisualAlbum> QueryVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken = default, string sortBy = "Artist")
+    /// <param name="addedSince">When set, only albums whose first song was added at or after this stored date_added value.</param>
+    public IReadOnlyList<VisualAlbum> QueryVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken = default, string sortBy = "Artist", string? addedSince = null)
     {
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested();
@@ -784,7 +785,8 @@ public sealed partial class LibraryStore
             "RecentlyAdded" => "min(coalesce(t.date_added,'')) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
             _ => "album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE"
         };
-        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, min(coalesce(t.date_added,'')), count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
+        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, min(coalesce(t.date_added,'')), count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation {(addedSince != null ? "HAVING min(coalesce(t.date_added,'')) >= $visual_added_since" : "")} ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
+        if (addedSince != null) cmd.Parameters.AddWithValue("$visual_added_since", addedSince);
         cmd.Parameters.AddWithValue("$visual_limit", Math.Clamp(limit, 1, 500));
         cmd.Parameters.AddWithValue("$visual_offset", Math.Max(0, offset));
         using var reader = cmd.ExecuteReader();

@@ -24,6 +24,11 @@ internal sealed class VisualAlbumsWindow : UserControl
     readonly Button previous = new() { Content = "← Previous", Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 6, 12, 6) };
     readonly Button next = new() { Content = "Next →", Padding = new Thickness(12, 6, 12, 6) };
     readonly ComboBox sortBox = new() { Width = 150, Margin = new Thickness(14, 0, 0, 0) };
+    readonly ComboBox rangeBox = new() { Width = 140, Margin = new Thickness(14, 0, 0, 0) };
+    readonly TextBlock rangeLabel = new() { Text = "Show", Margin = new Thickness(18, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel sections = new();
+    string recentlyAddedRange;
+    readonly Action<string> saveRecentlyAddedRange;
     readonly Action<string> saveSort;
     readonly Action<bool> saveRecentlyAdded;
     readonly Action<string?, bool, int> saveNavigation;
@@ -44,8 +49,9 @@ internal sealed class VisualAlbumsWindow : UserControl
     public VisualAlbumsWindow(LibraryStore store, TrackQuery query, bool groupCompilations, Func<TrackQuery, QueueEntry, bool, Task> play, string sortBy, Action<string> saveSort, string? selectedArtist, bool artistMode, int pageOffset, Action<string?, bool, int> saveNavigation)
         : this(store, query, groupCompilations, play, sortBy, false, saveSort, _ => { }, selectedArtist, artistMode, pageOffset, saveNavigation) { }
 
-    public VisualAlbumsWindow(LibraryStore store, TrackQuery query, bool groupCompilations, Func<TrackQuery, QueueEntry, bool, Task> play, string sortBy, bool recentlyAdded, Action<string> saveSort, Action<bool> saveRecentlyAdded, string? selectedArtist, bool artistMode, int pageOffset, Action<string?, bool, int> saveNavigation)
+    public VisualAlbumsWindow(LibraryStore store, TrackQuery query, bool groupCompilations, Func<TrackQuery, QueueEntry, bool, Task> play, string sortBy, bool recentlyAdded, Action<string> saveSort, Action<bool> saveRecentlyAdded, string? selectedArtist, bool artistMode, int pageOffset, Action<string?, bool, int> saveNavigation, string? recentlyAddedRange = null, Action<string>? saveRecentlyAddedRange = null)
     {
+        this.recentlyAddedRange = RecentlyAdded.Normalize(recentlyAddedRange); this.saveRecentlyAddedRange = saveRecentlyAddedRange ?? (_ => { });
         this.store = store; baseQuery = query; this.groupCompilations = groupCompilations; this.play = play; this.saveSort = saveSort; this.saveRecentlyAdded = saveRecentlyAdded; this.saveNavigation = saveNavigation;
         this.selectedArtist = null; this.artistMode = false; offset = Math.Max(0, pageOffset / PageSize * PageSize);
         standardAlbumSortBy = new[] { "Artist", "Album", "Tracks", "Year" }.Contains(sortBy) ? sortBy : "Artist";
@@ -71,6 +77,18 @@ internal sealed class VisualAlbumsWindow : UserControl
         };
         viewButtons.Children.Add(new TextBlock { Text = "Sort", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         viewButtons.Children.Add(sortBox);
+        System.Windows.Automation.AutomationProperties.SetName(rangeBox, "How far back Recently Added reaches");
+        foreach (var (value, label) in RecentlyAdded.Ranges)
+            rangeBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+        rangeBox.SelectedItem = rangeBox.Items.OfType<ComboBoxItem>().First(x => Equals(x.Tag, this.recentlyAddedRange));
+        rangeBox.SelectionChanged += (_, _) =>
+        {
+            if (rangeBox.SelectedItem is not ComboBoxItem selected || selected.Tag is not string value || value == this.recentlyAddedRange) return;
+            this.recentlyAddedRange = value; this.saveRecentlyAddedRange(value); offset = 0; SaveNavigation();
+            _ = ShowAlbumsAsync();
+        };
+        viewButtons.Children.Add(rangeLabel);
+        viewButtons.Children.Add(rangeBox);
         var helper = new TextBlock { Text = "Browse albums in your current library view", Margin = new Thickness(0, 0, 0, 14) };
         helper.SetResourceReference(ForegroundProperty, "TextMuted"); top.Children.Add(helper);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root }; outer.Children.Add(scroll);
@@ -110,7 +128,9 @@ internal sealed class VisualAlbumsWindow : UserControl
     {
         var token = lifetime.Token; var request = ++generation;
         heading.Text = playlistMode ? playlistHeading : artistMode ? "Your artists" : selectedArtist ?? (recentlyAddedMode ? "Recently Added" : "Your albums");
-        visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); playlistRows.Children.Clear();
+        visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); sections.Children.Clear(); playlistRows.Children.Clear();
+        var grouped = recentlyAddedMode && !artistMode && !playlistMode;
+        rangeLabel.Visibility = rangeBox.Visibility = grouped ? Visibility.Visible : Visibility.Collapsed;
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
         if (playlistMode) root.Children.Add(navigation);
         if (!playlistMode && selectedArtist != null && !artistMode)
@@ -120,7 +140,7 @@ internal sealed class VisualAlbumsWindow : UserControl
             root.Children.Add(backToArtists);
         }
         if (previous.Parent is Panel oldNavigation) { oldNavigation.Children.Remove(previous); oldNavigation.Children.Remove(next); }
-        navigation.Children.Add(previous); navigation.Children.Add(next); if (!playlistMode) root.Children.Add(navigation); root.Children.Add(status); root.Children.Add(playlistMode ? playlistRows : cards);
+        navigation.Children.Add(previous); navigation.Children.Add(next); if (!playlistMode) root.Children.Add(navigation); root.Children.Add(status); root.Children.Add(playlistMode ? playlistRows : grouped ? sections : cards);
         status.Text = playlistMode ? "Loading playlist…" : "Loading albums…"; previous.IsEnabled = next.IsEnabled = false;
         try
         {
@@ -177,12 +197,29 @@ internal sealed class VisualAlbumsWindow : UserControl
                 }
                 return;
             }
-            var albums = await Task.Run(() => store.QueryVisualAlbums(browseQuery, offset, PageSize + 1, groupCompilations && selectedArtist == null, token, albumSortBy), token);
+            var today = DateTime.Today;
+            var addedSince = grouped ? RecentlyAdded.AddedSince(recentlyAddedRange, today) : null;
+            var albums = await Task.Run(() => store.QueryVisualAlbums(browseQuery, offset, PageSize + 1, groupCompilations && selectedArtist == null, token, albumSortBy, addedSince), token);
             if (token.IsCancellationRequested || request != generation) return;
             previous.IsEnabled = offset > 0; next.IsEnabled = albums.Count > PageSize;
-            status.Text = albums.Count == 0 ? "No albums match these filters." : $"Albums {offset + 1:N0}–{offset + Math.Min(PageSize, albums.Count):N0}";
+            status.Text = albums.Count == 0 ? (addedSince != null ? "No albums were added in this period." : "No albums match these filters.") : $"Albums {offset + 1:N0}–{offset + Math.Min(PageSize, albums.Count):N0}";
+            Panel target = cards;
+            string? currentSection = null;
             foreach (var album in albums.Take(PageSize))
             {
+                if (grouped)
+                {
+                    var section = RecentlyAdded.Section(album.DateAdded, today);
+                    if (section != currentSection)
+                    {
+                        currentSection = section;
+                        var header = new TextBlock { Text = section, FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, sections.Children.Count == 0 ? 4 : 18, 0, 12) };
+                        header.SetResourceReference(ForegroundProperty, "TextPrimary");
+                        System.Windows.Automation.AutomationProperties.SetHeadingLevel(header, System.Windows.Automation.AutomationHeadingLevel.Level2);
+                        sections.Children.Add(header);
+                        target = new WrapPanel(); sections.Children.Add(target);
+                    }
+                }
                 var cover = new Image { Width = 184, Height = 184, Stretch = Stretch.UniformToFill };
                 var placeholder = new TextBlock { Text = "♫", FontSize = 52, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 placeholder.SetResourceReference(ForegroundProperty, "TextMuted");
@@ -195,16 +232,14 @@ internal sealed class VisualAlbumsWindow : UserControl
                 title.SetResourceReference(ForegroundProperty, "TextPrimary"); panel.Children.Add(title);
                 var artistName = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist, Width = 184, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 5, 0, 0) };
                 artistName.SetResourceReference(ForegroundProperty, "TextMuted"); panel.Children.Add(artistName);
+                var tip = $"{album.TrackCount:N0} tracks";
                 if (recentlyAddedMode && DateTimeOffset.TryParse(album.DateAdded, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var added))
-                {
-                    var addedDate = new TextBlock { Text = "Added " + added.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture), Width = 184, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 6, 0, 0) };
-                    addedDate.SetResourceReference(ForegroundProperty, "TextMuted"); panel.Children.Add(addedDate);
-                }
-                var button = new Button { Content = panel, Width = 212, Padding = new Thickness(14), Margin = new Thickness(0, 0, 12, 14), BorderThickness = new Thickness(0), ToolTip = $"{album.TrackCount:N0} tracks" };
+                    tip += " · Added " + added.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
+                var button = new Button { Content = panel, Width = 212, Padding = new Thickness(14), Margin = new Thickness(0, 0, 12, 14), BorderThickness = new Thickness(0), ToolTip = tip };
                 button.SetResourceReference(BackgroundProperty, "SurfaceAltBackground");
                 System.Windows.Automation.AutomationProperties.SetName(button, $"{album.Album}, {album.Artist}, {album.TrackCount} tracks");
                 button.Click += async (_, _) => await ShowAlbumAsync(album);
-                cards.Children.Add(button);
+                target.Children.Add(button);
                 _ = LoadArtworkAsync(album.ArtworkPath, cover, request, token);
             }
         }
