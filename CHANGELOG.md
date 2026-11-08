@@ -2,6 +2,7 @@
 
 ## 2026.11.07.01 — 2026-11-07
 
+- New **Discover** view, under Albums in the sidebar, with picks from your whole library based on what you've played and when. Pick up the album you played last, shuffle every song you've never played, or browse shelves of albums: recently played, never played, ones you know but haven't heard in over three years, ones added on today's date in earlier years, and recently added. The picks stay the same all day; **Deal again** draws new ones and **Shuffle these** plays a shelf's albums together. Click an album to open it in the song list, or hover over its cover to play it. WBTunes still opens on your songs or albums, never on Discover.
 - When the song list is sorted by album or album artist, each album now appears as a block: a heading with the album, artist, year, number of songs and length, and the album's cover beside its songs. Hover over a cover to play or shuffle the album, or click it to select the album's songs. Covers of short albums shrink to fit, so singles don't leave gaps. Turn this off with **View > Album artwork in song list**.
 - The song that's playing is shown in bold in the song list, and its album's heading has a speaker icon.
 - Sorting by album keeps albums that share a name apart, such as two different "Greatest Hits", and sorting by album artist lists each album in turn instead of mixing their songs. Playing from a list sorted this way plays each album through. Sorting by album artist is also much faster on a large library. The first launch after updating takes a few extra seconds to prepare this.

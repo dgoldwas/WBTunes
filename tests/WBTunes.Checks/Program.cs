@@ -127,6 +127,30 @@ try
         cmd.CommandText = "SELECT group_concat(name) FROM sqlite_master WHERE type='index' AND name IN ('tracks_sort_album','tracks_sort_album_owner','tracks_sort_album_artist_album')";
         Check((string)cmd.ExecuteScalar()! is var names && names.Contains("tracks_sort_album_owner") && names.Contains("tracks_sort_album_artist_album") && !names.Split(',').Contains("tracks_sort_album"), "Album and album artist sorts have indexes in their new order, replacing the old album index");
     }
+    // Discover: album summaries from the store, and the picks made from them.
+    albumStore.RecordPlay(night1); albumStore.RecordPlay(night2);
+    var summaries = albumStore.ReadAlbumSummaries(true);
+    Check(summaries.Count == 5 && summaries.Single(a => a.Album == "Hits 2000") is { Compilation: true, Artist: "Various artists", Tracks: 3, PlayedTracks: 0 }
+        && summaries.Single(a => a.Album == "Bohemian Days") is { PlayedTracks: 2, Tracks: 2, LastPlayed.Length: > 0 } && summaries.Count(a => a.Album == "Greatest Hits") == 2, "Discover summarizes each album: songs, songs heard, last play, and a compilation as one album");
+    var today = new DateTime(2026, 11, 7, 12, 0, 0, DateTimeKind.Local);
+    string Iso(DateTime local) => new DateTimeOffset(local).ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+    AlbumSummary Summary(string name, long tracks, long heard, DateTime? played, DateTime added) => new(name, "Owner", false, "Owner", tracks, heard, played is { } p ? Iso(p) : "", Iso(added), 0, 0);
+    var library = new List<AlbumSummary>
+    {
+        Summary("Last night", 10, 10, today.AddHours(-14), today.AddYears(-1).AddDays(-20)), Summary("Last week", 10, 4, today.AddDays(-6), today.AddYears(-2).AddDays(-40)),
+        Summary("Old favourite", 12, 8, today.AddYears(-5), today.AddYears(-9).AddDays(-5)), Summary("Barely tried", 12, 1, today.AddYears(-5), today.AddYears(-9).AddDays(3)),
+        Summary("Anniversary", 9, 0, null, today.AddYears(-6)), Summary("Added today", 9, 0, null, today.AddHours(-1)),
+    };
+    for (var i = 0; i < 40; i++) library.Add(Summary($"Unheard {i:D2}", 8, 0, null, today.AddYears(-4).AddDays(-i - 10)));
+    var picks = DiscoverPicks.Choose(library, today);
+    Check(picks.LastPlayed?.Album == "Last night" && picks.RecentlyPlayed.Select(a => a.Album).SequenceEqual(new[] { "Last week", "Old favourite", "Barely tried" }), "Discover picks up the album played last and lists the others by most recent play");
+    Check(picks.NotHeardInYears.Select(a => a.Album).SequenceEqual(new[] { "Old favourite" }) && picks.NotHeardInYearsAlbums == 1, "Haven't heard in years needs an album mostly heard and not played for three years");
+    Check(picks.OnThisDay.Select(a => a.Album).SequenceEqual(new[] { "Anniversary" }), "On this day lists albums added on today's date in earlier years, not today");
+    Check(picks.NeverPlayedAlbums == 42 && picks.NeverPlayed.Count == 12 && picks.NeverPlayed.All(a => a.PlayedTracks == 0) && picks.NeverPlayedSongs == library.Sum(a => a.Tracks - a.PlayedTracks), "Never played deals twelve albums with no plays and counts every unplayed song");
+    Check(picks.RecentlyAdded.First().Album == "Added today" && picks.RecentlyAdded.Count == 12, "Recently added lists the newest albums first");
+    var again = DiscoverPicks.Choose(library, today.AddHours(6)); var redealt = DiscoverPicks.Choose(library, today, neverPlayedDeal: 1); var tomorrow = DiscoverPicks.Choose(library, today.AddDays(1));
+    Check(again.NeverPlayed.SequenceEqual(picks.NeverPlayed) && !redealt.NeverPlayed.SequenceEqual(picks.NeverPlayed) && !tomorrow.NeverPlayed.SequenceEqual(picks.NeverPlayed) && redealt.NotHeardInYears.SequenceEqual(picks.NotHeardInYears),
+        "Discover's random picks stay put all day, change with a new deal or a new day, and dealing one shelf leaves the others alone");
     var duplicateStore = new LibraryStore(Path.Combine(folder, "duplicate.db"));
     duplicateStore.ImportXml(path);
     var changedXml = Xml().Replace("<key>Track ID</key><integer>11</integer></dict><dict><key>Track ID</key><integer>10</integer>", "<key>Track ID</key><integer>10</integer></dict><dict><key>Track ID</key><integer>11</integer>");

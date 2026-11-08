@@ -48,7 +48,7 @@ public sealed class AlbumBlock : INotifyPropertyChanged
     {
         get
         {
-            if (!coverRequested) { coverRequested = true; loader.Request(this); }
+            if (!coverRequested) { coverRequested = true; loader.Request(Key, ArtworkPath, AlbumArtLoader.CoverSize, SetCover); }
             return cover;
         }
     }
@@ -116,19 +116,20 @@ internal sealed class AlbumArtLoader
     /// <summary>Forgets every cover, for when artwork has been edited.</summary>
     public void Clear() { cache.Clear(); recent.Clear(); generation++; }
 
-    public void Request(AlbumBlock block)
+    /// <summary>Hands <paramref name="apply"/> the album's cover, decoded for <paramref name="size"/> device-independent pixels, or null when it has none.</summary>
+    public void Request(string key, string path, double size, Action<BitmapSource?> apply)
     {
-        var pixels = VisualAlbumsWindow.ArtworkPixelWidth(CoverSize, displayScale());
-        if (cache.TryGetValue(block.Key, out var cached) && cached.Pixels >= pixels) { Touch(block.Key); block.SetCover(cached.Cover); return; }
-        _ = LoadAsync(block, pixels, generation);
+        var pixels = VisualAlbumsWindow.ArtworkPixelWidth(size, displayScale());
+        if (cache.TryGetValue(key, out var cached) && (cached.Pixels >= pixels || cached.Cover == null)) { Touch(key); apply(cached.Cover); return; }
+        _ = LoadAsync(key, path, pixels, apply, generation);
     }
-    async Task LoadAsync(AlbumBlock block, int pixels, int requestGeneration)
+    async Task LoadAsync(string key, string path, int pixels, Action<BitmapSource?> apply, int requestGeneration)
     {
         BitmapSource? cover = null;
         try
         {
             await gate.WaitAsync(lifetime);
-            try { cover = await Task.Run(() => Decode(block.ArtworkPath, pixels), lifetime); }
+            try { cover = await Task.Run(() => Decode(path, pixels), lifetime); }
             finally { gate.Release(); }
         }
         catch (OperationCanceledException) { return; }
@@ -138,10 +139,10 @@ internal sealed class AlbumArtLoader
             if (lifetime.IsCancellationRequested) return;
             if (requestGeneration == generation)
             {
-                cache[block.Key] = (cover, pixels); Touch(block.Key);
+                cache[key] = (cover, pixels); Touch(key);
                 while (cache.Count > Capacity && recent.Last is { } oldest) { cache.Remove(oldest.Value); recent.RemoveLast(); }
             }
-            block.SetCover(cover);
+            apply(cover);
         });
     }
     void Touch(string key) { recent.Remove(key); recent.AddFirst(key); }

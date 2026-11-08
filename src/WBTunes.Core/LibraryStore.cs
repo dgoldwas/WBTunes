@@ -814,6 +814,26 @@ public sealed partial class LibraryStore
         return rows;
     }
 
+    /// <summary>One row per named album in the whole library, for Discover. Albums are grouped as in the Albums view.</summary>
+    public IReadOnlyList<AlbumSummary> ReadAlbumSummaries(bool groupCompilations, CancellationToken cancellationToken = default)
+    {
+        using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT t.album,{AlbumOwner(groupCompilations)} AS album_owner,{AlbumCompilation(groupCompilations)} AS compilation,max(nullif(trim(t.album_artist),'')),count(*),sum(CASE WHEN t.imported_plays+t.local_plays>0 THEN 1 ELSE 0 END),max(max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))),min(nullif(t.date_added,'')),max(t.year),min(t.id) FROM tracks t WHERE trim(t.album)<>'' GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation";
+        using var r = cmd.ExecuteReader();
+        var rows = new List<AlbumSummary>();
+        string Text(int column) => r.IsDBNull(column) ? "" : r.GetString(column);
+        while (r.Read())
+        {
+            var compilation = r.GetInt64(2) != 0; var owner = Text(1);
+            var artist = compilation ? (Text(3) is { Length: > 0 } albumArtist ? albumArtist : "Various artists") : owner;
+            rows.Add(new AlbumSummary(Text(0), owner, compilation, artist, r.GetInt64(4), r.IsDBNull(5) ? 0 : r.GetInt64(5), Text(6), Text(7), r.IsDBNull(8) ? 0 : (int)r.GetInt64(8), r.GetInt64(9)));
+        }
+        return rows;
+    }
+
     /// <summary>Everything the search index needs from every track, read in one pass.</summary>
     public IReadOnlyList<SearchRow> ReadSearchRows(CancellationToken cancellationToken = default)
     {

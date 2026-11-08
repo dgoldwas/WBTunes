@@ -238,9 +238,13 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
         searchTimer.Stop(); changing = false;
         await RefreshAsync();
-        if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
-        else SetLibraryView(false, save: false);
-        SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+        // Discover may have been opened while the library was loading; leave it open.
+        if (!DiscoverOpen)
+        {
+            if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
+            else SetLibraryView(false, save: false);
+            SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+        }
         // Ready before the first keystroke, but out of the way of the library view loading.
         await Task.Delay(TimeSpan.FromSeconds(3));
         if (!closing && settings.FloatingSearch) await RefreshSearchIndexAsync();
@@ -278,6 +282,7 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded || closing)
             return;
+        if (RemoteView && DiscoverOpen) LeaveDiscover();
         if (RemoteView && settings.VisualLibraryView)
         {
             SetLibraryView(false);
@@ -505,7 +510,10 @@ public partial class MainWindow : Window
         finally { changing = false; }
     }
     async void AllAudio_Click(object sender, RoutedEventArgs e)
-        => await ShowAllAudioAsync();
+    {
+        LeaveDiscover();
+        await ShowAllAudioAsync();
+    }
     async Task ShowAllAudioAsync()
     {
         RememberViewSort();
@@ -525,6 +533,7 @@ public partial class MainWindow : Window
         {
             if (p.IsFolder)
                 return;
+            LeaveDiscover();
             RememberViewSort();
             playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear();
             ViewTitle.Text = p.Name;
@@ -540,6 +549,8 @@ public partial class MainWindow : Window
         if (!IsLoaded)
             return;
         if (albumScope != null && SearchBox.Text != albumScope.Album) { albumScope = null; UpdateSortControls(); }
+        // Searching from Discover shows the matching songs.
+        if (SearchBox.Text.Length > 0 && SearchBox.IsKeyboardFocusWithin) LeaveDiscover();
         refreshCancellation?.Cancel();
         searchTimer.Stop();
         searchTimer.Start();
@@ -2326,6 +2337,9 @@ public partial class MainWindow : Window
                 if (visualLibrary != null) visualLibrary.SetRecentlyAdded(false);
                 VisualAlbums_Click(this, new RoutedEventArgs());
                 break;
+            case "Discover":
+                ShowDiscover();
+                break;
             case "RecentlyAdded":
                 settings.VisualRecentlyAdded = true;
                 settings.VisualArtist = null; settings.VisualArtistMode = false; settings.VisualAlbumOffset = 0;
@@ -2353,8 +2367,76 @@ public partial class MainWindow : Window
         if (settings.VisualLibraryView) settings.ColumnBrowserVisibleAlbums = visible;
         else settings.ColumnBrowserVisibleSongs = visible;
     }
+    DiscoverView? discover;
+    bool DiscoverOpen => DiscoverHost.Visibility == Visibility.Visible;
+    /// <summary>Discover replaces the song list and its filters until another view is chosen. It isn't remembered, so WBTunes never opens on it.</summary>
+    void ShowDiscover()
+    {
+        if (RemoteView) return;
+        CloseNowPlaying();
+        discover ??= new DiscoverView(store, albumArt, new DiscoverView.Actions(PlayDiscoverAlbumAsync, OpenDiscoverAlbumAsync, PlayUnheardAsync, ShuffleAlbumsAsync, ShowRecentlyAddedFromDiscover), lifetime.Token);
+        DiscoverHost.Content ??= discover;
+        TracksView.Visibility = VisualLibraryHost.Visibility = Visibility.Collapsed;
+        DiscoverHost.Visibility = Visibility.Visible;
+        ViewActions.Visibility = PageNavigation.Visibility = Visibility.Collapsed;
+        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = Visibility.Collapsed;
+        ColumnBrowserBar.Visibility = FacetScroller.Visibility = Visibility.Collapsed;
+        MainContentGrid.RowDefinitions[2].Height = new GridLength(0);
+        SelectLibrarySection("Discover");
+        _ = discover.ShowAsync(GroupCompilations.IsChecked == true, xmlMonitor?.Version ?? -1);
+    }
+    /// <summary>Back to the songs or albums view that was showing before Discover.</summary>
+    void LeaveDiscover()
+    {
+        if (!DiscoverOpen) return;
+        if (settings.VisualLibraryView && !RemoteView) VisualAlbums_Click(this, new RoutedEventArgs()); else SetLibraryView(false, save: false);
+    }
+    AlbumScope ScopeOf(AlbumSummary album) => new(album.Album, album.Owner, album.Compilation);
+    TrackQuery AlbumQueryOf(AlbumSummary album) => VisualAlbumsWindow.AlbumQuery(new TrackQuery(), album.Album, album.Owner, album.Compilation, null, GroupCompilations.IsChecked == true);
+    async Task PlayDiscoverAlbumAsync(AlbumSummary album, bool shuffle)
+    {
+        try
+        {
+            var query = AlbumQueryOf(album);
+            var first = (await Task.Run(() => store.QueryQueue(query))).FirstOrDefault();
+            if (first != null) await PlayQueryAsync(query, first, shuffle);
+        }
+        catch (Exception e) { Report(e); }
+    }
+    /// <summary>Shows the album in the song list in track order, where its album block has the cover, Play and Shuffle.</summary>
+    async Task OpenDiscoverAlbumAsync(AlbumSummary album)
+    {
+        try { await ShowInLibraryAsync("Album", album.Album, scope: ScopeOf(album)); }
+        catch (Exception e) { Report(e); }
+    }
+    /// <summary>Shuffles every song in the library that has never been played.</summary>
+    async Task PlayUnheardAsync()
+    {
+        try { await PlayQueryAsync(new TrackQuery { MaximumPlayCount = 0 }, new QueueEntry(0, null), shuffle: true); }
+        catch (Exception e) { Report(e); }
+    }
+    /// <summary>Shuffles together the songs of every album on a Discover shelf.</summary>
+    async Task ShuffleAlbumsAsync(IReadOnlyList<AlbumSummary> albums)
+    {
+        try
+        {
+            var queries = albums.Select(AlbumQueryOf).ToArray();
+            var entries = await Task.Run(() => queries.SelectMany(store.QueryQueue).OrderBy(_ => Random.Shared.Next()).ToArray());
+            if (entries.Length == 0) return;
+            sharedPlaybackClient = null; sharedPlaybackId = 0; ++playRequest;
+            queue = entries; failedQueueTracks.Clear(); queueIndex = 0;
+            await PlayAvailableFromCurrentAsync();
+        }
+        catch (Exception e) { Report(e); }
+    }
+    void ShowRecentlyAddedFromDiscover()
+    {
+        if (LibraryNavigation.Items.OfType<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, "RecentlyAdded")) is { } recent) LibraryNavigation.SelectedItem = recent;
+    }
     void SetLibraryView(bool visual, bool save = true)
     {
+        DiscoverHost.Visibility = Visibility.Collapsed;
+        ViewActions.Visibility = PageNavigation.Visibility = Visibility.Visible;
         settings.VisualLibraryView = visual;
         ThemePalette.Apply(settings.DarkMode);
         TracksView.Visibility = visual ? Visibility.Collapsed : Visibility.Visible;

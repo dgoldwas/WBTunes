@@ -607,6 +607,38 @@ internal static class Program
                     searchBox.Text = ""; searchField.SelectedIndex = savedSearchField;
                     await (Task)refresh.Invoke(window, null)!; await Task.Delay(300);
                 }
+                {
+                    // Discover: a view of picks from the whole library, opened from the sidebar and never on launch.
+                    var navigation = (ListBox)window.FindName("LibraryNavigation");
+                    ListBoxItem Section(string tag) => navigation.Items.OfType<ListBoxItem>().First(item => Equals(item.Tag, tag));
+                    var discoverHost = (ContentControl)window.FindName("DiscoverHost"); var tracksPane = (FrameworkElement)window.FindName("TracksView");
+                    var settingsNow = (MainWindow.Settings)windowType.GetField("settings", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                    var visualBefore = settingsNow.VisualLibraryView;
+                    var heard = liveStore.QueryTracks(new TrackQuery { Album = "Blockette Album", MaximumPlayCount = 0, Limit = 1 }).First().Id; liveStore.RecordPlay(heard);
+                    navigation.SelectedItem = Section("Discover");
+                    object? picksNow = null;
+                    for (var retry = 0; retry < 100 && picksNow == null; retry++) { await Task.Delay(50); picksNow = discoverHost.Content?.GetType().GetProperty("Picks", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(discoverHost.Content); }
+                    if (discoverHost.Visibility != Visibility.Visible || tracksPane.Visibility != Visibility.Collapsed || ((FrameworkElement)window.FindName("ViewActions")).Visibility != Visibility.Collapsed || ((FrameworkElement)window.FindName("FacetScroller")).Visibility != Visibility.Collapsed || picksNow is not DiscoverPicks shown)
+                        throw new Exception("Discover did not replace the song list and its filters with its picks");
+                    if (shown.LastPlayed == null || shown.NeverPlayedAlbums == 0) throw new Exception("Discover did not show the last-played album or the never-played albums");
+                    discoverHost.UpdateLayout();
+                    var shuffleUnheard = Descendants(discoverHost).OfType<Button>().First(b => Descendants(b).OfType<TextBlock>().Any(t => t.Text == "Shuffle unplayed songs"));
+                    shuffleUnheard.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await Task.Delay(800);
+                    var unheardQueue = ((IReadOnlyList<QueueEntry>)windowType.GetField("queue", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!).Select(e => e.TrackId).ToArray();
+                    var unplayed = liveStore.QueryQueue(new TrackQuery { MaximumPlayCount = 0 }).Select(e => e.TrackId).ToHashSet();
+                    if (unheardQueue.Length != unplayed.Count || !unheardQueue.All(unplayed.Contains) || unheardQueue.Contains(heard)) throw new Exception("Shuffling unplayed songs queued songs that have been played, or left some out");
+                    windowType.GetMethod("Stop_Click", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, new RoutedEventArgs() });
+                    Console.WriteLine("PASS Discover replaces the song list with picks from the library, and shuffles exactly the songs never played");
+                    windowType.GetMethod("SaveSettings", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+                    var savedJson = System.IO.File.ReadAllText(System.IO.Path.Combine(App.DataDirectory, "settings.json"));
+                    if (settingsNow.VisualLibraryView != visualBefore || savedJson.Contains("Discover")) throw new Exception("Opening Discover was saved as the view to open on");
+                    navigation.SelectedItem = Section("Songs"); await Task.Delay(300);
+                    if (discoverHost.Visibility != Visibility.Collapsed || tracksPane.Visibility != Visibility.Visible || ((FrameworkElement)window.FindName("ViewActions")).Visibility != Visibility.Visible) throw new Exception("Choosing Songs did not leave Discover");
+                    navigation.SelectedItem = Section("Discover"); await Task.Delay(300);
+                    Node(dragList).IsSelected = true; await Task.Delay(400);
+                    if (discoverHost.Visibility != Visibility.Collapsed || navigation.SelectedItem == Section("Discover")) throw new Exception("Choosing a playlist did not leave Discover");
+                    Console.WriteLine("PASS Songs and playlists leave Discover, and WBTunes never opens on it");
+                }
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);
                 var dialogsType = windowType.Assembly.GetType("WBTunes.Desktop.Dialogs")!;
