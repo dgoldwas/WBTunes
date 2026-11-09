@@ -2,6 +2,8 @@
 
 ## 2026.11.09.03 ? 2026-11-09
 
+- Check for Updates now shows a dialog with release notes. Downloads run in the background, and WBTunes asks before closing to install the update.
+
 - Copy tracks from Songs or an album track list with Ctrl+C, and paste them into a regular playlist with Ctrl+V or the playlist?s right-click menu. Select multiple tracks with Ctrl or Shift. Double-click a track in an album to play it.
 - Cut tracks from a regular playlist with Ctrl+X and paste them into another playlist. Tracks are removed from the source only when the paste succeeds.
 

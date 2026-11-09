@@ -64,15 +64,15 @@ public static class UpdateService
     public static bool IsNewer(string candidate, string current) =>
         Version.TryParse(candidate, out var a) && (!Version.TryParse(current, out var b) || a > b);
 
-    /// <summary>Asks GitHub for the latest release. Returns null when there is nothing newer or GitHub can't be reached.</summary>
-    public static async Task<AvailableUpdate?> CheckAsync(CancellationToken cancellation)
+    /// <summary>Asks GitHub for the latest release, including the installed version.</summary>
+    public static async Task<AvailableUpdate?> CheckLatestAsync(CancellationToken cancellation)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         await AuthorizeAsync(request, cancellation);
         using var response = await http.SendAsync(request, cancellation);
-        if (!response.IsSuccessStatusCode) return null;
-        return ParseLatestRelease(await response.Content.ReadAsStringAsync(cancellation), CurrentVersion);
+        response.EnsureSuccessStatusCode();
+        return ParseLatestRelease(await response.Content.ReadAsStringAsync(cancellation), "0.0.0.0");
     }
 
     /// <summary>Downloads the installer, checks it against GitHub's SHA-256 and returns its path.</summary>

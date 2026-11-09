@@ -37,6 +37,18 @@ internal static class Program
             {
                 window.UpdateLayout();
                 await Task.Delay(200);
+                var updateDialogType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.UpdateDialog", throwOnError: true)!;
+                var sampleRelease = new AvailableUpdate("2026.12.01.01", "Test", "https://github.com/dgoldwas/WBTunes/releases/tag/v2026.12.01.01", "Setup.exe", "https://example.invalid/asset", 1048576, null);
+                foreach (var newer in new[] { true, false })
+                {
+                    var updateDialog = (Window)Activator.CreateInstance(updateDialogType, window, sampleRelease, newer)!;
+                    updateDialog.ShowActivated = false; updateDialog.Opacity = 0; updateDialog.ShowInTaskbar = false; updateDialog.Show(); updateDialog.UpdateLayout();
+                    var updateButtons = Descendants(updateDialog).OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
+                    if (!updateButtons.Contains("Release notes") || !updateButtons.Contains(newer ? "Later" : "Close") || updateButtons.Contains("Download and install") != newer)
+                        throw new Exception("Update dialog is missing its release notes or appropriate actions");
+                    updateDialog.Close();
+                }
+                Console.WriteLine("PASS Update dialogs show release notes and the appropriate download or close actions");
                 var originalWindowWidth = window.Width;
                 var originalWindowHeight = window.Height;
                 window.Width = 860; window.Height = 700; window.UpdateLayout();

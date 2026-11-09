@@ -7,7 +7,8 @@ namespace WBTunes.Desktop;
 public partial class MainWindow
 {
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(6) };
-    AvailableUpdate? availableUpdate;
+    AvailableUpdate? availableUpdate, latestRelease;
+    bool installPendingUpdate;
     string? pendingUpdateSetup, pendingUpdateVersion;
     bool updateDownloading;
 
@@ -32,7 +33,9 @@ public partial class MainWindow
 
     async Task<AvailableUpdate?> RefreshUpdateAsync()
     {
-        var update = await UpdateService.CheckAsync(lifetime.Token);
+        latestRelease = await UpdateService.CheckLatestAsync(lifetime.Token);
+        if (latestRelease == null) throw new InvalidOperationException("No published release with an installer was found.");
+        var update = UpdateService.IsNewer(latestRelease.Version, UpdateService.CurrentVersion) ? latestRelease : null;
         if (closing || updateDownloading) return null;
         availableUpdate = update;
         UpdateButton.Visibility = update == null ? Visibility.Collapsed : Visibility.Visible;
@@ -54,7 +57,7 @@ public partial class MainWindow
         {
             var update = await RefreshUpdateAsync();
             if (closing) return;
-            if (update == null) MessageBox.Show(this, $"WBTunes is up to date. You have version {UpdateService.CurrentVersion}, the latest release.", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (update == null) new UpdateDialog(this, latestRelease, false).ShowDialog();
             else Update_Click(sender, e);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -65,12 +68,9 @@ public partial class MainWindow
     async void Update_Click(object sender, RoutedEventArgs e)
     {
         if (busy) { MessageBox.Show(this, "Wait for the current operation to finish before updating WBTunes.", "WBTunes"); return; }
-        if (pendingUpdateSetup != null) { UpdateButton.IsEnabled = false; UpdateButtonText.Text = "Installing update…"; Close(); return; }
+        if (pendingUpdateSetup != null) { ConfirmInstallUpdate(); return; }
         if (availableUpdate is not { } update || updateDownloading) return;
-        var size = update.Size > 0 ? $" ({update.Size / 1048576.0:N0} MB)" : "";
-        if (MessageBox.Show(this,
-                $"WBTunes {update.Version} is available. You have {UpdateService.CurrentVersion}.\n\nDownload it{size} and install it now? WBTunes will close, Windows will ask for permission to install, and WBTunes will open again when the update is done.",
-                "Update WBTunes", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+        if (new UpdateDialog(this, update, true).ShowDialog() != true) return;
         updateDownloading = true;
         UpdateButton.IsEnabled = false;
         UpdateButtonText.Text = "Downloading update…";
@@ -80,16 +80,9 @@ public partial class MainWindow
             var setup = await UpdateService.DownloadAsync(update, progress, lifetime.Token);
             pendingUpdateSetup = setup; pendingUpdateVersion = update.Version;
             updateDownloading = false;
-            if (busy)
-            {
-                // Something started while downloading; install once it is done.
-                UpdateButtonText.Text = "Install Update"; UpdateButton.IsEnabled = true;
-                UpdateButton.ToolTip = $"WBTunes {update.Version} is downloaded. Click to close WBTunes and install it.";
-                return;
-            }
-            UpdateButtonText.Text = "Installing update…";
-            // Window_Closing starts the installer once the library is saved and WBTunes is about to exit.
-            Close();
+            UpdateButtonText.Text = "Restart to update"; UpdateButton.IsEnabled = true;
+            UpdateButton.ToolTip = $"WBTunes {update.Version} is downloaded. Click to install it.";
+            ConfirmInstallUpdate();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex)
@@ -99,10 +92,18 @@ public partial class MainWindow
         }
     }
 
+    void ConfirmInstallUpdate()
+    {
+        if (busy) { MessageBox.Show(this, "Wait for the current operation to finish before updating WBTunes.", "WBTunes"); return; }
+        if (MessageBox.Show(this, $"WBTunes {pendingUpdateVersion} is ready. Close WBTunes to install it and reopen?", "Update ready", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        installPendingUpdate = true;
+        Close();
+    }
+
     /// <summary>Called as WBTunes finishes closing: hands a downloaded update to the installer helper.</summary>
     void LaunchPendingUpdate()
     {
-        if (pendingUpdateSetup == null) return;
+        if (!installPendingUpdate || pendingUpdateSetup == null) return;
         try { UpdateService.LaunchInstallerAfterExit(pendingUpdateSetup, pendingUpdateVersion ?? ""); }
         catch (Exception ex) { MessageBox.Show(this, $"The update couldn't be started: {ex.Message}\n\nRun {pendingUpdateSetup} to install it.", "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
