@@ -670,13 +670,13 @@ internal static class Program
                     Console.WriteLine("PASS Discover replaces the song list with picks from the library, and shuffles exactly the songs never played");
                     windowType.GetMethod("SaveSettings", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
                     var savedJson = System.IO.File.ReadAllText(System.IO.Path.Combine(App.DataDirectory, "settings.json"));
-                    if (settingsNow.VisualLibraryView != visualBefore || savedJson.Contains("Discover")) throw new Exception("Opening Discover was saved as the view to open on");
+                    if (settingsNow.VisualLibraryView != visualBefore || !settingsNow.LastViewDiscover || !savedJson.Contains("\"LastViewDiscover\": true")) throw new Exception("Opening Discover was not saved as the view to open on");
                     navigation.SelectedItem = Section("Songs"); await Task.Delay(300);
                     if (discoverHost.Visibility != Visibility.Collapsed || tracksPane.Visibility != Visibility.Visible || ((FrameworkElement)window.FindName("ViewActions")).Visibility != Visibility.Visible) throw new Exception("Choosing Songs did not leave Discover");
                     navigation.SelectedItem = Section("Discover"); await Task.Delay(300);
                     Node(dragList).IsSelected = true; await Task.Delay(400);
                     if (discoverHost.Visibility != Visibility.Collapsed || navigation.SelectedItem == Section("Discover")) throw new Exception("Choosing a playlist did not leave Discover");
-                    Console.WriteLine("PASS Songs and playlists leave Discover, and WBTunes never opens on it");
+                    Console.WriteLine("PASS Discover is remembered, and Songs and playlists leave it");
                 }
                 if (selectedBeforeRandom != null) Node(selectedBeforeRandom.Id).IsSelected = true; else ((Button)window.FindName("LibraryRootButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(400);

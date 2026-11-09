@@ -1250,6 +1250,47 @@ public partial class MainWindow : Window
         await ReloadPlaylistsAsync();
         await RefreshAsync();
     }
+    const string TrackClipboardFormat = "WBTunes.TrackSelection.v1";
+    sealed record TrackClipboard(string Token, long[] TrackIds, long? SourcePlaylist, long[] Positions);
+    TrackClipboard? trackClipboard;
+    bool pastingTracks;
+    void CopyTracks(IEnumerable<Track> tracks, bool cut)
+    {
+        if (RemoteView) { Status.Text = "Copying from a shared library is not available."; return; }
+        var selected = tracks.ToArray();
+        if (selected.Length == 0) return;
+        if (cut && (playlistId is not long id || playlists.FirstOrDefault(p => p.Id == id) is not { IsSmart: false, IsFolder: false } || selected.Any(t => !t.PlaylistPosition.HasValue)))
+        { Status.Text = "Cut is available in regular playlists."; return; }
+        var clip = new TrackClipboard(Guid.NewGuid().ToString("N"), selected.Select(t => t.Id).ToArray(), cut ? playlistId : null, cut ? selected.Select(t => t.PlaylistPosition!.Value).ToArray() : Array.Empty<long>());
+        try { Clipboard.SetData(TrackClipboardFormat, clip.Token); trackClipboard = clip; Status.Text = $"{(cut ? "Cut" : "Copied")} {selected.Length:N0} tracks. Paste into a regular playlist."; }
+        catch (System.Runtime.InteropServices.ExternalException) { ShowNotice("The clipboard is in use. Try again.", warning: true); }
+    }
+    IEnumerable<Track> SelectedTracksInDisplayOrder() => TracksGrid.Items.OfType<TrackRow>().Where(row => TracksGrid.SelectedItems.Contains(row)).Select(row => row.Track);
+    void CopyTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(SelectedTracksInDisplayOrder(), false);
+    void CutTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(SelectedTracksInDisplayOrder(), true);
+    async void PasteTracks_Click(object sender, RoutedEventArgs e)
+    {
+        if (pastingTracks) return;
+        var target = sender is MenuItem && (PlaylistsTree.IsKeyboardFocusWithin || ((sender as MenuItem)?.Parent is ContextMenu menu && ReferenceEquals(menu.PlacementTarget, PlaylistsTree)))
+            ? (PlaylistsTree.SelectedItem as TreeViewItem)?.Tag as Playlist : playlists.FirstOrDefault(p => p.Id == playlistId);
+        if (RemoteView || target is not { IsSmart: false, IsFolder: false }) { Status.Text = "Choose a regular playlist to paste tracks."; return; }
+        try
+        {
+            var clip = trackClipboard;
+            if (clip == null || !Clipboard.ContainsData(TrackClipboardFormat) || !Equals(Clipboard.GetData(TrackClipboardFormat), clip.Token)) { Status.Text = "Copy or cut tracks before pasting."; return; }
+            pastingTracks = true;
+            await Task.Run(() => store.PastePlaylistTracks(target.Id, clip.TrackIds, clip.SourcePlaylist, clip.Positions));
+            if (clip.SourcePlaylist.HasValue && ReferenceEquals(trackClipboard, clip)) trackClipboard = null;
+            await ReloadPlaylistsAsync(); await RefreshAsync();
+            Status.Text = $"Pasted {clip.TrackIds.Length:N0} tracks into {target.Name}.";
+        }
+        catch (Exception ex) { ShowNotice($"Could not paste tracks. {ex.Message}", warning: true); }
+        finally { pastingTracks = false; }
+    }
+    void PlaylistClipboard_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; PasteTracks_Click(sender, e); }
+    }
     async void AddToPlaylist_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
@@ -2362,6 +2403,7 @@ public partial class MainWindow : Window
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
             }, settings.VisualRecentlyAddedRange, range => { settings.VisualRecentlyAddedRange = range; SaveSettings(); });
+            visualLibrary.CopySelection = tracks => CopyTracks(tracks, false);
             VisualLibraryHost.Content = visualLibrary;
         }
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
@@ -2754,6 +2796,12 @@ public partial class MainWindow : Window
         if (inlineEditing)
         {
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; CommitInlineEditAndMoveDown(); }
+            return;
+        }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.C or Key.X or Key.V)
+        {
+            e.Handled = true;
+            if (e.Key == Key.C) CopyTracks_Click(sender, e); else if (e.Key == Key.X) CutTracks_Click(sender, e); else PasteTracks_Click(sender, e);
             return;
         }
         if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; BeginInlineEditFromKeyboard(); return; }

@@ -493,6 +493,17 @@ try
         SortBy = "PlaylistOrder"
     }).First().PlaylistPosition == 0, "Removing one occurrence preserves its duplicate");
     Check(store.QueryTracks(new() { PlaylistId = reorder, SortBy = "PlaylistOrder" }).Select(t => t.PlaylistPosition).SequenceEqual(new long?[] { 0, 1 }), "Removing an occurrence closes playlist position gaps");
+    var pasteSource = store.CreatePlaylist("Cut source"); var pasteTarget = store.CreatePlaylist("Paste target");
+    store.AddToPlaylist(pasteSource, new[] { track.Id, otherTrack.Id, track.Id });
+    store.PastePlaylistTracks(pasteTarget, new[] { track.Id, track.Id });
+    Check(store.CountTracks(new() { PlaylistId = pasteSource }) == 3 && store.CountTracks(new() { PlaylistId = pasteTarget }) == 2, "Copy paste keeps source and duplicate occurrences");
+    store.PastePlaylistTracks(pasteTarget, new[] { track.Id, track.Id }, pasteSource, new long[] { 0, 2 });
+    Check(store.QueryTracks(new() { PlaylistId = pasteSource }).Single().Id == otherTrack.Id && store.CountTracks(new() { PlaylistId = pasteTarget }) == 4, "Cut paste moves selected occurrences and preserves duplicates");
+    var staleCut = false;
+    try { store.PastePlaylistTracks(pasteTarget, new[] { track.Id }, pasteSource, new long[] { 0 }); } catch (InvalidOperationException) { staleCut = true; }
+    Check(staleCut && store.CountTracks(new() { PlaylistId = pasteSource }) == 1 && store.CountTracks(new() { PlaylistId = pasteTarget }) == 4, "A stale cut changes neither playlist");
+    store.PastePlaylistTracks(pasteSource, new[] { otherTrack.Id }, pasteSource, new long[] { 0 });
+    Check(store.QueryTracks(new() { PlaylistId = pasteSource }).Single().Id == otherTrack.Id, "Cut and paste within one playlist preserves its track");
     var folderId = store.CreateFolder("New folder");
     Check(store.GetPlaylists().Single(x => x.Id == folderId).IsFolder, "Native playlist folders persist");
     var added = store.AddTrack(new()

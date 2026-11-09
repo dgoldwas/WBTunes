@@ -1416,6 +1416,40 @@ public sealed partial class LibraryStore
         cmd.ExecuteNonQuery();
         tx.Commit();
     }
+    /// <summary>Appends tracks and, for a cut, removes the verified source occurrences in one transaction.</summary>
+    public void PastePlaylistTracks(long targetId, IReadOnlyList<long> trackIds, long? sourceId = null, IReadOnlyList<long>? sourcePositions = null)
+    {
+        if (trackIds.Count == 0) return;
+        if (sourceId.HasValue && (sourcePositions == null || sourcePositions.Count != trackIds.Count || sourcePositions.Distinct().Count() != sourcePositions.Count))
+            throw new InvalidOperationException("The cut selection is invalid.");
+        using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = "SELECT is_folder OR is_smart FROM playlists WHERE id=$p"; cmd.Parameters.AddWithValue("$p", targetId);
+        if (cmd.ExecuteScalar() is not long valid || valid != 0) throw new InvalidOperationException("Choose a regular playlist.");
+        if (sourceId.HasValue)
+        {
+            cmd.Parameters["$p"].Value = sourceId.Value;
+            if (cmd.ExecuteScalar() is not long sourceValid || sourceValid != 0) throw new InvalidOperationException("The source playlist is no longer available.");
+            cmd.CommandText = "SELECT track_id FROM playlist_items WHERE playlist_id=$p AND position=$position";
+            cmd.Parameters.AddWithValue("$position", 0L);
+            for (var i = 0; i < trackIds.Count; i++)
+            {
+                cmd.Parameters["$position"].Value = sourcePositions![i];
+                if (cmd.ExecuteScalar() is not long actual || actual != trackIds[i]) throw new InvalidOperationException("The source playlist changed after cutting. Cut the tracks again.");
+            }
+            cmd.CommandText = "DELETE FROM playlist_items WHERE playlist_id=$p AND position=$position";
+            foreach (var position in sourcePositions!) { cmd.Parameters["$position"].Value = position; cmd.ExecuteNonQuery(); }
+            RenumberPlaylist(cmd, sourceId.Value);
+        }
+        cmd.Parameters.Clear(); cmd.Parameters.AddWithValue("$p", targetId);
+        cmd.CommandText = "SELECT coalesce(max(position),-1)+1 FROM playlist_items WHERE playlist_id=$p";
+        var next = (long)cmd.ExecuteScalar()!;
+        cmd.CommandText = "INSERT INTO playlist_items(playlist_id,position,track_id) VALUES($p,$position,$track)";
+        cmd.Parameters.AddWithValue("$position", 0L); cmd.Parameters.AddWithValue("$track", 0L);
+        foreach (var trackId in trackIds) { cmd.Parameters["$position"].Value = next++; cmd.Parameters["$track"].Value = trackId; cmd.ExecuteNonQuery(); }
+        cmd.Parameters.Clear(); cmd.Parameters.AddWithValue("$p", targetId);
+        cmd.CommandText = "UPDATE playlists SET locally_edited=1 WHERE id=$p"; cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
     public void RemoveFromPlaylist(long playlistId, IEnumerable<long> trackIds)
     {
         using var c = Open();

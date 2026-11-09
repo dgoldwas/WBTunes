@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using WBTunes.Audio;
 using WBTunes.Core;
@@ -12,6 +13,7 @@ namespace WBTunes.Desktop;
 // The gallery holds a snapshot of the filters active when it was opened.
 internal sealed class VisualAlbumsWindow : UserControl
 {
+    public Action<IEnumerable<Track>>? CopySelection { get; set; }
     readonly LibraryStore store;
     TrackQuery baseQuery;
     bool groupCompilations;
@@ -324,11 +326,13 @@ internal sealed class VisualAlbumsWindow : UserControl
             shuffleAlbum.Click += async (_, _) => await play(query, new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), true);
             var albumActions = new StackPanel { Orientation = Orientation.Horizontal };
             albumActions.Children.Add(playAll); albumActions.Children.Add(shuffleAlbum); root.Children.Add(albumActions);
-            foreach (var track in tracks)
-            {
-                var button = new Button { Content = $"{(track.TrackNumber > 0 ? track.TrackNumber.ToString() : "–")}    {track.Title}   ·   {track.Artist}", HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 2) };
-                button.Click += async (_, _) => await play(query, new QueueEntry(track.Id, track.PlaylistPosition), false); root.Children.Add(button);
-            }
+            var trackList = new ListBox { SelectionMode = SelectionMode.Extended, ToolTip = "Select tracks to copy; double-click to play" };
+            foreach (var track in tracks) trackList.Items.Add(new ListBoxItem { Tag = track, Content = $"{(track.TrackNumber > 0 ? track.TrackNumber.ToString() : "?")}    {track.Title}   ?   {track.Artist}", Padding = new Thickness(10, 8, 10, 8) });
+            void CopySelected() => CopySelection?.Invoke(trackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag));
+            var menu = new ContextMenu(); var copy = new MenuItem { Header = "Copy", InputGestureText = "Ctrl+C" }; copy.Click += (_, _) => CopySelected(); menu.Items.Add(copy); trackList.ContextMenu = menu;
+            trackList.PreviewKeyDown += (_, e) => { if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; CopySelected(); } };
+            trackList.MouseDoubleClick += async (_, e) => { if (trackList.SelectedItem is ListBoxItem { Tag: Track track }) { e.Handled = true; await play(query, new QueueEntry(track.Id, track.PlaylistPosition), false); } };
+            root.Children.Add(trackList);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) message.Text = "Could not load tracks: " + ex.Message; }
