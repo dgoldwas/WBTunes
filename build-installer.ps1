@@ -16,7 +16,7 @@ if ($Install) {
     if (Get-Process -Name 'WBTunes' -ErrorAction SilentlyContinue) { throw "WBTunes is running. Close it, then run: $setup" }
     $process = Start-Process -FilePath $setup -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Verb RunAs -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "Setup exited with code $($process.ExitCode)." }
-    $installed = Join-Path $env:ProgramFiles 'WBTunes\WBTunes.exe'
+    $installed = Join-Path $env:ProgramFiles 'WarmButter\WBTunes\WBTunes.exe'
     if ((Get-Item -LiteralPath $installed).VersionInfo.ProductVersion -ne $version) { throw "Installed WBTunes.exe does not report version $version." }
     Write-Output "Installed WBTunes $version to $(Split-Path $installed)."
 }

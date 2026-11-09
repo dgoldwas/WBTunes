@@ -123,7 +123,7 @@ public static class UpdateService
         var script = Path.Combine(WorkDirectory, "install-update.ps1");
         File.WriteAllText(script, HelperScript);
         try { File.Delete(ResultPath); } catch (IOException) { }
-        var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WBTunes", "WBTunes.exe");
+        var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WarmButter", "WBTunes", "WBTunes.exe");
         var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
             "-ProcessId", Environment.ProcessId.ToString(), "-Setup", setupPath, "-Version", version,

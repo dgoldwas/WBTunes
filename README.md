@@ -66,7 +66,7 @@ The ZIP builder explicitly writes forward-slash entry paths and verifies them. T
 
 ## Windows installer (preview)
 
-Run `artifacts/WBTunes-0.3.68-Setup.exe` to install in Program Files (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
+Run `artifacts/WBTunes-0.3.68-Setup.exe` to install in `C:\Program Files\WarmButter\WBTunes` (administrator approval is required). The installer includes the .NET runtime, creates a Start menu shortcut and offers a desktop shortcut. Uninstalling leaves your library data in `Music/WBTunes`. The installer includes FFmpeg and FFprobe.
 
 To build the installer, install Inno Setup 6 and run `./build-installer.ps1`; pass `-Compiler` if ISCC.exe is installed somewhere other than the per-user default.
 

@@ -10,7 +10,7 @@ AppName=WBTunes
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
 AppPublisher=WBTunes
-DefaultDirName={autopf}\WBTunes
+DefaultDirName={autopf}\WarmButter\WBTunes
 UsePreviousAppDir=no
 DefaultGroupName=WBTunes
 PrivilegesRequired=admin
@@ -24,6 +24,9 @@ WizardStyle=modern
 SetupIconFile=..\src\WBTunes.Desktop\Assets\WBTunes.ico
 UninstallDisplayIcon={app}\WBTunes.exe
 CloseApplications=yes
+[InstallDelete]
+; Releases before the WarmButter folder installed to Program Files\WBTunes. Remove that copy when upgrading.
+Type: filesandordirs; Name: "{autopf}\WBTunes"
 [Files]
 Source: "{#PayloadRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]

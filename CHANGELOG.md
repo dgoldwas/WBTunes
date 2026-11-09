@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.09.05 — 2026-11-09
+
+- The installer now installs to `C:\Program Files\WarmButter\WBTunes` and removes the earlier `Program Files\WBTunes` copy.
+
 ## 2026.11.09.04 — 2026-11-09
 
 - Drag an album from Albums, Recently Added or Discover onto a playlist to add all its songs. In an open album, select tracks and drag them to a playlist too.
