@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.09.06 — 2026-11-09
+
+- Fixed the washed-out "Download and install" button in the update dialog; primary buttons now keep readable text when hovered.
+- The README now describes every current feature, with the release history kept here.
+
 ## 2026.11.09.05 — 2026-11-09
 
 - The installer now installs to `C:\Program Files\WarmButter\WBTunes` and removes the earlier `Program Files\WBTunes` copy.
@@ -272,5 +277,3 @@
 - Reimport differing regular playlists as labeled duplicates while retaining the existing playlist; repeated imports of the same version do not create more copies.
 - Upgrade supported older imported smart-playlist snapshots to editable live rules when the library is reimported. Unsupported rules remain snapshots.
 - Widened and highlighted the sidebar resize grip.
-
-Audiobook tracks and exported category membership can already be imported. iTunes-style audiobook bookmark and resume behavior is not yet implemented.
