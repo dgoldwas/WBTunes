@@ -223,6 +223,20 @@ internal static class Program
                 liveGrip.RaiseEvent(new DragStartedEventArgs(0, 0)); liveGrip.RaiseEvent(new DragDeltaEventArgs(25, 0)); liveGrip.RaiseEvent(new DragCompletedEventArgs(25, 0, false)); grid.UpdateLayout();
                 if (liveHeader.Column.ActualWidth <= liveWidth) throw new Exception("Column resize failed after switching views");
                 Console.WriteLine("PASS Playlist switches restore sorting and preserve usable column resizing");
+                var otherAlbumTrack = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Keep", Album = "Keep album", Location = System.IO.Path.Combine(App.DataDirectory, "keep.mp3") });
+                liveStore.AddToPlaylist(playlistB, Enumerable.Repeat(firstPlaylistTrack, 501).Append(secondPlaylistTrack).Append(otherAlbumTrack));
+                Node(playlistB).IsSelected = true; await Task.Delay(400);
+                await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
+                var albumFacet = ((Dictionary<string, ListBox>)windowType.GetField("facetLists", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!)["Album"];
+                var targetAlbum = albumFacet.Items.Cast<object>().First(x => Equals(x.GetType().GetProperty("Value")!.GetValue(x), "Playlist album"));
+                albumFacet.SelectedItems.Clear(); albumFacet.SelectedItems.Add(targetAlbum);
+                var keySource = PresentationSource.FromVisual(window) ?? throw new Exception("No presentation source for album Delete key");
+                albumFacet.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.Delete) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                for (var attempt = 0; attempt < 100 && liveStore.CountTracks(new TrackQuery { PlaylistId = playlistB }) != 1; attempt++) await Task.Delay(50);
+                if (liveStore.CountTracks(new TrackQuery { PlaylistId = playlistB }) != 1 || liveStore.QueryTracks(new TrackQuery { PlaylistId = playlistB }).Single().Id != otherAlbumTrack || liveStore.GetTrack(firstPlaylistTrack) == null || liveStore.CountTracks(new TrackQuery { PlaylistId = playlistA }) != playlistOccurrenceCountBeforeShare)
+                    throw new Exception("Album Delete did not remove all matching occurrences only from the selected playlist");
+                await Task.Delay(500);
+                Console.WriteLine("PASS Delete on an album removes every matching playlist occurrence without deleting library tracks or changing other playlists");
                 windowType.GetMethod("AllAudio_Click", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, new RoutedEventArgs() }); await Task.Delay(400);
                 var dragRows = new[] { new MainWindow.TrackRow(new WBTunes.Core.Track { Id = 11, Title = "First" }), new MainWindow.TrackRow(new WBTunes.Core.Track { Id = 12, Title = "Second" }) };
                 grid.ItemsSource = dragRows; grid.UpdateLayout(); grid.SelectedItems.Clear(); grid.SelectedItems.Add(dragRows[0]); grid.SelectedItems.Add(dragRows[1]);

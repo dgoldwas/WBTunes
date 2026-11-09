@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.09.02 ? 2026-11-09
+
+- Drag the bottom of the column browser to resize it. WBTunes remembers its height and restores the last local playlist or library view and its filters when it opens.
+- In a regular playlist, select albums in the column browser and press Delete to remove the matching songs from that playlist. Library tracks and audio files remain in place.
+
 ## 2026.11.08.03 — 2026-11-08
 
 - The smart playlist editor uses plain units: enter times as 3:30 or 1:05:00 instead of milliseconds, and sizes in MB instead of bytes. Ratings are picked as stars, and Compilation is yes or no. Bit rate and sample rate show kbps and Hz.

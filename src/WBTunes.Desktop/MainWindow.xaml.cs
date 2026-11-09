@@ -686,6 +686,7 @@ public partial class MainWindow : Window
             var savedWidth = settings.FacetWidths.GetValueOrDefault(field);
             FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(savedWidth > 0 ? savedWidth : 1, GridUnitType.Star), MinWidth = 170 });
             var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label) }; list.SelectionChanged += Facet_Changed;
+            if (field == "Album") list.PreviewKeyDown += AlbumFacet_KeyDown;
             list.PreviewMouseLeftButtonDown += Facet_Pressed; list.PreviewMouseLeftButtonUp += Facet_Released; list.PreviewMouseMove += Facet_Move;
             var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Margin = new Thickness(0, 0, 6, 0), Content = list };
             Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list;
@@ -1352,6 +1353,33 @@ public partial class MainWindow : Window
         var positions = Selection().Where(t => t.PlaylistPosition.HasValue).Select(t => t.PlaylistPosition!.Value).ToArray();
         await Task.Run(() => store.RemovePlaylistPositions(playlistId.Value, positions));
         await RefreshAsync();
+    }
+    bool removingBrowserAlbums;
+    async void AlbumFacet_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Delete || sender is not ListBox list || SelectedValues(list).Count == 0) return;
+        e.Handled = true;
+        if (removingBrowserAlbums) return;
+        if (RemoteView || playlistId is not long id || playlists.FirstOrDefault(p => p.Id == id) is not { IsFolder: false, IsSmart: false })
+        {
+            Status.Text = "Select a regular playlist to remove albums from it.";
+            return;
+        }
+        var query = Query(paged: false);
+        removingBrowserAlbums = true;
+        try
+        {
+            var count = await Task.Run(() =>
+            {
+                var positions = store.QueryTracks(query).Where(track => track.PlaylistPosition.HasValue).Select(track => track.PlaylistPosition!.Value).ToArray();
+                if (positions.Length > 0) store.RemovePlaylistPositions(id, positions);
+                return positions.Length;
+            });
+            await RefreshAsync();
+            Status.Text = $"Removed {count:N0} tracks from the playlist.";
+        }
+        catch (Exception ex) { ShowNotice($"Could not remove the selected albums from the playlist. {ex.Message}", warning: true); }
+        finally { removingBrowserAlbums = false; }
     }
     async Task MovePlaylistAsync(int delta)
     {
