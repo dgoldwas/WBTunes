@@ -796,6 +796,22 @@ public sealed partial class LibraryStore
         return rows;
     }
 
+    /// <summary>How many albums <see cref="QueryVisualAlbums"/> pages through for the same arguments.</summary>
+    public long CountVisualAlbums(TrackQuery query, bool groupCompilations, CancellationToken cancellationToken = default, string? addedSince = null)
+    {
+        using var c = Open();
+        cancellationToken.ThrowIfCancellationRequested();
+        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        var q = ExpandSmart(query, c);
+        using var cmd = c.CreateCommand();
+        var where = Filter(q, cmd);
+        var artist = AlbumOwner(groupCompilations);
+        var compilation = AlbumCompilation(groupCompilations);
+        cmd.CommandText = $"SELECT count(*) FROM (SELECT 1 FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, {artist} COLLATE WBTUNES_NOCASE, {compilation} {(addedSince != null ? "HAVING min(coalesce(t.date_added,'')) >= $visual_added_since" : "")})";
+        if (addedSince != null) cmd.Parameters.AddWithValue("$visual_added_since", addedSince);
+        return (long)cmd.ExecuteScalar()!;
+    }
+
     public sealed record AlbumBlockStats(string Album, string Owner, bool Compilation, long Tracks, long DurationMs, int Year);
 
     /// <summary>The song count, length and year of each named album within what the query matches, however the song list pages it.</summary>

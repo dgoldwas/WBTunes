@@ -107,6 +107,7 @@ public partial class MainWindow : Window
     readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
     string viewSummary = "Your library starts here";
+    string trackPageText = "";
     HashSet<long>? reselectPlaylistPositions;
     AlbumArtLoader albumArt = null!; long? markedPlayingTrack;
     void ShowNotice(string message, bool warning = false)
@@ -412,9 +413,10 @@ public partial class MainWindow : Window
             ApplyGrouping();
             UpdatePlayingMarkers(force: true);
             if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
-            viewSummary = $"{total:N0} {(total == 1 ? "track" : "tracks")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)} · {playlists.Count(p => !p.IsFolder):N0} playlists";
+            viewSummary = $"{total:N0} {(total == 1 ? "track" : "tracks")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)}";
             UpdateSummary();
-            PageText.Text = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
+            trackPageText = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
+            UpdatePageFooter();
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
             RefreshSelectionButton.Visibility = !RemoteView && p?.HasRandomLimit == true ? Visibility.Visible : Visibility.Collapsed;
             RemoveOccurrencesMenuItem.Visibility = MoveOccurrenceUpMenuItem.Visibility = MoveOccurrenceDownMenuItem.Visibility = !RemoteView && p is { IsFolder: false, IsSmart: false } ? Visibility.Visible : Visibility.Collapsed;
@@ -469,7 +471,7 @@ public partial class MainWindow : Window
         var count = selected.Count;
         var bytes = selected.Sum(track => Math.Max(0, track.FileSizeBytes));
         var duration = selected.Sum(track => Math.Max(0, track.DurationMs));
-        Summary.Text = $"{count:N0} selected {(count == 1 ? "track" : "tracks")} · {FormatBytes(bytes)} · {FormatLibraryDuration(duration)} · {playlists.Count(p => !p.IsFolder):N0} playlists";
+        Summary.Text = $"{count:N0} selected {(count == 1 ? "track" : "tracks")} · {FormatBytes(bytes)} · {FormatLibraryDuration(duration)}";
     }
     string SelectedGroupField() => (GroupBy.SelectedItem as ComboBoxItem) is { } item ? (string?)item.Tag ?? item.Content?.ToString() ?? "None" : "None";
     async Task ReloadPlaylistsAsync()
@@ -540,7 +542,8 @@ public partial class MainWindow : Window
         {
             if (p.IsFolder)
                 return;
-            LeaveDiscover();
+            // Playlists always show as a song list, whichever library view was open.
+            if (DiscoverOpen || settings.VisualLibraryView) SetLibraryView(false, save: false);
             RememberViewSort();
             playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear();
             ViewTitle.Text = p.Name;
@@ -866,13 +869,26 @@ public partial class MainWindow : Window
     {
         if (ArtworkGutterColumn.DisplayIndex != 0) ArtworkGutterColumn.DisplayIndex = 0;
     }
+    bool AlbumPaging => settings.VisualLibraryView && visualLibrary != null && !RemoteView;
+    /// <summary>The footer pages through albums while the album gallery is showing, and through songs otherwise.</summary>
+    void UpdatePageFooter()
+    {
+        if (AlbumPaging)
+        {
+            PageText.Text = visualLibrary!.PageLabel;
+            PreviousPageButton.IsEnabled = visualLibrary.CanPreviousPage; NextPageButton.IsEnabled = visualLibrary.CanNextPage;
+        }
+        else { PageText.Text = trackPageText; PreviousPageButton.IsEnabled = NextPageButton.IsEnabled = true; }
+    }
     async void PreviousPage_Click(object sender, RoutedEventArgs e)
     {
+        if (AlbumPaging) { visualLibrary!.PreviousPage(); return; }
         offset = Math.Max(0, offset - PageSize);
         await RefreshAsync();
     }
     async void NextPage_Click(object sender, RoutedEventArgs e)
     {
+        if (AlbumPaging) { visualLibrary!.NextPage(); return; }
         if (offset + PageSize < total)
         {
             offset += PageSize;
@@ -2404,6 +2420,7 @@ public partial class MainWindow : Window
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
             }, settings.VisualRecentlyAddedRange, range => { settings.VisualRecentlyAddedRange = range; SaveSettings(); });
             visualLibrary.CopySelection = tracks => CopyTracks(tracks, false);
+            visualLibrary.PagingChanged += UpdatePageFooter;
             VisualLibraryHost.Content = visualLibrary;
         }
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
@@ -2543,6 +2560,7 @@ public partial class MainWindow : Window
         PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
         SelectLibrarySection(visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+        UpdatePageFooter();
         if (save) SaveSettings();
     }
     async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectionAsync();

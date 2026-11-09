@@ -151,8 +151,11 @@ internal sealed class DiscoverView : UserControl
         open.Click += (_, _) => _ = actions.OpenAlbum(album);
         buttons.Children.Add(open);
         _ = LoadHeroAsync(album, cover, backdrop, play);
+        AttachAlbumDrag(hero, album);
         return hero;
     }
+    void AttachAlbumDrag(FrameworkElement source, AlbumSummary album) => VisualAlbumsWindow.AttachDrag(source, () =>
+        VisualAlbumsWindow.BeginAlbumDrag(store, source, VisualAlbumsWindow.AlbumQuery(new TrackQuery(), album.Album, album.Owner, album.Compilation, null, groupCompilations), album.Album, album.Artist));
 
     /// <summary>The cover sets the hero's backdrop and the colour of its Play button, as on the Now Playing stage.</summary>
     async Task LoadHeroAsync(AlbumSummary album, Image cover, ImageBrush backdrop, Button play)
@@ -243,6 +246,7 @@ internal sealed class DiscoverView : UserControl
         var artist = Muted(album.Artist, 12, new Thickness(0, 2, 0, 0)); artist.TextTrimming = TextTrimming.CharacterEllipsis; stack.Children.Add(artist);
         var sub = Muted(detail, 11, new Thickness(0, 2, 0, 0)); sub.TextTrimming = TextTrimming.CharacterEllipsis; stack.Children.Add(sub);
         card.Click += (_, _) => _ = actions.OpenAlbum(album);
+        AttachAlbumDrag(card, album);
         pendingCovers[cover] = (album, CardCover);
         return card;
     }

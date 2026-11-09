@@ -188,10 +188,7 @@ internal static class Program
                 var playlistEntryNames = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).Where(n => n.StartsWith("Playlist position ", StringComparison.Ordinal)).ToArray();
                 if (playlistEntryNames.Length != 60 || !playlistEntryNames.Take(3).SequenceEqual(new[] { "Playlist position 1, First occurrence, Playlist artist", "Playlist position 2, Second occurrence, Playlist artist", "Playlist position 3, First occurrence, Playlist artist" }))
                     throw new Exception("Visual playlist did not preserve the first page of ordered duplicate occurrences");
-                var visualButtons = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().ToArray();
-                var nextVisualPage = visualButtons.Single(button => Equals(button.Content, "Next →"));
-                if (Array.IndexOf(visualButtons, nextVisualPage) > Array.FindIndex(visualButtons, button => System.Windows.Automation.AutomationProperties.GetName(button).StartsWith("Playlist position ", StringComparison.Ordinal)))
-                    throw new Exception("Playlist paging controls are below the occurrence list");
+                var nextVisualPage = (Button)window.FindName("NextPageButton");
                 if (!nextVisualPage.IsEnabled) throw new Exception("Visual playlist did not enable the next page");
                 nextVisualPage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(150); window.UpdateLayout();
                 playlistEntryNames = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).Where(n => n.StartsWith("Playlist position ", StringComparison.Ordinal)).ToArray();

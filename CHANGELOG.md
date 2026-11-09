@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.11.09.04 — 2026-11-09
+
+- Drag an album from Albums, Recently Added or Discover onto a playlist to add all its songs. In an open album, select tracks and drag them to a playlist too.
+- In the album views, the footer pages through albums (for example "1–60 of 4,321 albums") instead of songs, and no longer shows the playlist count.
+- Fixed the Play album button, which was dark text on a dark background, and the "?" that appeared between track title and artist in an album's track list.
+- Clicking a playlist from Albums, Recently Added or Discover now opens it as a song list, as it does from Songs.
+
 ## 2026.11.09.03 ? 2026-11-09
 
 - Check for Updates now shows a dialog with release notes. Downloads run in the background, and WBTunes asks before closing to install the update.
