@@ -230,21 +230,27 @@ public partial class MainWindow : Window
         ArtworkGutterColumn.DisplayIndex = 0;
         if (SongColumns.All(c => c.Visibility == Visibility.Collapsed))
             (SongColumns.FirstOrDefault(c => c.SortMemberPath == "Title") ?? SongColumns.First()).Visibility = Visibility.Visible;
+        playlistId = settings.LastPlaylistId;
         await ReloadPlaylistsAsync();
+        if (playlistId.HasValue && playlists.All(p => p.Id != playlistId || p.IsFolder)) playlistId = null;
+        if (playlistId.HasValue) ViewTitle.Text = playlists.First(p => p.Id == playlistId).Name;
+        RestoreViewSort();
         await RefreshAsync();
         changing = true;
         SearchBox.Text = settings.SearchText ?? "";
         foreach (var (field, values) in settings.BrowserSelections ?? new())
-            if (facetLists.TryGetValue(field, out var list)) { list.SelectedItems.Clear(); foreach (var value in values) if (list.Items.Contains(value)) list.SelectedItems.Add(value); if (list.SelectedItems.Count == 0 && list.Items.Count > 0) list.SelectedIndex = 0; }
+            if (facetLists.TryGetValue(field, out var list)) { list.SelectedItems.Clear(); foreach (var choice in list.Items.OfType<FacetChoice>().Where(choice => choice.Value != null && values.Contains(choice.Value))) list.SelectedItems.Add(choice); if (list.SelectedItems.Count == 0 && list.Items.Count > 0) list.SelectedIndex = 0; }
         if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
         searchTimer.Stop(); changing = false;
         await RefreshAsync();
         // Discover may have been opened while the library was loading; leave it open.
         if (!DiscoverOpen)
         {
+            var restoreDiscover = settings.LastViewDiscover;
             if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
             else SetLibraryView(false, save: false);
             SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+            if (restoreDiscover) ShowDiscover();
         }
         // Ready before the first keystroke, but out of the way of the library view loading.
         await Task.Delay(TimeSpan.FromSeconds(3));
@@ -2168,6 +2174,7 @@ public partial class MainWindow : Window
     bool SaveViewSettings()
     {
         settings.SearchText = SearchBox.Text;
+        if (!RemoteView) settings.LastPlaylistId = playlistId;
         settings.BrowserSelections ??= new();
         foreach (var pair in facetLists) settings.BrowserSelections[pair.Key] = SelectedValues(pair.Value);
         RememberViewSort();
@@ -2372,14 +2379,20 @@ public partial class MainWindow : Window
     void SetColumnBrowserVisible(bool visible)
     {
         ColumnBrowserMenu.IsChecked = visible;
-        ColumnBrowserBar.Visibility = FacetScroller.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        MainContentGrid.RowDefinitions[2].Height = visible ? new GridLength(180) : new GridLength(0);
+        ColumnBrowserBar.Visibility = FacetScroller.Visibility = BrowserSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        BrowserRow.MinHeight = visible ? 80 : 0;
+        BrowserRow.Height = visible ? new GridLength(Math.Clamp(settings.ColumnBrowserHeight, 80, 800)) : new GridLength(0);
         if (settings.VisualLibraryView) settings.ColumnBrowserVisibleAlbums = visible;
         else settings.ColumnBrowserVisibleSongs = visible;
     }
+    void BrowserSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        settings.ColumnBrowserHeight = BrowserRow.ActualHeight;
+        SaveSettings();
+    }
     DiscoverView? discover;
     bool DiscoverOpen => DiscoverHost.Visibility == Visibility.Visible;
-    /// <summary>Discover replaces the song list and its filters until another view is chosen. It isn't remembered, so WBTunes never opens on it.</summary>
+    /// <summary>Discover replaces the song list and its filters until another view is chosen.</summary>
     void ShowDiscover()
     {
         if (RemoteView) return;
@@ -2390,8 +2403,9 @@ public partial class MainWindow : Window
         DiscoverHost.Visibility = Visibility.Visible;
         ViewActions.Visibility = PageNavigation.Visibility = Visibility.Collapsed;
         PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = Visibility.Collapsed;
-        ColumnBrowserBar.Visibility = FacetScroller.Visibility = Visibility.Collapsed;
-        MainContentGrid.RowDefinitions[2].Height = new GridLength(0);
+        ColumnBrowserBar.Visibility = FacetScroller.Visibility = BrowserSplitter.Visibility = Visibility.Collapsed;
+        BrowserRow.MinHeight = 0; BrowserRow.Height = new GridLength(0);
+        settings.LastViewDiscover = true; SaveSettings();
         SelectLibrarySection("Discover");
         _ = discover.ShowAsync(GroupCompilations.IsChecked == true, xmlMonitor?.Version ?? -1);
     }
@@ -2446,6 +2460,7 @@ public partial class MainWindow : Window
     void SetLibraryView(bool visual, bool save = true)
     {
         DiscoverHost.Visibility = Visibility.Collapsed;
+        settings.LastViewDiscover = false;
         ViewActions.Visibility = PageNavigation.Visibility = Visibility.Visible;
         settings.VisualLibraryView = visual;
         ThemePalette.Apply(settings.DarkMode);
@@ -2926,6 +2941,9 @@ public partial class MainWindow : Window
         public int VisualLayoutVersion { get; set; }
         public bool VisualRecentlyAdded { get; set; }
         public string VisualRecentlyAddedRange { get; set; } = RecentlyAdded.DefaultRange;
+        public long? LastPlaylistId { get; set; }
+        public bool LastViewDiscover { get; set; }
+        public double ColumnBrowserHeight { get; set; } = 180;
         public bool ColumnBrowserVisibleSongs { get; set; } = true;
         public bool ColumnBrowserVisibleAlbums { get; set; }
         public string VisualAlbumSort { get; set; } = "Artist";
