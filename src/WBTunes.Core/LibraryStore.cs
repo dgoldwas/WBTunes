@@ -233,7 +233,7 @@ public sealed partial class LibraryStore
         cmd.CommandText = "CREATE INDEX IF NOT EXISTS tracks_non_music ON tracks(media_category) WHERE media_category<>'music'"; cmd.ExecuteNonQuery();
     }
     /// <summary>
-    /// Sets each track's section from its iTunes data: members of the iTunes Audiobooks list and audiobook files are audiobooks,
+    /// Sets each track's section from its import data: a section exported by another WBTunes library wins; otherwise members of the iTunes Audiobooks list and audiobook files are audiobooks,
     /// and genre "Voice Memo" marks a voice memo. The iTunes Voice Memos list isn't used: an older import can leave a stale copy holding other songs.
     /// A category chosen in Get Info is never changed. Returns the number of tracks whose category changed.
     /// </summary>
@@ -243,6 +243,7 @@ public sealed partial class LibraryStore
         cmd.CommandText = """
             WITH books(id) AS (SELECT pi.track_id FROM playlist_items pi JOIN playlists p ON p.id=pi.playlist_id WHERE json_valid(p.raw_metadata) AND json_extract(p.raw_metadata,'$.Audiobooks')=1),
             wanted(id,category) AS (SELECT t.id, CASE
+                WHEN json_valid(t.raw_metadata) AND json_extract(t.raw_metadata,'$."WBTunes Section"') IN ('audiobook','voice-memo') THEN json_extract(t.raw_metadata,'$."WBTunes Section"')
                 WHEN t.id IN (SELECT id FROM books) OR lower(t.location) LIKE '%.m4b' OR lower(t.location) LIKE '%.aa' OR lower(t.location) LIKE '%.aax'
                   OR t.kind LIKE '%audiobook%' OR t.kind LIKE '%audible%' THEN 'audiobook'
                 WHEN t.genre='Voice Memo' COLLATE NOCASE THEN 'voice-memo'

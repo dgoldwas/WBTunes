@@ -707,6 +707,12 @@ try
     var localBook = sectionStore.AddTrack(new Track { Title = "Local book", Location = Path.Combine(folder, "local.m4b") });
     var localSong = sectionStore.AddTrack(new Track { Title = "Local song", Location = Path.Combine(folder, "local.m4a") });
     Check(sectionStore.GetTrack(localBook)!.MediaCategory == MediaCategories.Audiobook && sectionStore.GetTrack(localSong)!.MediaCategory == MediaCategories.Music, "Sections: an added .m4b file is an audiobook, other files are music");
+    var sectionExport = Path.Combine(folder, "sections-export.xml"); sectionStore.ExportXml(sectionExport);
+    var exportedSections = System.Xml.Linq.XDocument.Load(sectionExport).Descendants("dict").Where(d => d.Elements("key").Any(k => k.Value == "Persistent ID"))
+        .ToDictionary(d => (string)d.Elements("key").First(k => k.Value == "Name").ElementsAfterSelf().First(), d => (string?)d.Elements("key").FirstOrDefault(k => k.Value == "WBTunes Section")?.ElementsAfterSelf().First());
+    Check(exportedSections["Chapter 1"] == MediaCategories.Audiobook && exportedSections["3/17/2011 2:57 PM"] == MediaCategories.VoiceMemo && exportedSections["Molotov"] == null, "Sections: the library XML marks audiobooks and voice memos, and leaves music unmarked");
+    var copyStore = new LibraryStore(Path.Combine(folder, "sections-copy.db")); copyStore.ImportXml(sectionExport);
+    Check(copyStore.CountTracks(new TrackQuery { MediaCategory = MediaCategories.Audiobook }) == 3 && copyStore.CountTracks(new TrackQuery { MediaCategory = MediaCategories.VoiceMemo }) == 1, "Sections: another WBTunes library importing the XML keeps its sections");
     long SectionRuleCount(string op, string value) => sectionStore.CountTracks(new TrackQuery { PlaylistId = sectionStore.CreateSmartPlaylist($"Section {op} {value}", new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Section", Operator = op, Value = value } } } }) });
     Check(SectionRuleCount("is", MediaCategories.Audiobook) == 3 && SectionRuleCount("isNot", MediaCategories.Music) == 4 && SectionRuleCount("is", MediaCategories.VoiceMemo) == 1, "Sections: smart playlist rules can choose songs by section");
     var badSectionId = sectionStore.CreateSmartPlaylist("Bad section", new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Section", Operator = "is", Value = "podcast' OR 1=1 --" } } } });

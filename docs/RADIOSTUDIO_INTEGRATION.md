@@ -19,6 +19,12 @@ part of the database backup. They should not be reconstructed from truncated
 GUIDs. Consumers migrating old selections must look up the source persistent
 ID only when it identifies exactly one row in the registered database.
 
+Each track in the Audiobooks or Voice Memos section carries a `WBTunes Section`
+string, `audiobook` or `voice-memo`. Music tracks have no such key, so exports
+from older versions read as all music. Consumers should keep sectioned tracks
+out of music features but still deliver them in playlists that contain them.
+The key needs no new integration version: older consumers ignore it.
+
 The `radiostudio-event` CLI operation takes the database and registered XML
 paths as arguments and a JSON event on standard input. It validates the library
 and commits the event and its idempotency receipt together. Retrying the same

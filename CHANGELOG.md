@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.10.02 — 2026-11-10
+
+- The library XML marks audiobooks and voice memos with a `WBTunes Section` key (`audiobook` or `voice-memo`), so RadioStudio can keep them out of radio and music browsing. Music tracks are unmarked, as before.
+- Importing another WBTunes library's XML keeps its sections.
+
 ## 2026.11.10.01 — 2026-11-10
 
 - Audiobooks and voice memos now have their own **Audiobooks** and **Voice Memos** sections in the sidebar, shown when the library has some. Songs, Albums, Recently Added, Discover and their shuffles show music only; playlists still show everything they hold.

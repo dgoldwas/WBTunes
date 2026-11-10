@@ -111,7 +111,10 @@ public sealed partial class LibraryStore
                         String("Artist", track.Artist); String("Album Artist", track.AlbumArtist); String("Album", track.Album); String("Composer", track.Composer); String("Genre", track.Genre); String("Grouping", track.Grouping); String("Comments", track.Comments);
                         String("Sort Name", track.SortTitle); String("Sort Artist", track.SortArtist); String("Sort Album Artist", track.SortAlbumArtist); String("Sort Album", track.SortAlbum); String("Sort Composer", track.SortComposer);
                         Number("Track Number", track.TrackNumber); Number("Track Count", track.TrackCount); Number("Disc Number", track.DiscNumber); Number("Disc Count", track.DiscCount); Number("Year", track.Year); Number("Rating", track.Rating); Number("Bit Rate", track.BitRateKbps); Number("Sample Rate", track.SampleRate); Number("Total Time", track.DurationMs); Number("Size", track.FileSizeBytes); Number("Play Count", track.PlayCount); Number("Skip Count", track.SkipCount);
-                        Boolean("Compilation", track.Compilation); Boolean("Disabled", !track.Enabled); String("Kind", track.Kind); Date("Date Added", track.DateAdded); Date("Play Date UTC", track.LastPlayed);
+                        Boolean("Compilation", track.Compilation); Boolean("Disabled", !track.Enabled); String("Kind", track.Kind); Date("Date Added", track.DateAdded);
+                        // Only non-music tracks carry a section, so consumers such as RadioStudio can keep them out of music features.
+                        if (track.MediaCategory != MediaCategories.Music && MediaCategories.IsValid(track.MediaCategory)) String("WBTunes Section", track.MediaCategory);
+                        Date("Play Date UTC", track.LastPlayed);
                         if (!string.IsNullOrWhiteSpace(track.Location))
                         {
                             if (!Path.IsPathFullyQualified(track.Location)) throw new InvalidDataException($"The track location is not an absolute path: {track.Location}");
