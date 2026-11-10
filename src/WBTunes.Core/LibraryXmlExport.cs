@@ -47,8 +47,24 @@ public sealed partial class LibraryStore
         catch (Exception ex) when (ex is IOException or XmlException or InvalidOperationException) { return false; }
     }
 
+    /// <summary>An export interrupted mid-write (WBTunes closed or the computer shut down) leaves its temporary file behind, each as large as the library XML.</summary>
+    private static void RemoveAbandonedExports(string path)
+    {
+        var prefix = Path.GetFileName(path) + ".";
+        foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(path)!, prefix + "*.tmp"))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+            var id = name[prefix.Length..^4];
+            // Only this exporter's own temporary names, and none that another export could still be finishing.
+            if (id.Length != 32 || !id.All(Uri.IsHexDigit) || File.GetLastWriteTimeUtc(file) > DateTime.UtcNow.AddMinutes(-10)) continue;
+            try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     private void ExportXmlLocked(string path, CancellationToken cancellationToken)
     {
+        RemoveAbandonedExports(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -217,14 +233,18 @@ public sealed partial class LibraryStore
     {
         using var query = connection.CreateCommand();
         query.Transaction = tx;
-        query.CommandText = $"SELECT s.id,s.persistent_id,e.{foreignKey} FROM {source} s LEFT JOIN {mapping} e ON e.{foreignKey}=s.id ORDER BY s.id";
+        // This runs under the write lock at every export, and usually every row already has its ID, so SQLite finds the new rows
+        // and only then are all source IDs read to check them for duplicates.
+        query.CommandText = $"SELECT s.id,s.persistent_id FROM {source} s WHERE NOT EXISTS (SELECT 1 FROM {mapping} e WHERE e.{foreignKey}=s.id) ORDER BY s.id";
         var rows = new List<(long Id, string Source)>();
+        using (var reader = query.ExecuteReader()) while (reader.Read()) rows.Add((reader.GetInt64(0), reader.GetString(1)));
+        if (rows.Count == 0) return;
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        query.CommandText = $"SELECT persistent_id FROM {source}";
         using (var reader = query.ExecuteReader()) while (reader.Read())
         {
-            var id = reader.GetString(1);
+            var id = reader.GetString(0);
             counts[id] = counts.GetValueOrDefault(id) + 1;
-            if (reader.IsDBNull(2)) rows.Add((reader.GetInt64(0), id));
         }
         foreach (var row in rows)
         {

@@ -560,6 +560,31 @@ try
     Check(migratedTrack.SortAlbumArtist == "Artist, Album" && migratedTrack.SortComposer == "Composer, The", "Legacy schema backfills preserved Apple sort values without XML reimport");
     Check(migratedTrack.Title == "Local edit" && migratedTrack.PlayCount == 8 && migrated.CountTracks() == 3 && migrated.GetPlaylists().Count == store.GetPlaylists().Count, "Schema upgrade preserves local edits, history and playlist membership");
     Check(new LibraryStore(legacy).GetTrack(track.Id)!.SortComposer == "Composer, The", "Schema migration is idempotent");
+    // Libraries from before bit and sample rates had columns, and before plays stopped advancing the library XML's generation.
+    var ratesPath = Path.Combine(folder, "legacy-rates.db"); var ratesStore = new LibraryStore(ratesPath);
+    var rated = ratesStore.AddTrack(new Track { Title = "Rated", Location = Path.Combine(folder, "rated.mp3"), BitRateKbps = 256, SampleRate = 44100 });
+    var unrated = ratesStore.AddTrack(new Track { Title = "Unrated", Location = Path.Combine(folder, "unrated.mp3") });
+    using (var c = new SqliteConnection($"Data Source={ratesPath};Pooling=False"))
+    {
+        c.Open();
+        c.CreateCollation("WBTUNES_NOCASE", (a, b) => System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, System.Globalization.CompareOptions.IgnoreCase));
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "DROP TRIGGER rs_track_catalog_update; CREATE TRIGGER rs_track_update AFTER UPDATE ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END; ALTER TABLE tracks DROP COLUMN bit_rate; ALTER TABLE tracks DROP COLUMN sample_rate;";
+        cmd.ExecuteNonQuery();
+    }
+    ratesStore = new LibraryStore(ratesPath);
+    Check(ratesStore.GetTrack(rated) is { BitRateKbps: 256, SampleRate: 44100 } && ratesStore.GetTrack(unrated) is { BitRateKbps: 0, SampleRate: 0 }, "Upgrading copies bit and sample rates from the raw metadata into their columns");
+    SmartRuleGroup Rule(string field, string value) => new() { Rules = new() { new SmartRule { Field = field, Operator = "greaterThan", Value = value } } };
+    Check(ratesStore.CountTracks(new TrackQuery { RuleGroup = Rule("BitRate", "200") }) == 1 && ratesStore.CountTracks(new TrackQuery { RuleGroup = Rule("SampleRate", "0") }) == 1, "Bit and sample rate smart rules read the columns");
+    long ExportGeneration() { using var c = new SqliteConnection($"Data Source={ratesPath};Mode=ReadOnly;Pooling=False"); c.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT value FROM radiostudio_generation WHERE id=1"; return (long)cmd.ExecuteScalar()!; }
+    var exportGeneration = ExportGeneration();
+    ratesStore.RecordPlay(rated); ratesStore.IncreasePlayCounts(new[] { rated }, 2); ratesStore.ReducePlayCounts(new[] { rated }, 1);
+    Check(ExportGeneration() == exportGeneration && ratesStore.GetTrack(rated)!.PlayCount == 2, "Plays leave the library XML's generation unchanged, so playing doesn't rewrite the XML");
+    var regenred = ratesStore.GetTrack(rated)!; regenred.Genre = "Changed"; ratesStore.SaveTrack(regenred);
+    Check(ExportGeneration() > exportGeneration, "Editing a track advances the library XML's generation");
+    var randomPick = ratesStore.CreateSmartPlaylist("Random pick", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 1, Selection = "random" } });
+    exportGeneration = ExportGeneration(); ratesStore.RefreshSmartSelection(randomPick);
+    Check(ExportGeneration() > exportGeneration, "A new random selection advances the library XML's generation");
     var searchStore = new LibraryStore(Path.Combine(folder, "search-index.db"));
     var searchTrack = new Track { Title = "Midnight Express", Artist = "The Example", Location = Path.Combine(folder, "search.mp3") };
     searchTrack.Id = searchStore.AddTrack(searchTrack);

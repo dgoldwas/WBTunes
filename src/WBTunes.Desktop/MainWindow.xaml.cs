@@ -63,13 +63,15 @@ public partial class MainWindow : Window
     string jobPhase = "";
     LibraryChangeMonitor? xmlMonitor;
     Task? xmlTask;
+    /// <summary>The export generation (<see cref="LibraryChangeMonitor.ExportGeneration"/>) the published XML holds. Play counts don't change it,
+    /// so playing songs doesn't rewrite the XML; RadioStudio reads current play counts when it syncs, and that sync exports.</summary>
     long xmlVersion = -1;
     DateTime xmlSnapshotStartedUtc;
     DateTime xmlFileWriteUtc;
     long xmlFileLength = -1;
     DateTime xmlRetryAfter = DateTime.MinValue;
     DateTime xmlRelativeCheckAfter = DateTime.MinValue;
-    // Changes publish after the library has been quiet for a while, so a burst of edits or play counts produces one export rather than many.
+    // Changes publish after the library has been quiet for a while, so a burst of edits produces one export rather than many.
     static readonly TimeSpan XmlQuietPeriod = TimeSpan.FromSeconds(15);
     long xmlPendingVersion = -1;
     DateTime xmlPendingSince;
@@ -438,6 +440,16 @@ public partial class MainWindow : Window
         if (restorePendingSelections) await RefreshAsync();
     }
     static TrackQuery CopyQuery(TrackQuery q) => JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(q))!;
+    /// <summary>What a list read for <paramref name="query"/> depends on: catalog edits, or any change at all when it filters on plays
+    /// (a playlist's rules may). Null when that can't be told, so the list isn't kept.</summary>
+    string? LibraryVersionFor(TrackQuery query)
+    {
+        var playDependent = query.PlayCounts.Count > 0 || query.SkipCounts.Count > 0 || query.LastPlayedDays.Count > 0 || query.MinimumPlayCount.HasValue || query.MaximumPlayCount.HasValue
+            || !string.IsNullOrWhiteSpace(query.Search) && query.SearchField is "All" or "Play count" or "Skip count" or "Last played"
+            || query.PlaylistId.HasValue || query.RuleGroup != null;
+        if (!playDependent) return $"catalog:{store.GetCatalogVersion()}";
+        return xmlMonitor == null ? null : $"data:{xmlMonitor.Version}";
+    }
     string SortViewKey => RemoteView ? "shared:" + remoteTicket!.LibraryId : playlistId.HasValue ? "playlist:" + playlistId.Value.ToString(CultureInfo.InvariantCulture) : mediaView != MediaCategories.Music ? "section:" + mediaView : "library";
     void RememberViewSort()
     {
@@ -463,13 +475,10 @@ public partial class MainWindow : Window
         if (track == null) return;
         try
         {
-            var bytes = await Task.Run(() => AudioTagWriter.ReadArtwork(track.Location));
-            if (request == artworkRequest && bytes != null)
-            {
-                var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes);
-                bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); SelectedArtwork.Source = bitmap; SelectedArtworkPanel.Visibility = Visibility.Visible;
-            }
+            // Decoded off the UI thread at the panel's size; a full-size cover took long enough to decode that moving through the list stuttered.
+            var pixels = VisualAlbumsWindow.ArtworkPixelWidth(400, VisualTreeHelper.GetDpi(this).DpiScaleX);
+            var bitmap = await Task.Run(() => AudioTagWriter.ReadArtwork(track.Location) is { } bytes && request == artworkRequest ? AlbumArtLoader.DecodeImage(bytes, pixels) : null);
+            if (request == artworkRequest && bitmap != null) { SelectedArtwork.Source = bitmap; SelectedArtworkPanel.Visibility = Visibility.Visible; }
         }
         catch { if (request == artworkRequest) SelectedArtwork.Source = null; }
     }
@@ -1971,13 +1980,22 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowNotice($"Your changes were saved, but the audio files couldn't all be moved: {ex.Message}", warning: true); }
     }
     static AudioTagMetadata ToAudioTagMetadata(Track t) => new(t.Title, t.Artist, t.AlbumArtist, t.Album, t.Genre, t.Composer, t.Grouping, t.TrackNumber, t.DiscNumber, t.Year, t.Comments, t.Compilation, t.SortTitle, t.SortArtist, t.SortAlbum, t.SortAlbumArtist, t.SortComposer, t.TrackCount, t.DiscCount);
-    void SetPlayerArtwork(byte[]? bytes)
+    /// <param name="cover">The decoded <paramref name="bytes"/> from <see cref="ReadPlayerArtwork"/>; without it, as after an artwork edit, they are decoded here.</param>
+    void SetPlayerArtwork(byte[]? bytes, ImageSource? cover = null)
     {
         playerArtwork = bytes;
         NowArtwork.Source = null;
-        if (bytes != null) try { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); using var stream = new MemoryStream(bytes); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze(); NowArtwork.Source = bitmap; } catch { NowArtwork.Source = null; }
+        if (bytes != null) try { NowArtwork.Source = cover ?? AlbumArtLoader.DecodeImage(bytes, 0); } catch { NowArtwork.Source = null; }
         NowPlayingButton.IsEnabled = NowArtworkButton.IsEnabled = NowPlayingMenu.IsEnabled = current != null;
         SyncNowPlaying();
+    }
+    /// <summary>Reads and decodes the playing song's cover off the UI thread; a large cover took long enough to decode that the window stalled at each track change.
+    /// It stays full size because the Now Playing stage shows it large.</summary>
+    static (byte[]? Bytes, ImageSource? Cover) ReadPlayerArtwork(string path)
+    {
+        var bytes = AudioTagWriter.ReadArtwork(path);
+        if (bytes == null) return (null, null);
+        try { return (bytes, AlbumArtLoader.DecodeImage(bytes, 0)); } catch { return (bytes, null); }
     }
     NowPlayingStage? nowPlayingStage; Track? stageTrack; object? stageQueueSource; StageQueueEntry[] stageQueueEntries = Array.Empty<StageQueueEntry>();
     bool NowPlayingOpen => nowPlayingStage?.IsOpen == true;
@@ -2432,6 +2450,7 @@ public partial class MainWindow : Window
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
             }, settings.VisualRecentlyAddedRange, range => { settings.VisualRecentlyAddedRange = range; SaveSettings(); });
             visualLibrary.CopySelection = tracks => CopyTracks(tracks, false);
+            visualLibrary.ListVersion = LibraryVersionFor;
             visualLibrary.PagingChanged += UpdatePageFooter;
             VisualLibraryHost.Content = visualLibrary;
         }
@@ -2658,9 +2677,9 @@ public partial class MainWindow : Window
             player.Stop(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } }
             sharedPlaybackPath = temp; queue = Array.Empty<QueueEntry>(); queueIndex = -1; current = track;
             NowTitle.Text = track.Title; NowArtist.Text = $"{track.Artist} · {track.Album}";
-            byte[]? artwork = null; try { artwork = await Task.Run(() => AudioTagWriter.ReadArtwork(temp)); } catch { }
+            (byte[]? Bytes, ImageSource? Cover) artwork = default; try { artwork = await Task.Run(() => ReadPlayerArtwork(temp)); } catch { }
             if (remoteRequest != playRequest || closing) { try { File.Delete(temp); } catch (IOException) { } return; }
-            SetPlayerArtwork(artwork);
+            SetPlayerArtwork(artwork.Bytes, artwork.Cover);
             sharedPlaybackId = await player.PlayIdentifiedAsync(temp, lifetime.Token, track.DurationMs > 0 ? TimeSpan.FromMilliseconds(track.DurationMs) : null);
             Status.Text = "Playing from shared library.";
         }
@@ -2714,7 +2733,7 @@ public partial class MainWindow : Window
             failedQueueTracks.Remove(track.Id);
             NowTitle.Text = track.Title;
             NowArtist.Text = $"{track.Artist} · {track.Album}";
-            try { var artwork = await Task.Run(() => AudioTagWriter.ReadArtwork(track.Location)); if (request == playRequest) SetPlayerArtwork(artwork); } catch { if (request == playRequest) SetPlayerArtwork(null); }
+            try { var artwork = await Task.Run(() => ReadPlayerArtwork(track.Location)); if (request == playRequest) SetPlayerArtwork(artwork.Bytes, artwork.Cover); } catch { if (request == playRequest) SetPlayerArtwork(null); }
         }
         catch (Exception e)
         {
@@ -2964,7 +2983,7 @@ public partial class MainWindow : Window
         if (closing || busy || xmlMonitor == null || xmlTask is { IsCompleted: false } || DateTime.UtcNow < xmlRetryAfter) return;
         try
         {
-            var version = xmlMonitor.Version;
+            var version = xmlMonitor.ExportGeneration;
             if (version == xmlVersion && File.Exists(XmlLibraryPath))
             {
                 if (DateTime.UtcNow >= xmlRelativeCheckAfter)
@@ -3063,14 +3082,14 @@ public partial class MainWindow : Window
             if (xmlTask != null) await xmlTask;
             var file = new FileInfo(XmlLibraryPath);
             var current = xmlMonitor != null && string.IsNullOrEmpty(xmlError) && file.Exists
-                && xmlVersion == xmlMonitor.Version && file.Length == xmlFileLength && file.LastWriteTimeUtc == xmlFileWriteUtc;
+                && xmlVersion == xmlMonitor.ExportGeneration && file.Length == xmlFileLength && file.LastWriteTimeUtc == xmlFileWriteUtc;
             if (current)
             {
                 // Relative-date smart rules can change without a database write.
                 try { current = !await Task.Run(() => store.RelativeSmartRulesMayHaveChanged(xmlSnapshotStartedUtc, DateTime.UtcNow)); }
                 catch { current = false; } // If freshness cannot be established, publish a new snapshot.
                 file.Refresh();
-                current = current && file.Exists && file.Length == xmlFileLength && file.LastWriteTimeUtc == xmlFileWriteUtc && xmlMonitor!.Version == xmlVersion;
+                current = current && file.Exists && file.Length == xmlFileLength && file.LastWriteTimeUtc == xmlFileWriteUtc && xmlMonitor!.ExportGeneration == xmlVersion;
             }
             if (!current)
             {

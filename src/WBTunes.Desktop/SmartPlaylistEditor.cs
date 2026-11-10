@@ -28,7 +28,9 @@ internal sealed class SmartPlaylistEditor : Window
     {
         readOnly = readOnlyNote != null;
         Owner = owner; Title = title; Width = 850; Height = 600; MinWidth = 680; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        this.suggestions = suggestions; query = existing; playlistOptions = playlists.Where(p => !p.IsFolder).ToArray(); query.RuleGroup ??= new SmartRuleGroup();
+        // These lists scan the whole library (every title, for the default rule) and the rules are rebuilt after every change, so each field is read once.
+        var known = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        this.suggestions = field => known.TryGetValue(field, out var list) ? list : known[field] = suggestions(field); query = existing; playlistOptions = playlists.Where(p => !p.IsFolder).ToArray(); query.RuleGroup ??= new SmartRuleGroup();
         mediaKindLibrary = playlists.FirstOrDefault(p => p.RawMetadata.Contains("\"Music\":true", StringComparison.Ordinal))?.LibraryId ?? "local";
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); panel.Children.Add(top);
@@ -142,7 +144,8 @@ internal sealed class SmartPlaylistEditor : Window
             {
                 if (new[] { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Year" }.Contains(rule.Field))
                 {
-                    var value = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, ItemsSource = suggestions(rule.Field).Where(x => !string.IsNullOrWhiteSpace(x) && x != "Unknown"), Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+                    var value = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, Text = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
+                    var suggested = rule.Field; Dialogs.SuggestTypedValues(value, () => suggestions(suggested).Where(x => x != "Unknown"));
                     value.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => rule.Value = value.Text));
                     value.SelectionChanged += (_, _) => { if (value.SelectedItem is string selected) rule.Value = selected; };
                     row.Children.Add(value);

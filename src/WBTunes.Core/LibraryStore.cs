@@ -8,8 +8,8 @@ namespace WBTunes.Core;
 public sealed partial class LibraryStore
 {
     private readonly string connectionString;
-    private const string BitRateSql = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Bit Rate\"') AS INTEGER),0) ELSE 0 END";
-    private const string SampleRateSql = "CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Sample Rate\"') AS INTEGER),0) ELSE 0 END";
+    /// <summary>A rate as the bit_rate and sample_rate columns hold it: the value under <paramref name="key"/> in the raw iTunes JSON, or zero.</summary>
+    private static string RawRate(string json, string key) => $"CASE WHEN json_valid({json}) THEN coalesce(CAST(json_extract({json},'$.\"{key}\"') AS INTEGER),0) ELSE 0 END";
     private static readonly Dictionary<string, string> Fields = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Id"] = "id",
@@ -37,8 +37,8 @@ public sealed partial class LibraryStore
         ["FileSizeBytes"] = "file_size_bytes",
         ["Location"] = "location",
         ["Kind"] = "kind",
-        ["BitRate"] = BitRateSql,
-        ["SampleRate"] = SampleRateSql,
+        ["BitRate"] = "t.bit_rate",
+        ["SampleRate"] = "t.sample_rate",
         ["DateAdded"] = "date_added",
         ["LastPlayed"] = "max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))"
     };
@@ -101,7 +101,8 @@ public sealed partial class LibraryStore
             CREATE TABLE IF NOT EXISTS radiostudio_generation(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO radiostudio_generation VALUES(1,0);
             CREATE TRIGGER IF NOT EXISTS rs_track_insert AFTER INSERT ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
-            CREATE TRIGGER IF NOT EXISTS rs_track_update AFTER UPDATE ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+            -- Replaced by rs_track_catalog_update, created below once the columns it watches exist.
+            DROP TRIGGER IF EXISTS rs_track_update;
             CREATE TRIGGER IF NOT EXISTS rs_track_delete AFTER DELETE ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS rs_playlist_insert AFTER INSERT ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS rs_playlist_update AFTER UPDATE ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
@@ -128,10 +129,25 @@ public sealed partial class LibraryStore
         MigrateTrackSorting(c);
         MigrateEditedFields(c);
         MigrateMediaCategory(c, DatabasePath);
+        MigrateAudioRates(c);
+        using (var generation = c.CreateCommand())
+        {
+            // Play counts, skips and play dates don't change the generation: RadioStudio reads them when it syncs plays, which exports anyway,
+            // so the library XML isn't rewritten after every song. Created after the rate columns are filled in, which changes nothing the XML lists.
+            generation.CommandText = """
+                CREATE TRIGGER IF NOT EXISTS rs_track_catalog_update AFTER UPDATE OF library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,
+                  sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,track_number,track_count,disc_number,disc_count,year,rating,duration_ms,file_size_bytes,
+                  location,source_location,kind,comments,date_added,compilation,enabled,locally_edited,edited_fields_json,raw_metadata,media_category,bit_rate,sample_rate ON tracks
+                  BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
+                """;
+            generation.ExecuteNonQuery();
+        }
         // Only rows this would actually change: update triggers fire even for no-op updates, which marked the library changed on every launch.
+        // The kind index lets both checks read Kind alone instead of scanning the whole table at every launch.
         using (var kindMigration = c.CreateCommand())
         {
             kindMigration.CommandText = """
+                CREATE INDEX IF NOT EXISTS tracks_kind ON tracks(kind);
                 UPDATE tracks SET kind = CASE
                   WHEN kind LIKE '% · %' AND json_valid(raw_metadata) AND coalesce(json_extract(raw_metadata, '$.Kind'), '') <> '' THEN CAST(json_extract(raw_metadata, '$.Kind') AS TEXT)
                   WHEN kind LIKE '% · %' THEN substr(kind, 1, instr(kind, ' · ') - 1)
@@ -145,9 +161,9 @@ public sealed partial class LibraryStore
                   WHEN lower(location) LIKE '%.ogg' THEN 'Ogg audio file'
                   WHEN lower(location) LIKE '%.opus' THEN 'Opus audio file'
                   ELSE kind END
-                WHERE (kind = '' AND (lower(location) LIKE '%.flac' OR lower(location) LIKE '%.mp3' OR lower(location) LIKE '%.m4a' OR lower(location) LIKE '%.aac' OR lower(location) LIKE '%.wav'
+                WHERE id IN (SELECT id FROM tracks WHERE kind = '' OR kind LIKE '% · %') AND ((kind = '' AND (lower(location) LIKE '%.flac' OR lower(location) LIKE '%.mp3' OR lower(location) LIKE '%.m4a' OR lower(location) LIKE '%.aac' OR lower(location) LIKE '%.wav'
                     OR lower(location) LIKE '%.aif' OR lower(location) LIKE '%.aiff' OR lower(location) LIKE '%.wma' OR lower(location) LIKE '%.ogg' OR lower(location) LIKE '%.opus'))
-                  OR (kind LIKE '% · %' AND (kind LIKE '%kHz%' OR kind LIKE '%kbps%' OR kind LIKE '%-bit%'));
+                  OR (kind LIKE '% · %' AND (kind LIKE '%kHz%' OR kind LIKE '%kbps%' OR kind LIKE '%-bit%')));
                 -- Songs added before Kind used iTunes' wording. An .m4a labelled only by its filename could be AAC or Apple Lossless, so it doesn't claim either.
                 UPDATE tracks SET kind = CASE kind
                   WHEN 'MP3' THEN 'MPEG audio file'
@@ -254,6 +270,21 @@ public sealed partial class LibraryStore
             """;
         return cmd.ExecuteNonQuery();
     }
+    /// <summary>Bit and sample rates were read from each track's raw JSON whenever a track was read, sorted or matched by a smart rule, which made
+    /// a bit-rate rule parse every track's JSON. They are now columns, kept by every writer of raw_metadata.</summary>
+    private static void MigrateAudioRates(SqliteConnection c)
+    {
+        using var cmd = c.CreateCommand(); cmd.CommandText = "PRAGMA table_info(tracks)"; var found = false;
+        using (var reader = cmd.ExecuteReader()) while (reader.Read()) if (reader.GetString(1) == "bit_rate") found = true;
+        if (found) return;
+        // Add and backfill together so an interrupted upgrade leaves the old schema usable.
+        using var tx = c.BeginTransaction(); cmd.Transaction = tx;
+        cmd.CommandText = "ALTER TABLE tracks ADD COLUMN bit_rate INTEGER NOT NULL DEFAULT 0; ALTER TABLE tracks ADD COLUMN sample_rate INTEGER NOT NULL DEFAULT 0;"
+            + $"UPDATE tracks SET bit_rate={RawRate("raw_metadata", "Bit Rate")},sample_rate={RawRate("raw_metadata", "Sample Rate")} WHERE raw_metadata<>'{{}}'";
+        cmd.ExecuteNonQuery(); tx.Commit();
+        // Filling in every track wrote the whole table to the write-ahead log, which otherwise keeps that size on disk.
+        cmd.Transaction = null; cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)"; cmd.ExecuteNonQuery();
+    }
     private static void MigrateTrackCounts(SqliteConnection c)
     {
         using var cmd = c.CreateCommand();
@@ -304,17 +335,7 @@ public sealed partial class LibraryStore
         c.Open();
         var compareInfo = CultureInfo.InvariantCulture.CompareInfo;
         c.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, CompareOptions.IgnoreCase));
-        c.CreateFunction<string?, string?, string?, bool>("wbtunes_rule_match", (value, term, mode) =>
-        {
-            value ??= ""; term ??= "";
-            return mode switch
-            {
-                "contains" => compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0,
-                "startsWith" => compareInfo.IsPrefix(value, term, CompareOptions.IgnoreCase),
-                "endsWith" => compareInfo.IsSuffix(value, term, CompareOptions.IgnoreCase),
-                _ => false
-            };
-        }, isDeterministic: true);
+        c.CreateFunction<string?, string?, string?, bool>("wbtunes_rule_match", RuleMatches, isDeterministic: true);
         c.CreateFunction<string?, string?, bool>("wbtunes_contains", (value, term) => !string.IsNullOrEmpty(value) && !string.IsNullOrEmpty(term) && compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0, isDeterministic: true);
         // A repeatable shuffle, so a seed always gives the same order: a count and its page of results agree, and a playlist's selection lasts.
         c.CreateFunction<long, long, long>("wbtunes_shuffle", (id, seed) =>
@@ -325,9 +346,24 @@ public sealed partial class LibraryStore
         }, isDeterministic: true);
         using var cmd = c.CreateCommand();
         // A larger page cache, memory-mapped reads and in-memory temp storage speed up the full-library scans behind totals and browser lists.
-        cmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=60000; PRAGMA cache_size=-32768; PRAGMA mmap_size=268435456; PRAGMA temp_store=MEMORY;";
+        // The map covers the whole file up to SQLite's 2 GB limit (a 320,000-song library is about 900 MB); pages past the map are copied
+        // through the page cache instead, which made a full scan about three times slower.
+        cmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=60000; PRAGMA cache_size=-32768; PRAGMA mmap_size=2147418112; PRAGMA temp_store=MEMORY;";
         cmd.ExecuteNonQuery();
         return c;
+    }
+    /// <summary>How a smart playlist's text rules compare: ignoring case, by the invariant culture.</summary>
+    private static bool RuleMatches(string? value, string? term, string? mode)
+    {
+        value ??= ""; term ??= "";
+        var compareInfo = CultureInfo.InvariantCulture.CompareInfo;
+        return mode switch
+        {
+            "contains" => compareInfo.IndexOf(value, term, CompareOptions.IgnoreCase) >= 0,
+            "startsWith" => compareInfo.IsPrefix(value, term, CompareOptions.IgnoreCase),
+            "endsWith" => compareInfo.IsSuffix(value, term, CompareOptions.IgnoreCase),
+            _ => false
+        };
     }
     /// <summary>Changes when tracks, playlists or their membership change, but not when only play counts or play dates do.</summary>
     public long GetCatalogVersion()
@@ -359,10 +395,10 @@ public sealed partial class LibraryStore
     private static string S(SqliteDataReader r, string name) => r[name] is DBNull ? "" : Convert.ToString(r[name], CultureInfo.InvariantCulture) ?? "";
     private static long N(SqliteDataReader r, string name) => r[name] is DBNull ? 0 : Convert.ToInt64(r[name]);
     private static string CollationFor(string value) => value.All(char.IsAscii) ? "NOCASE" : "WBTUNES_NOCASE";
-    // Every track reader selects these columns. Bit and sample rates come from SQLite's JSON functions so readers never load raw_metadata into .NET.
+    // Every track reader selects these columns.
     private const string TrackColumns = "t.id,t.persistent_id,t.title,t.artist,t.album_artist,t.album,t.genre,t.composer,t.grouping_name,t.sort_title,t.sort_artist,t.sort_album,t.sort_album_artist,t.sort_composer,"
         + "t.track_number,t.track_count,t.disc_number,t.disc_count,t.year,t.rating,t.imported_plays,t.local_plays,t.skip_count,t.duration_ms,t.file_size_bytes,t.location,t.source_location,t.kind,t.comments,"
-        + "t.date_added,t.last_played,t.local_last_played,t.compilation,t.enabled,t.media_category,max(0," + BitRateSql + ") AS bit_rate,max(0," + SampleRateSql + ") AS sample_rate";
+        + "t.date_added,t.last_played,t.local_last_played,t.compilation,t.enabled,t.media_category,max(0,t.bit_rate) AS bit_rate,max(0,t.sample_rate) AS sample_rate";
     private static Track ReadTrack(SqliteDataReader r) => TrackReader(r)(r);
     /// <summary>Resolves column ordinals once per result set; looking them up by name for every field of every row dominated large reads.</summary>
     private static Func<SqliteDataReader, Track> TrackReader(SqliteDataReader schema)
@@ -672,8 +708,7 @@ public sealed partial class LibraryStore
                 "Year" => ("t.year", true), "Rating" => ("t.rating", true), "PlayCount" => ("(t.imported_plays+t.local_plays)", true),
                 "SkipCount" => ("t.skip_count", true), "DurationMs" => ("t.duration_ms", true), "FileSizeBytes" => ("t.file_size_bytes", true),
                 "TrackNumber" => ("t.track_number", true), "DiscNumber" => ("t.disc_number", true), "Compilation" => ("t.compilation", true),
-                "BitRate" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Bit Rate\"') AS INTEGER),0) ELSE 0 END", true),
-                "SampleRate" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.\"Sample Rate\"') AS INTEGER),0) ELSE 0 END", true),
+                "BitRate" => ("t.bit_rate", true), "SampleRate" => ("t.sample_rate", true),
                 "BPM" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.BPM') AS INTEGER),0) ELSE 0 END", true),
                 _ => throw new InvalidDataException($"Unsupported smart playlist field: {rule.Field}")
             };
@@ -698,6 +733,8 @@ public sealed partial class LibraryStore
                     var mode = rule.Operator switch { "contains" or "doesNotContain" => "contains", "startsWith" => "startsWith", "endsWith" => "endsWith", _ => throw new InvalidDataException("Unsupported text smart playlist operator.") };
                     cmd.Parameters.AddWithValue(parameter, rule.Value);
                     var expression = $"wbtunes_rule_match({column},{parameter},'{mode}')";
+                    // Most songs leave fields such as Comments and Grouping empty. When the term can't match an empty field, SQLite skips those songs without calling into .NET.
+                    if (!RuleMatches("", rule.Value, mode)) expression = $"({column}<>'' AND {expression})";
                     terms.Add(rule.Operator == "doesNotContain" ? "NOT (" + expression + ")" : expression);
                 }
             }
@@ -832,6 +869,15 @@ public sealed partial class LibraryStore
 
     /// <param name="addedSince">When set, only albums whose first song was added at or after this stored date_added value.</param>
     public IReadOnlyList<VisualAlbum> QueryVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken = default, string sortBy = "Artist", string? addedSince = null)
+        => ReadVisualAlbums(query, Math.Max(0, offset), Math.Clamp(limit, 1, 500), groupCompilations, cancellationToken, sortBy, addedSince);
+
+    /// <summary>Every album <see cref="QueryVisualAlbums"/> pages through, in order. Grouping the library into albums is the slow part
+    /// (about a second for 320,000 songs), so the Albums view reads the list once and pages through it itself.</summary>
+    public IReadOnlyList<VisualAlbum> QueryAllVisualAlbums(TrackQuery query, bool groupCompilations, CancellationToken cancellationToken = default, string sortBy = "Artist", string? addedSince = null)
+        => ReadVisualAlbums(query, 0, -1, groupCompilations, cancellationToken, sortBy, addedSince);
+
+    /// <param name="limit">The number of albums, or -1 for all of them.</param>
+    private IReadOnlyList<VisualAlbum> ReadVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken, string sortBy, string? addedSince)
     {
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested();
@@ -851,29 +897,13 @@ public sealed partial class LibraryStore
         };
         cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, min(coalesce(t.date_added,'')), count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation {(addedSince != null ? "HAVING min(coalesce(t.date_added,'')) >= $visual_added_since" : "")} ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
         if (addedSince != null) cmd.Parameters.AddWithValue("$visual_added_since", addedSince);
-        cmd.Parameters.AddWithValue("$visual_limit", Math.Clamp(limit, 1, 500));
-        cmd.Parameters.AddWithValue("$visual_offset", Math.Max(0, offset));
+        cmd.Parameters.AddWithValue("$visual_limit", limit);
+        cmd.Parameters.AddWithValue("$visual_offset", offset);
         using var reader = cmd.ExecuteReader();
         var rows = new List<VisualAlbum>();
         while (reader.Read()) rows.Add(new VisualAlbum(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.IsDBNull(4) ? "" : reader.GetString(4), reader.IsDBNull(5) ? "" : reader.GetString(5), reader.GetInt64(6)));
         reader.Close();
         return rows;
-    }
-
-    /// <summary>How many albums <see cref="QueryVisualAlbums"/> pages through for the same arguments.</summary>
-    public long CountVisualAlbums(TrackQuery query, bool groupCompilations, CancellationToken cancellationToken = default, string? addedSince = null)
-    {
-        using var c = Open();
-        cancellationToken.ThrowIfCancellationRequested();
-        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
-        var q = ExpandSmart(query, c);
-        using var cmd = c.CreateCommand();
-        var where = Filter(q, cmd);
-        var artist = AlbumOwner(groupCompilations);
-        var compilation = AlbumCompilation(groupCompilations);
-        cmd.CommandText = $"SELECT count(*) FROM (SELECT 1 FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, {artist} COLLATE WBTUNES_NOCASE, {compilation} {(addedSince != null ? "HAVING min(coalesce(t.date_added,'')) >= $visual_added_since" : "")})";
-        if (addedSince != null) cmd.Parameters.AddWithValue("$visual_added_since", addedSince);
-        return (long)cmd.ExecuteScalar()!;
     }
 
     public sealed record AlbumBlockStats(string Album, string Owner, bool Compilation, long Tracks, long DurationMs, int Year);
@@ -1128,7 +1158,8 @@ public sealed partial class LibraryStore
         t.Location = Path.GetFullPath(location); t.SourceLocation = t.Location;
         SaveTrack(t);
         using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
-        cmd.CommandText = "UPDATE tracks SET duration_ms=$duration,file_size_bytes=$size,kind=$kind,date_added=$added,raw_metadata=CASE WHEN json_valid(raw_metadata) THEN json_set(raw_metadata,'$.\"Bit Rate\"',$bitRate,'$.\"Sample Rate\"',$sampleRate) ELSE raw_metadata END WHERE id=$id";
+        cmd.CommandText = "UPDATE tracks SET duration_ms=$duration,file_size_bytes=$size,kind=$kind,date_added=$added,raw_metadata=CASE WHEN json_valid(raw_metadata) THEN json_set(raw_metadata,'$.\"Bit Rate\"',$bitRate,'$.\"Sample Rate\"',$sampleRate) ELSE raw_metadata END,"
+            + "bit_rate=CASE WHEN json_valid(raw_metadata) THEN $bitRate ELSE bit_rate END,sample_rate=CASE WHEN json_valid(raw_metadata) THEN $sampleRate ELSE sample_rate END WHERE id=$id";
         cmd.Parameters.AddWithValue("$duration", source.DurationMs); cmd.Parameters.AddWithValue("$size", new FileInfo(t.Location).Length); cmd.Parameters.AddWithValue("$kind", source.Kind ?? "");
         cmd.Parameters.AddWithValue("$added", D(DateTime.UtcNow)); cmd.Parameters.AddWithValue("$bitRate", Math.Max(0, source.BitRateKbps)); cmd.Parameters.AddWithValue("$sampleRate", Math.Max(0, source.SampleRate)); cmd.Parameters.AddWithValue("$id", localTrackId);
         cmd.ExecuteNonQuery();
@@ -1185,9 +1216,9 @@ public sealed partial class LibraryStore
         cmd.Parameters.Clear();
         cmd.CommandText = """
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,raw_metadata,media_category)
+        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,raw_metadata,media_category,bit_rate,sample_rate)
         VALUES('local',$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
-        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$raw,$mediaCategory);SELECT last_insert_rowid();
+        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$raw,$mediaCategory,$bitRate,$sampleRate);SELECT last_insert_rowid();
         """;
         t.Location = Path.GetFullPath(t.Location);
         TrackParameters(cmd, t);
@@ -1200,6 +1231,7 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$fileSize", t.FileSizeBytes);
         cmd.Parameters.AddWithValue("$kind", t.Kind);
         cmd.Parameters.AddWithValue("$raw", JsonSerializer.Serialize(new Dictionary<string, int> { ["Bit Rate"] = Math.Max(0, t.BitRateKbps), ["Sample Rate"] = Math.Max(0, t.SampleRate) }));
+        cmd.Parameters.AddWithValue("$bitRate", Math.Max(0, t.BitRateKbps)); cmd.Parameters.AddWithValue("$sampleRate", Math.Max(0, t.SampleRate));
         cmd.Parameters.AddWithValue("$added", D(t.DateAdded ?? DateTime.UtcNow));
         cmd.Parameters.AddWithValue("$plays", t.PlayCount);
         return (long)cmd.ExecuteScalar()!;
@@ -1312,11 +1344,12 @@ public sealed partial class LibraryStore
                     SmartRulesJson = S(r, "smart_rules_json"),
                     RawMetadata = S(r, "raw_metadata")
                 });
-        foreach (var playlist in list.Where(x => x.SmartRulesJson != ""))
-            playlist.Count = CountTracks(new()
-            {
-                PlaylistId = playlist.Id
-            });
+        // Each count reads the whole library on its own connection, so they run side by side rather than one after another.
+        // GetResult rethrows a failed count's own exception, as counting them in turn did.
+        Task.WhenAll(list.Where(x => x.SmartRulesJson != "").Select(playlist => Task.Run(() => playlist.Count = CountTracks(new()
+        {
+            PlaylistId = playlist.Id
+        })))).GetAwaiter().GetResult();
         return list;
     }
     public long CreatePlaylist(string name, string? parentPersistentId = null)
@@ -1361,7 +1394,8 @@ public sealed partial class LibraryStore
     private static void SaveSelectionSeed(SqliteConnection c, SqliteTransaction tx, long playlistId, long seed)
     {
         using var cmd = c.CreateCommand(); cmd.Transaction = tx;
-        cmd.CommandText = "DELETE FROM smart_limit_picks WHERE playlist_id=$id; INSERT OR REPLACE INTO smart_limit_seeds(playlist_id,seed) VALUES($id,$seed)";
+        // A new selection changes the playlist the library XML lists, so it counts as a change for RadioStudio.
+        cmd.CommandText = "DELETE FROM smart_limit_picks WHERE playlist_id=$id; INSERT OR REPLACE INTO smart_limit_seeds(playlist_id,seed) VALUES($id,$seed); UPDATE radiostudio_generation SET value=value+1 WHERE id=1";
         cmd.Parameters.AddWithValue("$id", playlistId); cmd.Parameters.AddWithValue("$seed", seed); cmd.ExecuteNonQuery();
     }
     /// <summary>Keeps the songs iTunes had selected when a saved playlist first gets live random-limit rules.</summary>

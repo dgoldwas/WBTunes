@@ -1,5 +1,15 @@
 # Update log
 
+## 2026.11.10.03 — 2026-11-10
+
+- Faster on large libraries. On a 320,000-song library: the sidebar's playlists load in about half a second instead of three, opening the library is about 0.6 s quicker, an Albums or Recently Added page is read once and then pages instantly, and floating search allocates almost nothing per keystroke.
+- The first launch after updating takes a few seconds longer, once, while WBTunes stores each song's bit rate and sample rate where they're quick to read. Bit-rate and sample-rate smart playlists are about ten times faster.
+- Playing songs no longer rewrites the library XML. Play counts and play dates reach it with the next export, and RadioStudio's play-count sync exports after applying its plays.
+- Temporary files left by an interrupted library XML export are removed by the next export. Each was as large as the library XML.
+- Covers for the selected song and the playing song are decoded in the background, so moving through the list and changing songs no longer stutter on large covers.
+- Song Info and smart playlist pulldowns suggest values once two letters are typed, then list only values starting with them; the long lists are read only when needed.
+- Updated the bundled SQLite from 3.41 to 3.49.
+
 ## 2026.11.10.02 — 2026-11-10
 
 - The library XML marks audiobooks and voice memos with a `WBTunes Section` key (`audiobook` or `voice-memo`), so RadioStudio can keep them out of radio and music browsing. Music tracks are unmarked, as before.

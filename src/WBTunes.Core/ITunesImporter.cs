@@ -271,13 +271,13 @@ public sealed partial class LibraryStore
         cmd.Transaction = tx;
         var editable = new[] { "title", "artist", "album_artist", "album", "genre", "composer", "grouping_name", "sort_title", "sort_artist", "sort_album", "sort_album_artist", "sort_composer", "track_number", "track_count", "disc_number", "disc_count", "year", "rating", "location", "comments", "compilation", "enabled" };
         var update = string.Join(",", editable.Select(col => $"{col}=CASE WHEN EXISTS(SELECT 1 FROM json_each(tracks.edited_fields_json) WHERE value='{col}') THEN tracks.{col} ELSE excluded.{col} END"));
-        cmd.CommandText = """
+        cmd.CommandText = $"""
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,track_count,disc_number,disc_count,year,rating,location,comments,compilation,enabled,imported_plays,skip_count,duration_ms,file_size_bytes,kind,date_added,last_played,raw_metadata)
+        track_number,track_count,disc_number,disc_count,year,rating,location,comments,compilation,enabled,imported_plays,skip_count,duration_ms,file_size_bytes,kind,date_added,last_played,raw_metadata,bit_rate,sample_rate)
         VALUES($lib,$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
-        $location,$comments,$compilation,$enabled,$plays,$skips,$duration,$fileSize,$kind,$added,$last,$raw)
+        $location,$comments,$compilation,$enabled,$plays,$skips,$duration,$fileSize,$kind,$added,$last,$raw,{RawRate("$raw", "Bit Rate")},{RawRate("$raw", "Sample Rate")})
         ON CONFLICT(library_id,persistent_id) DO UPDATE SET
-        """ + " " + update + ",imported_plays=max(tracks.imported_plays,excluded.imported_plays),skip_count=max(tracks.skip_count,excluded.skip_count),duration_ms=excluded.duration_ms,file_size_bytes=excluded.file_size_bytes,kind=excluded.kind,date_added=excluded.date_added,last_played=max(coalesce(tracks.last_played,''),excluded.last_played),raw_metadata=excluded.raw_metadata RETURNING id;";
+        """ + " " + update + ",imported_plays=max(tracks.imported_plays,excluded.imported_plays),skip_count=max(tracks.skip_count,excluded.skip_count),duration_ms=excluded.duration_ms,file_size_bytes=excluded.file_size_bytes,kind=excluded.kind,date_added=excluded.date_added,last_played=max(coalesce(tracks.last_played,''),excluded.last_played),raw_metadata=excluded.raw_metadata,bit_rate=excluded.bit_rate,sample_rate=excluded.sample_rate RETURNING id;";
         TrackParameters(cmd, new());
         foreach (var name in new[] { "lib", "pid", "plays", "skips", "duration", "fileSize", "kind", "added", "last", "raw" })
             cmd.Parameters.AddWithValue("$" + name, "");

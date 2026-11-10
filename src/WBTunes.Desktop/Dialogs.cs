@@ -80,41 +80,57 @@ internal static class Dialogs
         return w.ShowDialog() == true ? values.Select(value => value()).ToArray() : null;
     }
     internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics, int Move = 0);
-    /// <summary>While the list is open, it shows only values starting with what has been typed. It holds every value again once closed, so typing can still complete from all of them.</summary>
-    internal static void FilterDropDownByTypedText(ComboBox box)
+    /// <summary>The fewest letters typed before an editable box suggests values.</summary>
+    internal const int SuggestAfterLetters = 2;
+    /// <summary>Makes an editable box suggest the values that start with what has been typed, once <see cref="SuggestAfterLetters"/> letters are typed; the list
+    /// opens by itself. A library has hundreds of thousands of titles, too many to list, so <paramref name="values"/> is read only when first needed.</summary>
+    internal static void SuggestTypedValues(ComboBox box, Func<IEnumerable<string>> values)
     {
-        System.Windows.Controls.Primitives.TextBoxBase? Editor() => box.Template?.FindName("PART_EditableTextBox", box) as TextBox;
-        void SetFilter(Predicate<object>? filter)
+        // The pulldown creates rows only as they scroll into view, so a long list opens quickly.
+        box.StaysOpenOnEdit = true; box.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
+        VirtualizingPanel.SetIsVirtualizing(box, true); VirtualizingPanel.SetVirtualizationMode(box, VirtualizationMode.Recycling);
+        TextBox? Editor() => box.Template?.FindName("PART_EditableTextBox", box) as TextBox;
+        string[]? all = null; string? listed = null; var updating = false;
+        void List(string prefix)
         {
-            // Filtering out the selected value makes the box clear its text, so what was typed is put back.
-            var editor = Editor() as TextBox; var text = box.Text; var start = editor?.SelectionStart ?? 0; var length = editor?.SelectionLength ?? 0;
-            box.Items.Filter = filter;
-            if (box.Text != text) box.Text = text;
-            editor?.Select(start, length);
+            if (prefix.Length < SuggestAfterLetters) prefix = "";
+            if (prefix == listed) return;
+            listed = prefix;
+            // Replacing the list drops a selected value, which makes the box clear its text, so what was typed is put back.
+            var editor = Editor(); var text = box.Text; var start = editor?.SelectionStart ?? 0; var length = editor?.SelectionLength ?? 0;
+            updating = true;
+            try
+            {
+                box.ItemsSource = prefix.Length == 0 ? Array.Empty<string>() : (all ??= values().Where(value => !string.IsNullOrWhiteSpace(value)).ToArray()).Where(value => value.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+                if (box.Text != text) box.Text = text;
+                editor?.Select(start, length);
+            }
+            finally { updating = false; }
         }
-        string? typed = null;
-        void Apply()
-        {
-            var text = box.Text; var prefix = typed != null && text.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase) ? typed : text;
-            SetFilter(item => item is string value && value.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase));
-        }
-        var typing = false;
+        string? typed = null; var typing = false;
         box.PreviewTextInput += (_, _) => typing = true;
         box.PreviewKeyDown += (_, e) => typing = e.Key is System.Windows.Input.Key.Back or System.Windows.Input.Key.Delete;
         box.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
         {
             // Choosing with the arrow keys also changes the text, and shouldn't narrow the list being browsed.
-            if (!typing) return;
+            if (!typing || updating) return;
             // Typing completes the text with a selected remainder, which isn't part of what was typed. It has to be read now, because opening the list selects all the text.
             box.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
             {
-                var editor = Editor() as TextBox; var text = box.Text;
+                var editor = Editor(); var text = box.Text;
                 typed = editor is { SelectionLength: > 0, SelectionStart: > 0 } && editor.SelectionStart + editor.SelectionLength == text.Length ? text[..editor.SelectionStart] : text;
-                if (box.IsDropDownOpen) Apply();
+                List(typed);
+                var open = box.Items.Count > 0 && box.IsKeyboardFocusWithin;
+                if (open == box.IsDropDownOpen) return;
+                // Opening the list selects all the text, which the next letter typed would replace, so the caret goes back where it was.
+                var start = editor?.SelectionStart ?? 0; var length = editor?.SelectionLength ?? 0;
+                box.IsDropDownOpen = open;
+                if (open) box.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => Editor()?.Select(start, length));
             });
         }));
-        box.DropDownOpened += (_, _) => Apply();
-        box.DropDownClosed += (_, _) => { typing = false; typed = null; SetFilter(null); };
+        box.DropDownOpened += (_, _) => { var text = box.Text; List(typed != null && text.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase) ? typed : text); };
+        // Emptied once closed, so the box doesn't complete a single typed letter from the last list.
+        box.DropDownClosed += (_, _) => { typing = false; typed = null; List(""); };
     }
     /// <summary>The song Song Info moves on to, and where that leaves it in the list.</summary>
     internal sealed record SongInfoStep(IReadOnlyList<Track> Tracks, (string Label, string Value)[] Fields, bool CanPrevious, bool CanNext);
@@ -214,9 +230,9 @@ internal static class Dialogs
         }
         ComboBox MakeSuggestedBox(int index, string facet)
         {
-            var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, StaysOpenOnEdit = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 24 };
-            foreach (var value in suggestions(facet)) box.Items.Add(value);
-            FilterDropDownByTypedText(box);
+            var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 24 };
+            System.Windows.Automation.AutomationProperties.SetName(box, fields[index].Label);
+            SuggestTypedValues(box, () => suggestions(facet));
             values[index] = () => box.Text;
             boxes[fields[index].Label] = box;
             return box;

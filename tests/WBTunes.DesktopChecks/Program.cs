@@ -517,16 +517,22 @@ internal static class Program
                 async Task CheckSongInfoPulldown()
                 {
                     var info = await OpenSongInfo("Stepped title"); await Task.Delay(100); info.UpdateLayout();
-                    var album = Descendants(info).OfType<ComboBox>().First(x => x.Items.Contains("Stardust"));
+                    var album = Descendants(info).OfType<ComboBox>().First(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Album");
                     string[] Listed() => album.Items.Cast<string>().ToArray();
                     // The hidden check window never shows the popup, so WPF has no popup closing to report.
                     void CloseList() { album.IsDropDownOpen = false; typeof(ComboBox).GetMethod("OnDropDownClosed", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(album, new object[] { EventArgs.Empty }); album.UpdateLayout(); }
-                    var everything = Listed().Length;
-                    if (everything < 4) throw new Exception("The album pulldown did not offer the library's albums");
+                    var original = album.Text;
+                    if (Listed().Length != 0) throw new Exception("The album pulldown listed values before anything was typed");
+                    album.Text = "s"; album.IsDropDownOpen = true; album.UpdateLayout();
+                    if (Listed().Length != 0) throw new Exception("The album pulldown listed values after one letter: " + string.Join(", ", Listed()));
+                    CloseList();
+                    album.Text = "st"; album.IsDropDownOpen = true; album.UpdateLayout();
+                    if (!Listed().Contains("Stardust") || !Listed().Contains("Star Wars Episode I") || Listed().Any(x => !x.StartsWith("st", StringComparison.CurrentCultureIgnoreCase))) throw new Exception("The album pulldown did not list the values starting with two typed letters: " + string.Join(", ", Listed()));
+                    CloseList();
                     album.Text = "star wars epi"; album.IsDropDownOpen = true; album.UpdateLayout();
                     if (!Listed().OrderBy(x => x).SequenceEqual(new[] { "Star Wars Episode I", "Star Wars Episode II" }) || album.Text != "star wars epi") throw new Exception("The album pulldown did not list only values starting with the typed text: " + string.Join(", ", Listed()));
                     CloseList();
-                    if (Listed().Length != everything || album.Text != "star wars epi") throw new Exception($"Closing the album pulldown did not restore its values and keep the text: open={album.IsDropDownOpen} listed={Listed().Length} of {everything} text={album.Text}");
+                    if (Listed().Length != 0 || album.Text != "star wars epi") throw new Exception($"Closing the album pulldown did not empty it and keep the text: open={album.IsDropDownOpen} listed={Listed().Length} text={album.Text}");
                     var editor = (TextBox)album.Template.FindName("PART_EditableTextBox", album);
                     album.RaiseEvent(new System.Windows.Input.TextCompositionEventArgs(Keyboard.PrimaryDevice, new System.Windows.Input.TextComposition(System.Windows.Input.InputManager.Current, album, "i")) { RoutedEvent = UIElement.PreviewTextInputEvent });
                     album.Text = "Star Wars Episode II"; editor.Select(13, 7); await Task.Delay(100); album.IsDropDownOpen = true; album.UpdateLayout();
@@ -536,13 +542,13 @@ internal static class Program
                     if (Listed().Length != 1) throw new Exception("A fully selected value was not treated as the typed text");
                     CloseList();
                     album.Text = ""; album.IsDropDownOpen = true; album.UpdateLayout();
-                    if (Listed().Length != everything) throw new Exception("An empty field did not list every value");
-                    CloseList(); info.Close();
+                    if (Listed().Length != 0) throw new Exception("An empty field listed values");
+                    CloseList(); album.Text = original; info.Close();
                 }
                 var pulldownChecks = CheckSongInfoPulldown().ContinueWith(check => { foreach (var open in Application.Current.Windows.OfType<Window>().Where(x => x.Title == "Song Info").ToArray()) open.Close(); return check; }, TaskScheduler.FromCurrentSynchronizationContext()).Unwrap();
                 songInfoEdit.Invoke(window, new object[] { window, new RoutedEventArgs() });
                 await pulldownChecks; await Task.Delay(300);
-                Console.WriteLine("PASS Song Info pulldowns list only values starting with the typed text");
+                Console.WriteLine("PASS Song Info pulldowns list nothing until two letters are typed, then only values starting with them");
                 var writeSettings = windowType.GetMethod("TryWriteSettingsFile", BindingFlags.NonPublic | BindingFlags.Static)!;
                 var busySettings = System.IO.Path.Combine(App.DataDirectory, "busy-settings.json"); System.IO.File.WriteAllText(busySettings, "old");
                 var briefHold = new System.IO.FileStream(busySettings, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None);
@@ -987,13 +993,13 @@ internal static class Program
                     var ids = Enumerable.Range(0, 3).Select(i => liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Before cover {i}", Artist = "Sequence artist", DurationMs = 60000, Location = System.IO.Path.Combine(App.DataDirectory, $"before-cover-{i}.mp3") })).ToArray();
                     windowType.GetField("queue", stageFlags)!.SetValue(window, ids.Select(id => new WBTunes.Core.QueueEntry(id, null)).ToArray());
                     windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 1);
-                    setArtwork.Invoke(window, new object?[] { null });
+                    setArtwork.Invoke(window, new object?[] { null, null });
                     openStage.Invoke(window, null);
                     await Task.Delay(150); window.UpdateLayout();
                     var coverlessStage = (NowPlayingStage)stageField.GetValue(window)!;
                     var marker = Descendants(coverlessStage).OfType<TextBlock>().FirstOrDefault(text => text.Name == "Playing" && text.Visibility == Visibility.Visible) ?? throw new Exception("The current song in the sequence has no marker");
                     if (coverlessStage.Waveform.PlayedBrush.IsFrozen) throw new Exception("Showing the sequence froze the stage's accent, so the first cover can't change it");
-                    setArtwork.Invoke(window, new object?[] { SolidPng(0xC0, 0x20, 0x20) });
+                    setArtwork.Invoke(window, new object?[] { SolidPng(0xC0, 0x20, 0x20), null });
                     for (var wait = 0; wait < 60 && !(coverlessStage.AccentColor.R > coverlessStage.AccentColor.B && (marker.Foreground as SolidColorBrush)?.Color == coverlessStage.AccentColor); wait++) await Task.Delay(50);
                     if (coverlessStage.AccentColor.R <= coverlessStage.AccentColor.B || (marker.Foreground as SolidColorBrush)?.Color != coverlessStage.AccentColor) throw new Exception($"The sequence's marker did not follow the first cover: {coverlessStage.AccentColor}");
                     windowType.GetField("queue", stageFlags)!.SetValue(window, Array.Empty<WBTunes.Core.QueueEntry>()); windowType.GetField("queueIndex", stageFlags)!.SetValue(window, -1);
@@ -1001,7 +1007,7 @@ internal static class Program
                     PressStageKey(window, Key.Escape);
                     Console.WriteLine("PASS The first cover can colour a stage that is already showing the sequence");
                 }
-                setArtwork.Invoke(window, new object?[] { SolidPng(0x20, 0x60, 0xC0) });
+                setArtwork.Invoke(window, new object?[] { SolidPng(0x20, 0x60, 0xC0), null });
                 if (!stageButton.IsEnabled) throw new Exception("Now Playing can't be opened while a song is playing");
                 var (stageWidth, stageHeight) = (window.Width, window.Height);
                 window.Width = 860; window.Height = 700;
@@ -1036,7 +1042,7 @@ internal static class Program
                 PressStageKey(window, Key.Escape);
                 if (stage.IsOpen) throw new Exception("Esc did not close Now Playing");
                 openStage.Invoke(window, null);
-                currentField.SetValue(window, null); setArtwork.Invoke(window, new object?[] { null });
+                currentField.SetValue(window, null); setArtwork.Invoke(window, new object?[] { null, null });
                 if (stage.IsOpen || stageButton.IsEnabled) throw new Exception("Now Playing stayed open after playback ended");
                 window.Width = stageWidth; window.Height = stageHeight;
                 Console.WriteLine("PASS Now Playing opens with F11, fits the smallest window, and closes with Esc or when playback ends");

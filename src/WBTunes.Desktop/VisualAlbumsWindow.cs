@@ -14,6 +14,10 @@ namespace WBTunes.Desktop;
 internal sealed class VisualAlbumsWindow : UserControl
 {
     public Action<IEnumerable<Track>>? CopySelection { get; set; }
+    /// <summary>What an album list for the query depends on, so the list is read again only once that changes; null when it can't be told and each page reads it.</summary>
+    public Func<TrackQuery, string?>? ListVersion { get; set; }
+    // The albums of the last few lists shown, so paging and switching between Albums and Recently Added don't group the library again.
+    readonly List<(string Key, IReadOnlyList<LibraryStore.VisualAlbum> Albums)> albumLists = new();
     /// <summary>What the window shows of its place in the list, for the page controls in the main window's footer.</summary>
     public string PageLabel { get; private set; } = "";
     public bool CanPreviousPage => canPrevious;
@@ -207,8 +211,18 @@ internal sealed class VisualAlbumsWindow : UserControl
             var today = DateTime.Today;
             var addedSince = grouped ? RecentlyAdded.AddedSince(recentlyAddedRange, today) : null;
             var groupAlbums = groupCompilations && selectedArtist == null;
-            var (albums, albumTotal) = await Task.Run(() => (store.QueryVisualAlbums(browseQuery, offset, PageSize + 1, groupAlbums, token, albumSortBy, addedSince), store.CountVisualAlbums(browseQuery, groupAlbums, token, addedSince)), token);
-            if (token.IsCancellationRequested || request != generation) return;
+            var version = ListVersion?.Invoke(browseQuery);
+            var key = version == null ? null : string.Join("\n", version, System.Text.Json.JsonSerializer.Serialize(browseQuery), groupAlbums, albumSortBy, addedSince);
+            var kept = key == null ? -1 : albumLists.FindIndex(list => list.Key == key);
+            IReadOnlyList<LibraryStore.VisualAlbum> all;
+            if (kept >= 0) { all = albumLists[kept].Albums; albumLists.RemoveAt(kept); }
+            else
+            {
+                all = await Task.Run(() => store.QueryAllVisualAlbums(browseQuery, groupAlbums, token, albumSortBy, addedSince), token);
+                if (token.IsCancellationRequested || request != generation) return;
+            }
+            if (key != null) { albumLists.Insert(0, (key, all)); if (albumLists.Count > 4) albumLists.RemoveAt(4); }
+            var albums = all.Skip(offset).Take(PageSize + 1).ToList(); var albumTotal = all.Count;
             status.Text = albums.Count == 0 ? (addedSince != null ? "No albums were added in this period." : "No albums match these filters.") : "";
             SetPaging(albums.Count == 0 ? "" : $"{offset + 1:N0}–{offset + Math.Min(PageSize, albums.Count):N0} of {albumTotal:N0} albums", offset > 0, albums.Count > PageSize);
             Panel target = cards;

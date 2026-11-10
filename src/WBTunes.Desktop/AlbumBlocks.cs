@@ -150,7 +150,11 @@ internal sealed class AlbumArtLoader
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
         var bytes = AudioTagWriter.ReadArtwork(path);
-        if (bytes == null) return null;
+        return bytes == null ? null : DecodeImage(bytes, pixels);
+    }
+    /// <summary>Decodes a cover, <paramref name="pixels"/> wide or at its own size when zero, frozen so any thread can decode it for the window to show.</summary>
+    internal static BitmapSource DecodeImage(byte[] bytes, int pixels)
+    {
         using var stream = new MemoryStream(bytes);
         var image = new BitmapImage();
         image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = pixels; image.StreamSource = stream; image.EndInit(); image.Freeze();

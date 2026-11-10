@@ -31,5 +31,10 @@ and commits the event and its idempotency receipt together. Retrying the same
 event returns the original result; a reused event ID with different contents
 fails. The CLI exports the library after the transaction, including evaluated
 smart playlists. If the export fails after commit, retrying is safe and retries
-the export without applying the event again. The generation changes on track,
-playlist and membership mutations, so clients can detect a stale export.
+the export without applying the event again. The generation changes when the
+tracks, playlists or membership the XML lists change, including a new random
+selection for a limited smart playlist, so clients can detect a stale export.
+Play counts, skips and play dates don't change it, and WBTunes doesn't rewrite
+the XML after every song: between exports the XML's play statistics, and the
+membership of smart playlists whose rules depend on them, can lag the database.
+Applying listening events always exports, so a play sync leaves a current XML.

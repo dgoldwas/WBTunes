@@ -85,16 +85,17 @@ public sealed class LibrarySearchIndex
         if (songs.Length > 0)
             Parallel.ForEach(Partitioner.Create(0, songs.Length), range =>
             {
-                var top = new PriorityQueue<Song, double>();
+                var top = new PriorityQueue<Song, double>(); long found = 0;
                 for (var i = range.Item1; i < range.Item2; i++)
                 {
                     var song = songs[i];
                     var score = ScoreAcross(song.TitleKey, phrase, words, song.Plays, song.ArtistKey, song.AlbumKey);
                     if (score <= 0) continue;
-                    Interlocked.Increment(ref matched);
+                    found++;
                     if (top.Count < limit) top.Enqueue(song, score);
                     else if (top.TryPeek(out _, out var worst) && score > worst) top.EnqueueDequeue(song, score);
                 }
+                Interlocked.Add(ref matched, found);
                 while (top.TryDequeue(out var song, out var score)) best.Add((score, song));
             });
         total = matched;
@@ -108,13 +109,14 @@ public sealed class LibrarySearchIndex
         return score <= 0 ? 0 : score + Popularity(plays);
     }
 
-    /// <summary>The main field earns the rank, while the others let "beatles abbey" find an album by naming its artist too.</summary>
-    static double ScoreAcross(string main, string phrase, string[] words, long plays, params string[] others)
+    /// <summary>The main field earns the rank, while the others let "beatles abbey" find an album by naming its artist too.
+    /// Every song is scored on every keystroke, so the other fields are separate arguments rather than an array to allocate.</summary>
+    static double ScoreAcross(string main, string phrase, string[] words, long plays, string other, string another = "")
     {
         var score = MatchScore(main, phrase, words);
         if (score > 0) return score + Popularity(plays);
         foreach (var word in words)
-            if (!main.Contains(word, StringComparison.OrdinalIgnoreCase) && !others.Any(other => other.Contains(word, StringComparison.OrdinalIgnoreCase))) return 0;
+            if (!main.Contains(word, StringComparison.OrdinalIgnoreCase) && !other.Contains(word, StringComparison.OrdinalIgnoreCase) && !another.Contains(word, StringComparison.OrdinalIgnoreCase)) return 0;
         return AcrossFields + Popularity(plays);
     }
 
