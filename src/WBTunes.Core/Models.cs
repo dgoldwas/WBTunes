@@ -61,6 +61,8 @@ public sealed class Track
         get; set;
     }
     public bool Enabled { get; set; } = true;
+    /// <summary>One of <see cref="MediaCategories"/>: which library section the track belongs to.</summary>
+    public string MediaCategory { get; set; } = MediaCategories.Music;
     public DateTime? DateAdded
     {
         get; set;
@@ -76,6 +78,22 @@ public sealed class Track
         get; set;
     }
     public string Duration => TimeSpan.FromMilliseconds(Math.Max(0, DurationMs)).ToString(DurationMs >= 3600000 ? @"h\:mm\:ss" : @"m\:ss");
+}
+
+/// <summary>Library sections. Music views show only music; audiobooks and voice memos have their own sections.</summary>
+public static class MediaCategories
+{
+    public const string Music = "music", Audiobook = "audiobook", VoiceMemo = "voice-memo";
+    public static readonly string[] All = { Music, Audiobook, VoiceMemo };
+    public static bool IsValid(string? value) => value is Music or Audiobook or VoiceMemo;
+    public static string Label(string value) => value switch { Audiobook => "Audiobook", VoiceMemo => "Voice Memo", _ => "Music" };
+    /// <summary>The category for a file added from disk: audiobook formats are books, everything else is music.</summary>
+    public static string ForNewFile(string location, string kind)
+    {
+        var extension = Path.GetExtension(location);
+        return extension.Equals(".m4b", StringComparison.OrdinalIgnoreCase) || extension.Equals(".aa", StringComparison.OrdinalIgnoreCase) || extension.Equals(".aax", StringComparison.OrdinalIgnoreCase)
+            || kind.Contains("audiobook", StringComparison.OrdinalIgnoreCase) || kind.Contains("audible", StringComparison.OrdinalIgnoreCase) ? Audiobook : Music;
+    }
 }
 
 public sealed class SmartRuleGroup
@@ -176,6 +194,8 @@ public sealed class TrackQuery
     {
         get; set;
     }
+    /// <summary>Limits the query to one of <see cref="MediaCategories"/>; null includes every category.</summary>
+    public string? MediaCategory { get; set; }
     public string SortBy { get; set; } = "Title";
     public bool Desc
     {

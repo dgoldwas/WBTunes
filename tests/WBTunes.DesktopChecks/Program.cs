@@ -321,6 +321,17 @@ internal static class Program
                 if (compilationOperators != 2) throw new Exception("Compilation offered operators other than is and is not");
                 unitEditor.Close();
                 Console.WriteLine("PASS Smart playlist editor shows time, size, rating and compilation rules in plain units");
+                var sectionRules = new SmartRuleGroup { Rules = { new SmartRule { Field = "Section", Operator = "isNot", Value = WBTunes.Core.MediaCategories.VoiceMemo } } };
+                var sectionEditor = (Window)Activator.CreateInstance(editorType, window, "Section rules", "Sections", new TrackQuery { RuleGroup = sectionRules }, Array.Empty<Playlist>(), (Func<string, IReadOnlyList<string>>)(_ => Array.Empty<string>()))!;
+                sectionEditor.ShowActivated = false; sectionEditor.Opacity = 0; sectionEditor.ShowInTaskbar = false; sectionEditor.Show(); sectionEditor.UpdateLayout();
+                var sectionPicker = Descendants(sectionEditor).OfType<ComboBox>().First(x => Equals(x.SelectedValue, WBTunes.Core.MediaCategories.VoiceMemo));
+                var sectionRow = (Panel)sectionPicker.Parent;
+                if (sectionPicker.Items.Count != 3 || sectionRow.Children.OfType<ComboBox>().ElementAt(1).Items.Count != 2 || !Equals(sectionRow.Children.OfType<ComboBox>().First().SelectedValue, "Section"))
+                    throw new Exception("The Section rule did not offer Music, Audiobook and Voice Memo with is and is not");
+                sectionPicker.SelectedValue = WBTunes.Core.MediaCategories.Audiobook;
+                if (sectionRules.Rules[0].Value != WBTunes.Core.MediaCategories.Audiobook) throw new Exception("Choosing a section did not update the rule");
+                sectionEditor.Close();
+                Console.WriteLine("PASS Smart playlist editor offers rules by library section");
                 var savedLimitPlaylist = liveStore.CreateSmartPlaylist("Limit before", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "hours", Value = 10 } });
                 await (Task)windowType.GetMethod("ReloadPlaylistsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
                 var selectedBeforeEdit = tree.Items.OfType<TreeViewItem>().FirstOrDefault(x => x.IsSelected)?.Tag as Playlist;
@@ -1029,6 +1040,22 @@ internal static class Program
                 if (stage.IsOpen || stageButton.IsEnabled) throw new Exception("Now Playing stayed open after playback ended");
                 window.Width = stageWidth; window.Height = stageHeight;
                 Console.WriteLine("PASS Now Playing opens with F11, fits the smallest window, and closes with Esc or when playback ends");
+                var sectionNavigation = (ListBox)window.FindName("LibraryNavigation");
+                var booksSection = (ListBoxItem)window.FindName("AudiobooksSection"); var memosSection = (ListBoxItem)window.FindName("VoiceMemosSection");
+                ListBoxItem NavItem(string tag) => sectionNavigation.Items.OfType<ListBoxItem>().First(x => Equals(x.Tag, tag));
+                NavItem("Songs").IsSelected = true; await Task.Delay(600);
+                if (memosSection.Visibility == Visibility.Visible) throw new Exception("Voice Memos showed in the sidebar for a library without memos");
+                liveStore.AddTrack(new WBTunes.Core.Track { Title = "Section chapter", Album = "Section book", Location = System.IO.Path.Combine(App.DataDirectory, "section-chapter.m4b") });
+                liveStore.AddTrack(new WBTunes.Core.Track { Title = "Section song", Album = "Section album", Location = System.IO.Path.Combine(App.DataDirectory, "section-song.mp3") });
+                await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!; await Task.Delay(600);
+                if (booksSection.Visibility != Visibility.Visible) throw new Exception("Audiobooks did not appear in the sidebar once the library had one");
+                string[] Titles() => grid.Items.OfType<MainWindow.TrackRow>().Select(x => x.Title).ToArray();
+                if (Titles().Contains("Section chapter") || !Titles().Contains("Section song")) throw new Exception("Songs did not show music only: " + string.Join(", ", Titles()));
+                booksSection.IsSelected = true; await Task.Delay(800);
+                if (!Titles().SequenceEqual(new[] { "Section chapter" }) || ((TextBlock)window.FindName("ViewTitle")).Text != "Audiobooks") throw new Exception("Audiobooks did not show only the audiobook: " + string.Join(", ", Titles()));
+                NavItem("Songs").IsSelected = true; await Task.Delay(800);
+                if (Titles().Contains("Section chapter") || !Titles().Contains("Section song")) throw new Exception("Returning to Songs did not show music again");
+                Console.WriteLine("PASS Audiobooks get their own sidebar section, and Songs leaves them out");
                 exitCode = 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); }

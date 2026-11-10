@@ -682,6 +682,37 @@ try
     var searchId = searchStore.AddTrack(new Track { Title = "Indexed", Artist = "Index Artist", Album = "Index Album", Location = Path.Combine(folder, "indexed.mp3"), DurationMs = 1234 });
     var searchRow = searchStore.ReadSearchRows().Single();
     Check(searchRow.Id == searchId && searchRow.Title == "Indexed" && searchRow.Album == "Index Album" && searchRow.DurationMs == 1234, "Jump: the store supplies rows for the index");
+
+    // Library sections: audiobooks come from the iTunes Audiobooks list, voice memos from their genre. A stale built-in Voice Memos list doesn't make its songs memos.
+    string SectionTrack(int id, string pid, string name, string genre, string file) => $"<key>{id}</key><dict><key>Track ID</key><integer>{id}</integer><key>Persistent ID</key><string>{pid}</string><key>Name</key><string>{name}</string><key>Genre</key><string>{genre}</string><key>Kind</key><string>AAC audio file</string><key>Location</key><string>file://localhost/M:/Sections/{file}</string></dict>";
+    string SectionList(string name, string pid, string flag, params int[] ids) => $"<dict><key>Name</key><string>{name}</string><key>Playlist Persistent ID</key><string>{pid}</string><key>Distinguished Kind</key><integer>{(flag == "Audiobooks" ? 5 : 17)}</integer>{(flag == "" ? "" : $"<key>{flag}</key><true/>")}<key>All Items</key><true/><key>Playlist Items</key><array>{string.Concat(ids.Select(i => $"<dict><key>Track ID</key><integer>{i}</integer></dict>"))}</array></dict>";
+    var sectionXml = Path.Combine(folder, "sections.xml");
+    File.WriteAllText(sectionXml, $"""
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>Library Persistent ID</key><string>LIB-SECTIONS</string><key>Tracks</key><dict>
+{SectionTrack(1, "BOOK", "Chapter 1", "Books &amp; Spoken", "book.m4a")}{SectionTrack(2, "MEMO", "3/17/2011 2:57 PM", "Voice Memo", "memo.m4a")}{SectionTrack(3, "SCORE", "Molotov", "Television", "score.m4a")}{SectionTrack(4, "TALK", "Interview", "Books &amp; Spoken", "talk.m4a")}
+</dict><key>Playlists</key><array>{SectionList("Audiobooks", "AB", "Audiobooks", 1)}{SectionList("Voice Memos", "VM", "", 2, 3)}</array></dict></plist>
+""");
+    var sectionStore = new LibraryStore(Path.Combine(folder, "sections.db"));
+    sectionStore.ImportXml(sectionXml);
+    string SectionOf(string title) => sectionStore.QueryTracks(new TrackQuery { Search = title, SearchField = "Title" }).Single().MediaCategory;
+    Check(SectionOf("Chapter 1") == MediaCategories.Audiobook && SectionOf("3/17/2011 2:57 PM") == MediaCategories.VoiceMemo, "Sections: iTunes audiobooks and voice memos are recognized on import");
+    Check(SectionOf("Molotov") == MediaCategories.Music && SectionOf("Interview") == MediaCategories.Music, "Sections: songs in a stale Voice Memos list and spoken word outside the Audiobooks list stay music");
+    Check(sectionStore.CountTracks(new TrackQuery { MediaCategory = MediaCategories.Music }) == 2 && sectionStore.CountTracks(new TrackQuery { MediaCategory = MediaCategories.Audiobook }) == 1
+        && sectionStore.CountTracks(new TrackQuery { MediaCategory = MediaCategories.VoiceMemo }) == 1 && sectionStore.CountTracks() == 4, "Sections: each view counts only its own tracks; no filter counts all");
+    var interview = sectionStore.QueryTracks(new TrackQuery { Search = "Interview", SearchField = "Title" }).Single();
+    interview.MediaCategory = MediaCategories.Audiobook; sectionStore.SaveTrack(interview);
+    sectionStore.ImportXml(sectionXml);
+    Check(SectionOf("Interview") == MediaCategories.Audiobook, "Sections: a section chosen in Get Info survives an iTunes reimport");
+    var localBook = sectionStore.AddTrack(new Track { Title = "Local book", Location = Path.Combine(folder, "local.m4b") });
+    var localSong = sectionStore.AddTrack(new Track { Title = "Local song", Location = Path.Combine(folder, "local.m4a") });
+    Check(sectionStore.GetTrack(localBook)!.MediaCategory == MediaCategories.Audiobook && sectionStore.GetTrack(localSong)!.MediaCategory == MediaCategories.Music, "Sections: an added .m4b file is an audiobook, other files are music");
+    long SectionRuleCount(string op, string value) => sectionStore.CountTracks(new TrackQuery { PlaylistId = sectionStore.CreateSmartPlaylist($"Section {op} {value}", new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Section", Operator = op, Value = value } } } }) });
+    Check(SectionRuleCount("is", MediaCategories.Audiobook) == 3 && SectionRuleCount("isNot", MediaCategories.Music) == 4 && SectionRuleCount("is", MediaCategories.VoiceMemo) == 1, "Sections: smart playlist rules can choose songs by section");
+    var badSectionId = sectionStore.CreateSmartPlaylist("Bad section", new TrackQuery { RuleGroup = new SmartRuleGroup { Rules = { new SmartRule { Field = "Section", Operator = "is", Value = "podcast' OR 1=1 --" } } } });
+    var badSection = false; try { sectionStore.CountTracks(new TrackQuery { PlaylistId = badSectionId }); } catch (InvalidDataException) { badSection = true; }
+    Check(badSection, "Sections: a smart rule with an unknown section is refused");
+    Check(sectionStore.QueryTracks(new TrackQuery { MediaCategory = MediaCategories.Music }).All(track => track.MediaCategory == MediaCategories.Music), "Sections: music queries return only music");
     SqliteConnection.ClearAllPools();
 }
 catch (Exception e) { Console.Error.WriteLine(e); failures.Add(e.Message); }

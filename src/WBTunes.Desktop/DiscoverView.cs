@@ -47,7 +47,7 @@ internal sealed class DiscoverView : UserControl
         var request = ++generation;
         try
         {
-            var (loaded, unheard) = await Task.Run(() => (store.ReadAlbumSummaries(compilations, lifetime), store.CountTracks(new TrackQuery { MaximumPlayCount = 0 })), lifetime);
+            var (loaded, unheard) = await Task.Run(() => (store.ReadAlbumSummaries(compilations, lifetime), store.CountTracks(new TrackQuery { MaximumPlayCount = 0, MediaCategory = MediaCategories.Music })), lifetime);
             if (request != generation) return;
             albums = loaded; neverPlayedSongs = unheard; loadedFor = (version, compilations);
             Render();

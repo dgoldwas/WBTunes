@@ -127,6 +127,7 @@ public sealed partial class LibraryStore
         MigrateTrackCounts(c);
         MigrateTrackSorting(c);
         MigrateEditedFields(c);
+        MigrateMediaCategory(c, DatabasePath);
         // Only rows this would actually change: update triggers fire even for no-op updates, which marked the library changed on every launch.
         using (var kindMigration = c.CreateCommand())
         {
@@ -201,6 +202,56 @@ public sealed partial class LibraryStore
         cmd.CommandText = "ALTER TABLE tracks ADD COLUMN edited_fields_json TEXT NOT NULL DEFAULT '[]'"; cmd.ExecuteNonQuery();
         const string fields = "[\"title\",\"artist\",\"album_artist\",\"album\",\"genre\",\"composer\",\"grouping_name\",\"sort_title\",\"sort_artist\",\"sort_album\",\"sort_album_artist\",\"sort_composer\",\"track_number\",\"disc_number\",\"year\",\"rating\",\"location\",\"comments\",\"compilation\",\"enabled\"]";
         cmd.CommandText = "UPDATE tracks SET edited_fields_json=$fields WHERE locally_edited=1"; cmd.Parameters.AddWithValue("$fields", fields); cmd.ExecuteNonQuery(); tx.Commit();
+    }
+    private static void MigrateMediaCategory(SqliteConnection c, string databasePath)
+    {
+        using var cmd = c.CreateCommand(); cmd.CommandText = "PRAGMA table_info(tracks)"; var found = false;
+        using (var reader = cmd.ExecuteReader()) while (reader.Read()) if (reader.GetString(1) == "media_category") found = true;
+        if (!found)
+        {
+            cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM tracks)";
+            if ((long)cmd.ExecuteScalar()! != 0)
+            {
+                // A checked copy of the library before sorting it into sections; the upgrade fails rather than run without one.
+                var backup = Path.Combine(Path.GetDirectoryName(databasePath)!, $"before-sections-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+                using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backup, Pooling = false }.ToString()))
+                {
+                    destination.Open(); c.BackupDatabase(destination);
+                    // Its indexes use the library's sort order, which the check needs to read them.
+                    var compareInfo = CultureInfo.InvariantCulture.CompareInfo; destination.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, CompareOptions.IgnoreCase));
+                    using var check = destination.CreateCommand(); check.CommandText = "PRAGMA quick_check";
+                    if (check.ExecuteScalar() as string != "ok") throw new InvalidDataException($"The library backup {backup} failed its check, so the library was not upgraded.");
+                }
+            }
+            // Add and backfill together so an interrupted upgrade leaves the old schema usable.
+            using var tx = c.BeginTransaction(); cmd.Transaction = tx;
+            cmd.CommandText = "ALTER TABLE tracks ADD COLUMN media_category TEXT NOT NULL DEFAULT 'music'"; cmd.ExecuteNonQuery();
+            ClassifyMediaCategories(c, tx);
+            tx.Commit(); cmd.Transaction = null;
+        }
+        // Music is nearly the whole library, so only the other sections are indexed; music views exclude them by id.
+        cmd.CommandText = "CREATE INDEX IF NOT EXISTS tracks_non_music ON tracks(media_category) WHERE media_category<>'music'"; cmd.ExecuteNonQuery();
+    }
+    /// <summary>
+    /// Sets each track's section from its iTunes data: members of the iTunes Audiobooks list and audiobook files are audiobooks,
+    /// and genre "Voice Memo" marks a voice memo. The iTunes Voice Memos list isn't used: an older import can leave a stale copy holding other songs.
+    /// A category chosen in Get Info is never changed. Returns the number of tracks whose category changed.
+    /// </summary>
+    internal static int ClassifyMediaCategories(SqliteConnection c, SqliteTransaction tx)
+    {
+        using var cmd = c.CreateCommand(); cmd.Transaction = tx;
+        cmd.CommandText = """
+            WITH books(id) AS (SELECT pi.track_id FROM playlist_items pi JOIN playlists p ON p.id=pi.playlist_id WHERE json_valid(p.raw_metadata) AND json_extract(p.raw_metadata,'$.Audiobooks')=1),
+            wanted(id,category) AS (SELECT t.id, CASE
+                WHEN t.id IN (SELECT id FROM books) OR lower(t.location) LIKE '%.m4b' OR lower(t.location) LIKE '%.aa' OR lower(t.location) LIKE '%.aax'
+                  OR t.kind LIKE '%audiobook%' OR t.kind LIKE '%audible%' THEN 'audiobook'
+                WHEN t.genre='Voice Memo' COLLATE NOCASE THEN 'voice-memo'
+                ELSE 'music' END FROM tracks t)
+            UPDATE tracks SET media_category=w.category FROM wanted w
+            WHERE w.id=tracks.id AND tracks.media_category<>w.category
+              AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(tracks.edited_fields_json) THEN tracks.edited_fields_json ELSE '[]' END) WHERE value='media_category')
+            """;
+        return cmd.ExecuteNonQuery();
     }
     private static void MigrateTrackCounts(SqliteConnection c)
     {
@@ -310,7 +361,7 @@ public sealed partial class LibraryStore
     // Every track reader selects these columns. Bit and sample rates come from SQLite's JSON functions so readers never load raw_metadata into .NET.
     private const string TrackColumns = "t.id,t.persistent_id,t.title,t.artist,t.album_artist,t.album,t.genre,t.composer,t.grouping_name,t.sort_title,t.sort_artist,t.sort_album,t.sort_album_artist,t.sort_composer,"
         + "t.track_number,t.track_count,t.disc_number,t.disc_count,t.year,t.rating,t.imported_plays,t.local_plays,t.skip_count,t.duration_ms,t.file_size_bytes,t.location,t.source_location,t.kind,t.comments,"
-        + "t.date_added,t.last_played,t.local_last_played,t.compilation,t.enabled,max(0," + BitRateSql + ") AS bit_rate,max(0," + SampleRateSql + ") AS sample_rate";
+        + "t.date_added,t.last_played,t.local_last_played,t.compilation,t.enabled,t.media_category,max(0," + BitRateSql + ") AS bit_rate,max(0," + SampleRateSql + ") AS sample_rate";
     private static Track ReadTrack(SqliteDataReader r) => TrackReader(r)(r);
     /// <summary>Resolves column ordinals once per result set; looking them up by name for every field of every row dominated large reads.</summary>
     private static Func<SqliteDataReader, Track> TrackReader(SqliteDataReader schema)
@@ -324,7 +375,7 @@ public sealed partial class LibraryStore
             duration = schema.GetOrdinal("duration_ms"), fileSize = schema.GetOrdinal("file_size_bytes"), location = schema.GetOrdinal("location"), sourceLocation = schema.GetOrdinal("source_location"),
             kind = schema.GetOrdinal("kind"), bitRate = schema.GetOrdinal("bit_rate"), sampleRate = schema.GetOrdinal("sample_rate"), comments = schema.GetOrdinal("comments"),
             dateAdded = schema.GetOrdinal("date_added"), lastPlayed = schema.GetOrdinal("last_played"), localLastPlayed = schema.GetOrdinal("local_last_played"),
-            compilation = schema.GetOrdinal("compilation"), enabled = schema.GetOrdinal("enabled");
+            compilation = schema.GetOrdinal("compilation"), enabled = schema.GetOrdinal("enabled"), mediaCategory = schema.GetOrdinal("media_category");
         return r =>
         {
             string Text(int i) => r.IsDBNull(i) ? "" : r.GetString(i);
@@ -339,7 +390,7 @@ public sealed partial class LibraryStore
                 PlayCount = Number(importedPlays) + Number(localPlays), SkipCount = Number(skipCount), DurationMs = Number(duration), FileSizeBytes = Number(fileSize),
                 Location = Text(location), SourceLocation = Text(sourceLocation), Kind = Text(kind), BitRateKbps = (int)Number(bitRate), SampleRate = (int)Number(sampleRate),
                 Comments = Text(comments), DateAdded = ParseDate(Text(dateAdded)), LastPlayed = ParseDate(string.CompareOrdinal(imported, local) >= 0 ? imported : local),
-                Compilation = Number(compilation) != 0, Enabled = Number(enabled) != 0
+                Compilation = Number(compilation) != 0, Enabled = Number(enabled) != 0, MediaCategory = Text(mediaCategory)
             };
         };
     }
@@ -434,6 +485,12 @@ public sealed partial class LibraryStore
             var collation = q.Kinds.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
             for (var i = 0; i < q.Kinds.Count; i++) { var parameter = $"${prefix}kind_{i}"; terms.Add($"t.kind={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, q.Kinds[i]); }
             clauses.Add("(" + string.Join(" OR ", terms) + ")");
+        }
+        if (q.MediaCategory != null)
+        {
+            if (!MediaCategories.IsValid(q.MediaCategory)) throw new ArgumentException("Unknown media category.");
+            // Both forms repeat the partial index's condition literally; SQLite won't infer it from an equality. Music excludes the few other tracks by id, so the sort and facet indexes still cover music views.
+            clauses.Add(q.MediaCategory == MediaCategories.Music ? "t.id NOT IN (SELECT id FROM tracks WHERE media_category<>'music')" : $"t.id IN (SELECT id FROM tracks WHERE media_category<>'music' AND media_category='{q.MediaCategory}')");
         }
         if (q.PlaylistId.HasValue)
         {
@@ -530,6 +587,12 @@ public sealed partial class LibraryStore
         var terms = new List<string>();
         foreach (var rule in group.Rules)
         {
+            if (rule.Field == "Section")
+            {
+                if (rule.Operator is not ("is" or "isNot") || !MediaCategories.IsValid(rule.Value)) throw new InvalidDataException("Invalid section rule.");
+                terms.Add($"t.media_category{(rule.Operator == "is" ? "=" : "<>")}'{rule.Value}'");
+                continue;
+            }
             if (rule.Field == "MediaKind")
             {
                 if (rule.Operator is not ("is" or "isNot") || rule.Value is not ("Music" or "Audiobooks" or "ExcludedVideo" or "ExcludedPodcast") || string.IsNullOrWhiteSpace(rule.SourceLibraryId)) throw new InvalidDataException("Invalid media-kind rule.");
@@ -839,7 +902,7 @@ public sealed partial class LibraryStore
         cancellationToken.ThrowIfCancellationRequested();
         using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
         using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT t.album,{AlbumOwner(groupCompilations)} AS album_owner,{AlbumCompilation(groupCompilations)} AS compilation,max(nullif(trim(t.album_artist),'')),count(*),sum(CASE WHEN t.imported_plays+t.local_plays>0 THEN 1 ELSE 0 END),max(max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))),min(nullif(t.date_added,'')),max(t.year),min(t.id) FROM tracks t WHERE trim(t.album)<>'' GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation";
+        cmd.CommandText = $"SELECT t.album,{AlbumOwner(groupCompilations)} AS album_owner,{AlbumCompilation(groupCompilations)} AS compilation,max(nullif(trim(t.album_artist),'')),count(*),sum(CASE WHEN t.imported_plays+t.local_plays>0 THEN 1 ELSE 0 END),max(max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))),min(nullif(t.date_added,'')),max(t.year),min(t.id) FROM tracks t WHERE trim(t.album)<>'' AND t.id NOT IN (SELECT id FROM tracks WHERE media_category<>'music') GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation";
         using var r = cmd.ExecuteReader();
         var rows = new List<AlbumSummary>();
         string Text(int column) => r.IsDBNull(column) ? "" : r.GetString(column);
@@ -972,9 +1035,10 @@ public sealed partial class LibraryStore
         cmd.CommandText = """
         UPDATE tracks SET title=$title,artist=$artist,album_artist=$albumArtist,album=$album,genre=$genre,composer=$composer,
         grouping_name=$grouping,sort_title=$sortTitle,sort_artist=$sortArtist,sort_album=$sortAlbum,sort_album_artist=$sortAlbumArtist,sort_composer=$sortComposer,track_number=$track,track_count=$trackCount,disc_number=$disc,disc_count=$discCount,
-        year=$year,rating=$rating,location=$location,source_location=$sourceLocation,comments=$comments,compilation=$compilation,enabled=$enabled,locally_edited=1,edited_fields_json=$editedFields WHERE id=$id
+        year=$year,rating=$rating,location=$location,source_location=$sourceLocation,comments=$comments,compilation=$compilation,enabled=$enabled,media_category=$mediaCategory,locally_edited=1,edited_fields_json=$editedFields WHERE id=$id
         """;
         TrackParameters(cmd, t);
+        cmd.Parameters.AddWithValue("$mediaCategory", MediaCategories.IsValid(t.MediaCategory) ? t.MediaCategory : previous.MediaCategory);
         cmd.Parameters.AddWithValue("$sourceLocation", t.SourceLocation ?? "");
         cmd.Parameters.AddWithValue("$editedFields", JsonSerializer.Serialize(edited));
         cmd.Parameters.AddWithValue("$id", t.Id);
@@ -986,6 +1050,7 @@ public sealed partial class LibraryStore
         yield return ("genre", a.Genre, b.Genre); yield return ("composer", a.Composer, b.Composer); yield return ("grouping_name", a.Grouping, b.Grouping);
         yield return ("sort_title", a.SortTitle, b.SortTitle); yield return ("sort_artist", a.SortArtist, b.SortArtist); yield return ("sort_album", a.SortAlbum, b.SortAlbum); yield return ("sort_album_artist", a.SortAlbumArtist, b.SortAlbumArtist); yield return ("sort_composer", a.SortComposer, b.SortComposer);
         yield return ("track_number", a.TrackNumber, b.TrackNumber); yield return ("track_count", a.TrackCount, b.TrackCount); yield return ("disc_number", a.DiscNumber, b.DiscNumber); yield return ("disc_count", a.DiscCount, b.DiscCount); yield return ("year", a.Year, b.Year); yield return ("rating", a.Rating, b.Rating); yield return ("location", a.Location, b.Location); yield return ("comments", a.Comments, b.Comments); yield return ("compilation", a.Compilation, b.Compilation); yield return ("enabled", a.Enabled, b.Enabled);
+        if (MediaCategories.IsValid(b.MediaCategory)) yield return ("media_category", a.MediaCategory, b.MediaCategory);
     }
     private static void TrackParameters(SqliteCommand cmd, Track t)
     {
@@ -1119,12 +1184,14 @@ public sealed partial class LibraryStore
         cmd.Parameters.Clear();
         cmd.CommandText = """
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,raw_metadata)
+        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,raw_metadata,media_category)
         VALUES('local',$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
-        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$raw);SELECT last_insert_rowid();
+        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$raw,$mediaCategory);SELECT last_insert_rowid();
         """;
         t.Location = Path.GetFullPath(t.Location);
         TrackParameters(cmd, t);
+        // A shared copy keeps its sender's category; a file from disk is classified by its format.
+        cmd.Parameters.AddWithValue("$mediaCategory", t.MediaCategory != MediaCategories.Music && MediaCategories.IsValid(t.MediaCategory) ? t.MediaCategory : MediaCategories.ForNewFile(t.Location, t.Kind ?? ""));
         cmd.Parameters.AddWithValue("$pid", string.IsNullOrEmpty(t.PersistentId) ? Guid.NewGuid().ToString("N") : t.PersistentId);
         cmd.Parameters.AddWithValue("$sourceLocation", string.IsNullOrWhiteSpace(t.SourceLocation) ? t.Location : Path.GetFullPath(t.SourceLocation));
         cmd.Parameters.AddWithValue("$duration", t.DurationMs);

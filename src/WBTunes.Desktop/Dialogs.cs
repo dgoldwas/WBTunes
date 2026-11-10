@@ -222,7 +222,7 @@ internal static class Dialogs
             return box;
         }
         int Index(string label) => Array.FindIndex(fields, f => f.Label == label);
-        var order = new[] { "Title", "Artist", "Album", "Album artist", "Composer", "Grouping", "Genre", "Year", "Track number", "Disc number", "Part of a compilation", "Rating (0–100)", "Comments" };
+        var order = new[] { "Title", "Artist", "Album", "Album artist", "Composer", "Grouping", "Genre", "Year", "Track number", "Disc number", "Part of a compilation", "Rating (0–100)", "Section", "Comments" };
         foreach (var label in order)
         {
             var index = Index(label); if (index < 0) continue;
@@ -233,6 +233,18 @@ internal static class Dialogs
                 values[index] = () => check.IsChecked.HasValue ? check.IsChecked.Value.ToString() : field.Value; Grid.SetRow(check, row); Grid.SetColumn(check, 1); details.Children.Add(check); continue;
             }
             AddLabel(details, row, label == "Title" ? "Song" : label);
+            if (label == "Section")
+            {
+                // Which sidebar section shows the song. Changing it only updates the library; the audio file isn't touched.
+                var field = fields[index]; var section = new ComboBox { Margin = new Thickness(0, 3, 0, 3), MinHeight = 24, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 160 };
+                System.Windows.Automation.AutomationProperties.SetName(section, "Section");
+                section.ToolTip = "Music appears in Songs, Albums and Discover. Audiobooks and voice memos have their own sections and are left out of music shuffles.";
+                if (field.Value == "(Multiple values)") section.Items.Add(new ComboBoxItem { Content = field.Value, Tag = field.Value });
+                foreach (var category in MediaCategories.All) section.Items.Add(new ComboBoxItem { Content = MediaCategories.Label(category), Tag = category });
+                section.SelectedItem = section.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == field.Value) ?? section.Items[0];
+                values[index] = () => (section.SelectedItem as ComboBoxItem)?.Tag as string ?? field.Value; boxes[label] = section;
+                Grid.SetRow(section, row); Grid.SetColumn(section, 1); details.Children.Add(section); continue;
+            }
             UIElement control = label switch
             {
                 "Artist" => MakeSuggestedBox(index, "Artist"),

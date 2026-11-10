@@ -105,6 +105,8 @@ public partial class MainWindow : Window
 
     List<Track> page = new(); IReadOnlyList<QueueEntry> queue = Array.Empty<QueueEntry>(); IReadOnlyList<Playlist> playlists = Array.Empty<Playlist>();
     readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
+    /// <summary>The library section shown when no playlist is selected: music, audiobooks or voice memos.</summary>
+    string mediaView = MediaCategories.Music; long mediaSectionsVersion = -1;
     Track? current; long? playlistId; string sortBy = "Title"; bool desc, changing, busy, closing; int offset, queueIndex = -1, refreshVersion; long total;
     string viewSummary = "Your library starts here";
     string trackPageText = "";
@@ -164,7 +166,7 @@ public partial class MainWindow : Window
         RebuildFacets();
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
         playerTimer.Tick += (_, _) => UpdatePlayingMarkers();
-        playerTimer.Tick += (_, _) => { if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; if (NowPlayingOpen) nowPlayingStage!.UpdatePlayback(position, duration, player.WantsPlayback); };
+        playerTimer.Tick += (_, _) => { NoteBookPosition(); if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; if (NowPlayingOpen) nowPlayingStage!.UpdatePlayback(position, duration, player.WantsPlayback); };
         playerTimer.Start();
         jobTimer.Tick += (_, _) => UpdateJobTiming();
         try { xmlMonitor = new LibraryChangeMonitor(store.DatabasePath); xmlTimer.Tick += (_, _) => CheckXmlExport(); xmlTimer.Start(); CheckXmlExport(); }
@@ -175,6 +177,7 @@ public partial class MainWindow : Window
             try
             {
                 var counted = playbackTracks.Remove(completion.PlaybackId, out var playbackTrack) && completion.ShouldCountPlay;
+                if (playbackTrack.TrackId != 0 && settings.AudiobookPositions.Remove(playbackTrack.TrackId)) { bookPositionTrack = 0; SaveSettings(); }
                 if (counted) { await Task.Run(() => store.RecordPlay(playbackTrack.TrackId)); await RefreshAsync(); }
                 if (completion.PlaybackId == sharedPlaybackId && sharedPlaybackClient != null) { await AdvanceSharedAsync(1, true); return; }
                 if (player.CurrentPlaybackId == completion.PlaybackId) await AdvanceAsync(1, true);
@@ -271,6 +274,8 @@ public partial class MainWindow : Window
         var query = new TrackQuery
         {
             Search = SearchBox.Text.Trim(), SearchField = SearchField.SelectedItem is ComboBoxItem item ? (string)item.Tag : "All", PlaylistId = playlistId,
+            // Playlists show everything they hold; shared libraries choose their own contents.
+            MediaCategory = playlistId.HasValue || RemoteView ? null : mediaView,
             Artists = useAlbumArtist ? new() : artistSelections,
             AlbumArtists = useAlbumArtist ? (artistSelections.Count > 0 ? artistSelections : albumArtistSelections) : albumArtistSelections,
             CompilationArtistGroup = compilationArtistGroup, CompilationArtistGroupOnAlbumArtist = useAlbumArtist, Genres = Pick("Genre"), Albums = Pick("Album"), Composers = Pick("Composer"), Groupings = Pick("Grouping"),
@@ -428,10 +433,12 @@ public partial class MainWindow : Window
         catch (Microsoft.Data.Sqlite.SqliteException e) when (token.IsCancellationRequested && e.SqliteErrorCode == 9) { }
         catch (Exception e) { Report(e); }
         finally { refreshGate.Release(); if (ReferenceEquals(refreshCancellation, refreshSource)) refreshCancellation = null; refreshSource.Dispose(); }
+        // After the list is showing, so the check never delays it.
+        if (!RemoteView) _ = UpdateMediaSectionsAsync();
         if (restorePendingSelections) await RefreshAsync();
     }
     static TrackQuery CopyQuery(TrackQuery q) => JsonSerializer.Deserialize<TrackQuery>(JsonSerializer.Serialize(q))!;
-    string SortViewKey => RemoteView ? "shared:" + remoteTicket!.LibraryId : playlistId.HasValue ? "playlist:" + playlistId.Value.ToString(CultureInfo.InvariantCulture) : "library";
+    string SortViewKey => RemoteView ? "shared:" + remoteTicket!.LibraryId : playlistId.HasValue ? "playlist:" + playlistId.Value.ToString(CultureInfo.InvariantCulture) : mediaView != MediaCategories.Music ? "section:" + mediaView : "library";
     void RememberViewSort()
     {
         settings.ViewSorts ??= new();
@@ -442,6 +449,8 @@ public partial class MainWindow : Window
         settings.ViewSorts ??= new();
         sortTerms.Clear();
         if (settings.ViewSorts.TryGetValue(SortViewKey, out var saved) && saved is { Count: > 0 }) sortTerms.AddRange(saved);
+        // Voice memos are named by when they were recorded, so the newest come first until another order is chosen.
+        else if (!playlistId.HasValue && !RemoteView && mediaView == MediaCategories.VoiceMemo) sortTerms.Add(new SortTerm("DateAdded", true));
         else if (!playlistId.HasValue && settings.SortTerms is { Count: > 0 } && settings.SortTerms.All(term => term.Field != "PlaylistOrder")) sortTerms.AddRange(settings.SortTerms);
         else sortTerms.Add(new SortTerm(playlists.Any(p => p.Id == playlistId && p.IsSmart) ? "PlaylistOrder" : "Album"));
         sortBy = sortTerms[0].Field; desc = sortTerms[0].Desc;
@@ -521,14 +530,17 @@ public partial class MainWindow : Window
     async void AllAudio_Click(object sender, RoutedEventArgs e)
     {
         LeaveDiscover();
-        await ShowAllAudioAsync();
+        await ShowAllAudioAsync(MediaCategories.Music);
+        SelectLibrarySection(MusicSection);
     }
-    async Task ShowAllAudioAsync()
+    /// <summary>Shows the local library: its music, or with <paramref name="category"/> another section such as Audiobooks.</summary>
+    async Task ShowAllAudioAsync(string? category = null)
     {
         RememberViewSort();
+        if (category != null) mediaView = category;
         playlistId = null; remoteTicket = null; remoteClient = null; remoteRows.Clear();
         changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem selectedNode) selectedNode.IsSelected = false; changing = false;
-        ViewTitle.Text = settings.LibraryName;
+        ViewTitle.Text = mediaView switch { MediaCategories.Audiobook => "Audiobooks", MediaCategories.VoiceMemo => "Voice Memos", _ => settings.LibraryName };
         offset = 0;
         RestoreViewSort(); UpdateSortControls();
         ResetFilters();
@@ -1845,7 +1857,7 @@ public partial class MainWindow : Window
     }
     async void Edit_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: false);
     async void EditArtwork_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: true);
-    static readonly (string, string)[] SongInfoSpecs = new[] { ("Title", "Title"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Genre", "Genre"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("TrackNumber", "Track number"), ("TrackCount", "Track total"), ("DiscNumber", "Disc number"), ("DiscCount", "Disc total"), ("Year", "Year"), ("Rating", "Rating (0–100)"), ("Compilation", "Part of a compilation"), ("Comments", "Comments"), ("SortTitle", "Sort title"), ("SortArtist", "Sort artist"), ("SortAlbum", "Sort album"), ("SortAlbumArtist", "Sort album artist"), ("SortComposer", "Sort composer") };
+    static readonly (string, string)[] SongInfoSpecs = new[] { ("Title", "Title"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Genre", "Genre"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("TrackNumber", "Track number"), ("TrackCount", "Track total"), ("DiscNumber", "Disc number"), ("DiscCount", "Disc total"), ("Year", "Year"), ("Rating", "Rating (0–100)"), ("Compilation", "Part of a compilation"), ("MediaCategory", "Section"), ("Comments", "Comments"), ("SortTitle", "Sort title"), ("SortArtist", "Sort artist"), ("SortAlbum", "Sort album"), ("SortAlbumArtist", "Sort album artist"), ("SortComposer", "Sort composer") };
     static readonly System.Reflection.PropertyInfo[] SongInfoProperties = SongInfoSpecs.Select(s => typeof(Track).GetProperty(s.Item1)!).ToArray();
     static (string, string)[] SongInfoFields(IReadOnlyList<Track> tracks)
     {
@@ -2429,9 +2441,14 @@ public partial class MainWindow : Window
     async void LibraryNavigation_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (changing || LibraryNavigation.SelectedItem is not ListBoxItem item) return;
-        if (playlistId.HasValue || RemoteView) await ShowAllAudioAsync();
+        var category = (item.Tag as string) switch { "Audiobooks" => MediaCategories.Audiobook, "VoiceMemos" => MediaCategories.VoiceMemo, _ => MediaCategories.Music };
+        if (category != mediaView) { LeaveDiscover(); await ShowAllAudioAsync(category); }
+        else if (playlistId.HasValue || RemoteView) await ShowAllAudioAsync();
         switch (item.Tag as string)
         {
+            case "Audiobooks" or "VoiceMemos":
+                SetLibraryView(false);
+                break;
             case "Songs":
                 settings.VisualRecentlyAdded = false;
                 SetLibraryView(false);
@@ -2451,6 +2468,31 @@ public partial class MainWindow : Window
                 VisualAlbums_Click(this, new RoutedEventArgs());
                 break;
         }
+    }
+    string MusicSection => settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs";
+    static string SectionTag(string category) => category == MediaCategories.Audiobook ? "Audiobooks" : category == MediaCategories.VoiceMemo ? "VoiceMemos" : "Songs";
+    /// <summary>Shows the Audiobooks and Voice Memos entries only when the library has some, rechecking after catalog changes.</summary>
+    bool mediaSectionsUpdating;
+    async Task UpdateMediaSectionsAsync()
+    {
+        if (mediaSectionsUpdating) return;
+        mediaSectionsUpdating = true;
+        try
+        {
+            var counts = await Task.Run(() =>
+            {
+                var version = store.GetCatalogVersion();
+                if (version == mediaSectionsVersion) return default((long Version, long Books, long Memos)?);
+                return (version, store.CountTracks(new TrackQuery { MediaCategory = MediaCategories.Audiobook }), store.CountTracks(new TrackQuery { MediaCategory = MediaCategories.VoiceMemo }));
+            });
+            if (counts is not { } found) return;
+            mediaSectionsVersion = found.Version;
+            // A section stays visible while it's open, even if its last song was just moved out.
+            AudiobooksSection.Visibility = found.Books > 0 || mediaView == MediaCategories.Audiobook ? Visibility.Visible : Visibility.Collapsed;
+            VoiceMemosSection.Visibility = found.Memos > 0 || mediaView == MediaCategories.VoiceMemo ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException) { }
+        finally { mediaSectionsUpdating = false; }
     }
     void SelectLibrarySection(string section)
     {
@@ -2523,7 +2565,7 @@ public partial class MainWindow : Window
     /// <summary>Shuffles every song in the library that has never been played.</summary>
     async Task PlayUnheardAsync()
     {
-        try { await PlayQueryAsync(new TrackQuery { MaximumPlayCount = 0 }, new QueueEntry(0, null), shuffle: true); }
+        try { await PlayQueryAsync(new TrackQuery { MaximumPlayCount = 0, MediaCategory = MediaCategories.Music }, new QueueEntry(0, null), shuffle: true); }
         catch (Exception e) { Report(e); }
     }
     /// <summary>Shuffles together the songs of every album on a Discover shelf.</summary>
@@ -2559,7 +2601,7 @@ public partial class MainWindow : Window
         var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
         PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
-        SelectLibrarySection(visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+        SelectLibrarySection(playlistId == null && mediaView != MediaCategories.Music ? SectionTag(mediaView) : visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
         UpdatePageFooter();
         if (save) SaveSettings();
     }
@@ -2645,6 +2687,7 @@ public partial class MainWindow : Window
     {
         if (queueIndex < 0 || queueIndex >= queue.Count)
             return;
+        SaveBookPosition();
         current = null;
         var request = ++playRequest;
         var entry = queue[queueIndex];
@@ -2660,6 +2703,11 @@ public partial class MainWindow : Window
             if (playbackId == 0 || request != playRequest)
                 return;
             playbackTracks[playbackId] = (track.Id, entry.PlaylistPosition, request);
+            if (track.MediaCategory == MediaCategories.Audiobook && settings.AudiobookPositions.TryGetValue(track.Id, out var resumeAt) && resumeAt > 0)
+            {
+                player.Seek(TimeSpan.FromMilliseconds(resumeAt));
+                Status.Text = $"Resuming “{track.Title}” at {FormatTime(TimeSpan.FromMilliseconds(resumeAt))}. Press Previous to start from the beginning.";
+            }
             foreach (var old in playbackTracks.Keys.Where(k => k < playbackId - 16).ToArray())
                 playbackTracks.Remove(old);
             current = track;
@@ -2740,16 +2788,38 @@ public partial class MainWindow : Window
     async void Pause_Click(object sender, RoutedEventArgs e)
     {
         if (player.WantsPlayback)
-            player.Pause();
+        {
+            player.Pause(); SaveBookPosition();
+        }
         else if (current != null)
             player.Resume();
         else
             await PlaySelectionAsync();
         PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph;
     }
+    long bookPositionTrack;
+    /// <summary>Keeps the playing audiobook's position in memory; <see cref="SaveBookPosition"/> writes it out.</summary>
+    void NoteBookPosition()
+    {
+        if (current is not { MediaCategory: MediaCategories.Audiobook } book || sharedPlaybackClient != null || !player.WantsPlayback) return;
+        var position = player.Position; var duration = player.Duration;
+        if (position < TimeSpan.FromSeconds(5)) return;
+        // The last few seconds count as finished, so the next listen starts at the beginning.
+        if (duration > TimeSpan.Zero && duration - position < TimeSpan.FromSeconds(10)) settings.AudiobookPositions.Remove(book.Id);
+        else settings.AudiobookPositions[book.Id] = (long)position.TotalMilliseconds;
+        bookPositionTrack = book.Id;
+    }
+    /// <summary>Saves where the current audiobook was left, before pausing, stopping, switching tracks or closing.</summary>
+    void SaveBookPosition()
+    {
+        NoteBookPosition();
+        if (bookPositionTrack == 0) return;
+        bookPositionTrack = 0; SaveSettings();
+    }
     void Stop_Click(object sender, RoutedEventArgs e)
     {
         playRequest++;
+        SaveBookPosition();
         sharedPlaybackClient = null; sharedPlaybackId = 0; current = null;
         player.Stop(); PauseButton.Content = PlayGlyph;
         NowTitle.Text = "Nothing playing";
@@ -2974,6 +3044,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Wait for the current operation to finish before closing WBTunes.");
             return;
         }
+        SaveBookPosition();
         closing = true; xmlTimer.Stop();
         var message = new TextBlock { Text = "Finishing the current library export…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         var progress = new ProgressBar { IsIndeterminate = true, Height = 14, Minimum = 0, Maximum = 100 };
@@ -3069,6 +3140,8 @@ public partial class MainWindow : Window
         public string? LastChannels { get; set; }
         public string? LastPcmBits { get; set; }
         public string ConversionOutputDirectory { get; set; } = "";
+        /// <summary>Where each audiobook was left, in milliseconds by track id. Kept here, not in the library, so pausing doesn't re-export the library XML.</summary>
+        public Dictionary<long, long> AudiobookPositions { get; set; } = new();
     }
     public class ColumnLayout
     {

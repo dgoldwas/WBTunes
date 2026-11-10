@@ -6,7 +6,7 @@ namespace WBTunes.Desktop;
 
 internal sealed class SmartPlaylistEditor : Window
 {
-    private static readonly string[] Fields = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "Kind", "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation", "DateAdded", "LastPlayed", "Playlist", "MediaKind", "Location" };
+    private static readonly string[] Fields = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "Kind", "Year", "Rating", "PlayCount", "SkipCount", "DurationMs", "FileSizeBytes", "TrackNumber", "DiscNumber", "BitRate", "SampleRate", "BPM", "Compilation", "DateAdded", "LastPlayed", "Playlist", "MediaKind", "Section", "Location" };
     private static readonly string[] Operators = { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith", "greaterThan", "lessThan", "atLeast", "atMost", "isAfter", "isBefore", "withinLast", "notWithinLast" };
     private readonly TextBox name = new();
     private readonly TrackQuery query;
@@ -16,6 +16,8 @@ internal sealed class SmartPlaylistEditor : Window
     private readonly bool readOnly;
     private static readonly (string Value, string Label)[] MediaKinds = { ("Music", "music"), ("Audiobooks", "audiobooks"), ("ExcludedVideo", "video (not imported)"), ("ExcludedPodcast", "podcasts and iTunes U (not imported)") };
     private static readonly (string Value, string Label)[] Locations = { ("Computer", "on this computer") };
+    // WBTunes' own sidebar sections; "Media kind" instead follows the categories imported from iTunes.
+    private static readonly (string Value, string Label)[] Sections = MediaCategories.All.Select(category => (category, MediaCategories.Label(category))).ToArray();
     public string PlaylistName => name.Text.Trim();
     public TrackQuery Query => query;
 
@@ -58,6 +60,11 @@ internal sealed class SmartPlaylistEditor : Window
             if (rule.Field == "Location")
             {
                 if (rule.Value != "Computer" || rule.Operator is not ("is" or "isNot")) { MessageBox.Show(this, $"Choose a value for {Label(rule.Field)}."); return false; }
+                continue;
+            }
+            if (rule.Field == "Section")
+            {
+                if (!MediaCategories.IsValid(rule.Value) || rule.Operator is not ("is" or "isNot")) { MessageBox.Show(this, "Choose a section: Music, Audiobook or Voice Memo."); return false; }
                 continue;
             }
             var isPlaylist = rule.Field is "Playlist" or "MediaKind";
@@ -115,9 +122,9 @@ internal sealed class SmartPlaylistEditor : Window
                 var problem = target == null && rule.Value.Length > 0 ? "Missing playlist or folder" : target is { IsSmart: true, SmartQueryJson: "" } ? "Saved songs only" : null;
                 if (problem != null) row.Children.Add(new TextBlock { Text = problem, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
             }
-            else if (rule.Field is "MediaKind" or "Location")
+            else if (rule.Field is "MediaKind" or "Location" or "Section")
             {
-                var choices = rule.Field == "MediaKind" ? MediaKinds : Locations;
+                var choices = rule.Field switch { "MediaKind" => MediaKinds, "Section" => Sections, _ => Locations };
                 var picker = new ComboBox { ItemsSource = choices.Select(x => new { x.Value, x.Label }), DisplayMemberPath = "Label", SelectedValuePath = "Value", SelectedValue = rule.Value, Width = 190, Margin = new Thickness(5, 0, 0, 0) };
                 picker.SelectionChanged += (_, _) => { rule.Value = (string)picker.SelectedValue; if (rule.Field == "MediaKind" && rule.SourceLibraryId.Length == 0) rule.SourceLibraryId = mediaKindLibrary; }; row.Children.Add(picker);
             }
@@ -242,7 +249,7 @@ internal sealed class SmartPlaylistEditor : Window
     private static string[] AllowedOperators(string field) => field switch
     {
         "DateAdded" or "LastPlayed" => new[] { "isAfter", "isBefore", "withinLast", "notWithinLast" },
-        "Playlist" or "MediaKind" or "Location" => new[] { "is", "isNot" },
+        "Playlist" or "MediaKind" or "Location" or "Section" => new[] { "is", "isNot" },
         "Compilation" => new[] { "is", "isNot" },
         "Year" or "Rating" or "PlayCount" or "SkipCount" or "DurationMs" or "FileSizeBytes" or "TrackNumber" or "DiscNumber" or "BitRate" or "SampleRate" or "BPM" => new[] { "is", "isNot", "greaterThan", "lessThan", "atLeast", "atMost" },
         _ => new[] { "contains", "doesNotContain", "is", "isNot", "startsWith", "endsWith" }

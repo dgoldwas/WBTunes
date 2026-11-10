@@ -1,5 +1,14 @@
 # Update log
 
+## 2026.11.10.01 — 2026-11-10
+
+- Audiobooks and voice memos now have their own **Audiobooks** and **Voice Memos** sections in the sidebar, shown when the library has some. Songs, Albums, Recently Added, Discover and their shuffles show music only; playlists still show everything they hold.
+- On upgrade, tracks in iTunes' Audiobooks list (and `.m4b`, `.aa` and `.aax` files) become audiobooks, and tracks with the genre "Voice Memo" become voice memos. Everything else stays music. Only the library changes; no audio file is touched.
+- Get Info has a new **Section** choice to move songs between Music, Audiobooks and Voice Memos. The choice survives an iTunes XML reimport.
+- An audiobook picks up where you left it after pausing, stopping, switching songs or closing WBTunes. Press Previous to start it from the beginning.
+- Voice Memos lists the newest memos first.
+- Smart playlists have a **Section** rule (is / is not Music, Audiobook or Voice Memo), for example to keep audiobooks and memos out of a smart mix.
+
 ## 2026.11.09.06 — 2026-11-09
 
 - Fixed the washed-out "Download and install" button in the update dialog; primary buttons now keep readable text when hovered.

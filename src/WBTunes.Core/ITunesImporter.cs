@@ -197,6 +197,8 @@ public sealed partial class LibraryStore
             throw new InvalidDataException("The XML file does not contain an iTunes Tracks dictionary.");
         ValidateImportedPlaylistReferences(c, tx, libraryId, log);
         StartImportedSelections(c, tx);
+        var categorized = ClassifyMediaCategories(c, tx);
+        if (categorized > 0) log.WriteLine($"Library sections updated for {categorized} tracks (audiobooks and voice memos are kept apart from music).");
         cancellationToken.ThrowIfCancellationRequested();
         using var settings = c.CreateCommand();
         settings.Transaction = tx;
