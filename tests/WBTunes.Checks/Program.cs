@@ -686,6 +686,7 @@ try
         new SearchRow(7, "Together", "Nobody", "", "Other", false, 0, 1000),
     };
     var searchIndex = new LibrarySearchIndex(searchRows, groupCompilations: true);
+    Check(searchIndex.Search("beatles").Artists.Single().Albums == 1 && searchIndex.Search("buck").Artists.Single().Albums == 0, "Jump: artist album counts group songs and exclude missing albums");
     Check(searchIndex.Search("  ").Songs.Count == 0, "Jump: a blank search finds nothing");
     Check(searchIndex.Search("beyonce").Artists.Single().Name == "Beyoncé", "Jump: accents are optional");
     Check(searchIndex.Search("BEYONCÉ").Songs.Single().Title == "Halo", "Jump: typed accents and case still match");
@@ -700,6 +701,7 @@ try
     var limited = searchIndex.Search("t", songLimit: 2);
     Check(limited.Songs.Count == 2 && limited.SongTotal > 2, "Jump: results stop at the limit but count every match");
     var manyAlbums = new LibrarySearchIndex(Enumerable.Range(1, 30).Select(i => new SearchRow(i, "Song", "Prolific", "", $"Album {i}", false, 0, 1000)), true).Search("prolific");
+    Check(manyAlbums.Artists.Single().Albums == 30, "Jump: artist album counts include every album beyond the result limit");
     Check(manyAlbums.Albums.Count == 8 && manyAlbums.AlbumTotal == 30, "Jump: an artist's albums beyond the first few are counted");
     Check(new LibrarySearchIndex(Enumerable.Range(1, 30).Select(i => new SearchRow(i, "Song", "Prolific", "", $"Album {i}", false, 0, 1000)), true).Search("prolific", albumLimit: 100).Albums.Count == 30, "Jump: every album can be listed");
     Check(new LibrarySearchIndex(Array.Empty<SearchRow>(), true).Search("x").Songs.Count == 0, "Jump: an empty library is searchable");

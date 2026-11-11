@@ -270,7 +270,7 @@ public sealed class JumpOverlay : Grid
     static (string Heading, JumpItem[] Items)[] BuildSections(SearchResults found, JumpItem[] playlistItems)
     {
         static string Songs(long count) => count == 1 ? "1 song" : $"{count:N0} songs";
-        var artists = found.Artists.Select(x => new JumpItem(JumpKind.Artist, x.Name, Songs(x.Songs), "Artist", x.FirstTrackId, x)).ToArray();
+        var artists = found.Artists.Select(x => new JumpItem(JumpKind.Artist, x.Name, x.Albums == 1 ? "1 album" : $"{x.Albums:N0} albums", "Artist", x.FirstTrackId, x)).ToArray();
         var albums = found.Albums.Select(x => new JumpItem(JumpKind.Album, x.Album, x.Owner, Songs(x.Songs), x.FirstTrackId, x)).ToArray();
         static JumpItem[] WithShowAll(JumpItem[] items, long total, string section, string noun)
         {

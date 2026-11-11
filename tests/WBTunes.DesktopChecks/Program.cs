@@ -962,6 +962,9 @@ internal static class Program
                     var showAllOverlay = new JumpOverlay(_ => null);
                     ((Grid)window.FindName("JumpHost")).Children.Add(showAllOverlay);
                     showAllOverlay.Index = new WBTunes.Core.LibrarySearchIndex(Enumerable.Range(1, 30).Select(i => new WBTunes.Core.SearchRow(i, "Tune", "Prolific", "", $"Record {i}", false, 0, 1000)), true);
+                    showAllOverlay.Open("prolific"); await showAllOverlay.SearchAsync();
+                    if (showAllOverlay.Results.Single(x => x.Kind == JumpKind.Artist).Subtitle != "30 albums") throw new Exception("Artist search did not display the album count");
+                    showAllOverlay.Close();
                     showAllOverlay.Open("record"); await showAllOverlay.SearchAsync();
                     var albumRows = showAllOverlay.Results.Count(x => x.Kind == JumpKind.Album);
                     var showAllRow = showAllOverlay.Results.FirstOrDefault(x => x.Kind == JumpKind.ShowAll && x.Title == "Show all 30 albums") ?? throw new Exception("No way to see every album");

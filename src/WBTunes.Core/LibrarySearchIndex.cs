@@ -6,7 +6,7 @@ using System.Text;
 namespace WBTunes.Core;
 
 public readonly record struct SearchRow(long Id, string Title, string Artist, string AlbumArtist, string Album, bool Compilation, long Plays, long DurationMs);
-public sealed record ArtistHit(string Name, long Songs, long FirstTrackId, double Score);
+public sealed record ArtistHit(string Name, long Albums, long FirstTrackId, double Score);
 public sealed record AlbumHit(string Album, string Owner, bool Compilation, long Songs, long FirstTrackId, double Score);
 public sealed record SongHit(long Id, string Title, string Artist, string Album, string Owner, bool Compilation, long DurationMs, long Plays, double Score);
 /// <summary>The best matches of each kind, and how many matched in all.</summary>
@@ -24,7 +24,7 @@ public sealed class LibrarySearchIndex
     const double Exact = 1000, Starts = 800, WordStart = 600, Contains = 500, AllWordsInField = 300, AcrossFields = 200, PopularityWeight = 8;
 
     sealed record Song(long Id, string Title, string TitleKey, string Artist, string ArtistKey, string Album, string AlbumKey, string Owner, bool Compilation, long DurationMs, long Plays);
-    sealed class Artist(string name) { public readonly string Name = name, Key = Fold(name); public long Songs, Plays, FirstTrackId = long.MaxValue; }
+    sealed class Artist(string name) { public readonly string Name = name, Key = Fold(name); public long Albums, Plays, FirstTrackId = long.MaxValue; }
     sealed class Album(string name, string owner, bool compilation) { public readonly string Name = name, Key = Fold(name), Owner = owner, OwnerKey = Fold(owner); public readonly bool Compilation = compilation; public long Songs, Plays, FirstTrackId = long.MaxValue; }
 
     readonly Song[] songs;
@@ -38,6 +38,7 @@ public sealed class LibrarySearchIndex
         string Share(string text) { if (shared.TryGetValue(text, out var same)) return same; shared[text] = text; return text; }
         var songList = new List<Song>();
         var artistMap = new Dictionary<string, Artist>(StringComparer.OrdinalIgnoreCase);
+        var artistAlbums = new Dictionary<string, HashSet<(string, string, bool)>>(StringComparer.OrdinalIgnoreCase);
         var albumMap = new Dictionary<(string, string, bool), Album>(AlbumKeyComparer.Instance);
         foreach (var row in rows)
         {
@@ -48,7 +49,12 @@ public sealed class LibrarySearchIndex
             if (!string.IsNullOrWhiteSpace(artist))
             {
                 if (!artistMap.TryGetValue(artist, out var entry)) artistMap[artist] = entry = new Artist(artist);
-                entry.Songs++; entry.Plays += row.Plays; entry.FirstTrackId = Math.Min(entry.FirstTrackId, row.Id);
+                entry.Plays += row.Plays; entry.FirstTrackId = Math.Min(entry.FirstTrackId, row.Id);
+                if (!string.IsNullOrWhiteSpace(album))
+                {
+                    if (!artistAlbums.TryGetValue(artist, out var keys)) artistAlbums[artist] = keys = new HashSet<(string, string, bool)>(AlbumKeyComparer.Instance);
+                    if (keys.Add((album, owner, compilation))) entry.Albums++;
+                }
             }
             if (!string.IsNullOrWhiteSpace(album))
             {
@@ -68,7 +74,7 @@ public sealed class LibrarySearchIndex
         var artistMatches = artists.Select(x => (Item: x, Score: Score(x.Key, phrase, words, x.Plays))).Where(x => x.Score > 0).ToArray();
         var artistHits = artistMatches
             .OrderByDescending(x => x.Score).ThenBy(x => x.Item.Name, StringComparer.OrdinalIgnoreCase).Take(artistLimit)
-            .Select(x => new ArtistHit(x.Item.Name, x.Item.Songs, x.Item.FirstTrackId, x.Score)).ToArray();
+            .Select(x => new ArtistHit(x.Item.Name, x.Item.Albums, x.Item.FirstTrackId, x.Score)).ToArray();
         var albumMatches = albums.Select(x => (Item: x, Score: ScoreAcross(x.Key, phrase, words, x.Plays, x.OwnerKey))).Where(x => x.Score > 0).ToArray();
         var albumHits = albumMatches
             .OrderByDescending(x => x.Score).ThenBy(x => x.Item.Name, StringComparer.OrdinalIgnoreCase).Take(albumLimit)

@@ -1,5 +1,9 @@
 # Update log
 
+## Unreleased
+
+- Floating search shows the number of albums for each artist instead of the number of songs.
+
 ## 2026.11.10.03 — 2026-11-10
 
 - Faster on large libraries. On a 320,000-song library: the sidebar's playlists load in about half a second instead of three, opening the library is about 0.6 s quicker, an Albums or Recently Added page is read once and then pages instantly, and floating search allocates almost nothing per keystroke.
