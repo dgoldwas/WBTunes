@@ -13,7 +13,11 @@ namespace WBTunes.Desktop;
 // The gallery holds a snapshot of the filters active when it was opened.
 internal sealed class VisualAlbumsWindow : UserControl
 {
-    public Action<IEnumerable<Track>>? CopySelection { get; set; }
+    /// <summary>Carries out the context menus' commands; without it the menus offer only playing.</summary>
+    public IAlbumActions? Actions { get; set; }
+    // The album page's song list while it is showing, for Get Info from the keyboard.
+    ListBox? shownTrackList;
+    IReadOnlyList<Track> shownTracks = Array.Empty<Track>();
     /// <summary>What an album list for the query depends on, so the list is read again only once that changes; null when it can't be told and each page reads it.</summary>
     public Func<TrackQuery, string?>? ListVersion { get; set; }
     // The albums of the last few lists shown, so paging and switching between Albums and Recently Added don't group the library again.
@@ -112,11 +116,15 @@ internal sealed class VisualAlbumsWindow : UserControl
     }
     public void UpdateQuery(TrackQuery query, bool compilations, string currentHeading)
     {
+        // A refresh after an edit or a removal reloads the same view, and keeps its page rather than going back to the first.
+        var same = compilations == groupCompilations && currentHeading == playlistHeading && query.PlaylistId.HasValue == playlistMode
+            && System.Text.Json.JsonSerializer.Serialize(query) == System.Text.Json.JsonSerializer.Serialize(baseQuery);
+        var keptOffset = offset;
         baseQuery = query;
         groupCompilations = compilations;
         playlistMode = query.PlaylistId.HasValue;
         playlistHeading = currentHeading;
-        offset = 0;
+        offset = same ? keptOffset : 0;
         SaveNavigation();
         _ = ShowAlbumsAsync();
     }
@@ -143,6 +151,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         var token = lifetime.Token; var request = ++generation;
         heading.Text = playlistMode ? playlistHeading : artistMode ? "Your artists" : selectedArtist ?? (recentlyAddedMode ? "Recently Added" : "Your albums");
         visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); sections.Children.Clear(); playlistRows.Children.Clear();
+        shownTrackList = null; shownTracks = Array.Empty<Track>();
         var grouped = recentlyAddedMode && !artistMode && !playlistMode;
         rangeLabel.Visibility = rangeBox.Visibility = grouped ? Visibility.Visible : Visibility.Collapsed;
         if (!playlistMode && selectedArtist != null && !artistMode)
@@ -184,7 +193,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 {
                     var track = tracks[i];
                     var position = offset + i + 1;
-                    var button = new Button { Content = $"{position:N0}.  {track.Title}   ·   {track.Artist}", HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 3), ToolTip = $"Playlist occurrence {position:N0}" };
+                    var button = new Button { Content = new TextBlock { Text = $"{position:N0}.  {track.Title}   ·   {track.Artist}" }, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 3), ToolTip = $"Playlist occurrence {position:N0}" };
                     System.Windows.Automation.AutomationProperties.SetName(button, $"Playlist position {position}, {track.Title}, {track.Artist}");
                     button.Click += async (_, _) => await play(browseQuery, new QueueEntry(track.Id, track.PlaylistPosition), false);
                     playlistRows.Children.Add(button);
@@ -201,7 +210,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 SetPaging(visible.Length == 0 ? "" : $"{offset + 1:N0}–{offset + Math.Min(PageSize, visible.Length):N0} artists", offset > 0, visible.Length > PageSize);
                 foreach (var artist in visible.Take(PageSize))
                 {
-                    var artistButton = new Button { Content = artist, Width = 180, Height = 80, Margin = new Thickness(0, 0, 12, 12), ToolTip = artist };
+                    var artistButton = new Button { Content = new TextBlock { Text = artist, TextTrimming = TextTrimming.CharacterEllipsis }, Width = 180, Height = 80, Margin = new Thickness(0, 0, 12, 12), ToolTip = artist };
                     System.Windows.Automation.AutomationProperties.SetName(artistButton, "Browse albums by " + artist);
                     artistButton.Click += async (_, _) => { artistMode = false; selectedArtist = artist; offset = 0; SaveNavigation(); await ShowAlbumsAsync(); };
                     cards.Children.Add(artistButton);
@@ -222,6 +231,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 if (token.IsCancellationRequested || request != generation) return;
             }
             if (key != null) { albumLists.Insert(0, (key, all)); if (albumLists.Count > 4) albumLists.RemoveAt(4); }
+            if (offset > 0 && offset >= all.Count) { offset = Math.Max(0, (all.Count - 1) / PageSize * PageSize); SaveNavigation(); }
             var albums = all.Skip(offset).Take(PageSize + 1).ToList(); var albumTotal = all.Count;
             status.Text = albums.Count == 0 ? (addedSince != null ? "No albums were added in this period." : "No albums match these filters.") : "";
             SetPaging(albums.Count == 0 ? "" : $"{offset + 1:N0}–{offset + Math.Min(PageSize, albums.Count):N0} of {albumTotal:N0} albums", offset > 0, albums.Count > PageSize);
@@ -262,6 +272,13 @@ internal sealed class VisualAlbumsWindow : UserControl
                 System.Windows.Automation.AutomationProperties.SetName(button, $"{album.Album}, {album.Artist}, {album.TrackCount} tracks");
                 button.Click += async (_, _) => await ShowAlbumAsync(album);
                 var cardAlbum = album;
+                button.Tag = cardAlbum;
+                button.ContextMenu = AlbumMenu(cardAlbum);
+                button.PreviewKeyDown += async (_, e) =>
+                {
+                    if (e.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || Actions == null) return;
+                    e.Handled = true; Actions.Copy(await AlbumTracksAsync(cardAlbum));
+                };
                 AttachDrag(button, () => BeginAlbumDrag(store, button, AlbumQuery(baseQuery, cardAlbum.Album, cardAlbum.Artist, cardAlbum.Compilation, selectedArtist, groupCompilations), string.IsNullOrWhiteSpace(cardAlbum.Album) ? "Unknown album" : cardAlbum.Album, string.IsNullOrWhiteSpace(cardAlbum.Artist) ? "Unknown artist" : cardAlbum.Artist));
                 target.Children.Add(button);
                 _ = LoadArtworkAsync(album.ArtworkPath, cover, request, token);
@@ -372,12 +389,96 @@ internal sealed class VisualAlbumsWindow : UserControl
             return null;
         }
     }
+    static string AlbumName(LibraryStore.VisualAlbum album) => string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
+    TrackQuery CardQuery(LibraryStore.VisualAlbum album) => AlbumQuery(baseQuery, album.Album, album.Artist, album.Compilation, selectedArtist, groupCompilations);
+    /// <summary>The album's songs within the gallery's filters: the same ones Play and a drag take.</summary>
+    Task<IReadOnlyList<Track>> AlbumTracksAsync(LibraryStore.VisualAlbum album)
+    {
+        var query = CardQuery(album); var token = lifetime.Token;
+        return Task.Run(() => store.QueryTracks(query, token), token);
+    }
+    /// <summary>The songs Get Info edits from the keyboard: the album page's selected songs (all of them when none is selected), or the focused album card.</summary>
+    public async Task<IReadOnlyList<Track>?> FocusedTracksAsync()
+    {
+        if (shownTrackList != null)
+            return shownTrackList.SelectedItems.Count > 0 ? shownTrackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray() : shownTracks;
+        if (Keyboard.FocusedElement is Button { Tag: LibraryStore.VisualAlbum album } button && IsAncestorOf(button)) return await AlbumTracksAsync(album);
+        return null;
+    }
+    /// <summary>The menu of an album card, and of the cover on the album's own page.</summary>
+    ContextMenu AlbumMenu(LibraryStore.VisualAlbum album, bool onAlbumPage = false)
+    {
+        var menu = new ContextMenu();
+        FillMenu(menu, () => AlbumTracksAsync(album), async (tracks, shuffle) => { if (tracks.Count > 0) await play(CardQuery(album), new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), shuffle); }, AlbumName(album), album, onAlbumPage);
+        return menu;
+    }
+    /// <summary>Fills a context menu whose commands act on the songs <paramref name="tracks"/> reads once one is chosen. With an <paramref name="album"/> it also offers Shuffle and ways to find the album elsewhere.</summary>
+    void FillMenu(ContextMenu menu, Func<Task<IReadOnlyList<Track>>> tracks, Func<IReadOnlyList<Track>, bool, Task> playTracks, string? albumName, LibraryStore.VisualAlbum? album, bool onAlbumPage = false)
+    {
+        // Headers are plain text, so an underscore in a name isn't taken as an access key.
+        static object Plain(string text) => new TextBlock { Text = text };
+        MenuItem Command(string header, Func<IReadOnlyList<Track>, Task> act, string? gesture = null, bool needsActions = true)
+        {
+            var item = new MenuItem { Header = Plain(header), InputGestureText = gesture ?? "" };
+            item.Click += async (_, _) =>
+            {
+                try { var songs = await tracks(); if (songs.Count > 0) await act(songs); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { MessageBox.Show(Window.GetWindow(this), ex.Message, "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            };
+            if (needsActions) menu.Opened += (_, _) => item.IsEnabled = Actions != null;
+            return item;
+        }
+        menu.Items.Add(Command("Play", songs => playTracks(songs, false), needsActions: false));
+        if (album != null) menu.Items.Add(Command("Shuffle", songs => playTracks(songs, true), needsActions: false));
+        menu.Items.Add(Command("Play next", songs => Actions!.EnqueueAsync(songs, next: true)));
+        menu.Items.Add(Command("Add to queue", songs => Actions!.EnqueueAsync(songs, next: false)));
+        menu.Items.Add(new Separator());
+        // The playlists are listed as the submenu opens, so ones made since the menu was built are there.
+        var addTo = new MenuItem { Header = "Add to playlist" };
+        addTo.Items.Add(new MenuItem { Header = "Loading…", IsEnabled = false });
+        addTo.SubmenuOpened += (_, e) =>
+        {
+            if (!ReferenceEquals(e.OriginalSource, addTo)) return;
+            addTo.Items.Clear();
+            addTo.Items.Add(Command("New playlist…", songs => Actions!.AddToPlaylistAsync(songs, null)));
+            var targets = Actions?.PlaylistTargets ?? Array.Empty<Playlist>();
+            if (targets.Count > 0) addTo.Items.Add(new Separator());
+            foreach (var target in targets.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
+                addTo.Items.Add(Command(target.Name, songs => Actions!.AddToPlaylistAsync(songs, target)));
+        };
+        menu.Opened += (_, _) => addTo.IsEnabled = Actions != null;
+        menu.Items.Add(addTo);
+        menu.Items.Add(Command("Copy", songs => { Actions!.Copy(songs); return Task.CompletedTask; }, "Ctrl+C"));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Command("Get info…", songs => Actions!.GetInfoAsync(songs, artwork: false), "Ctrl+I"));
+        menu.Items.Add(Command("Edit artwork…", songs => Actions!.GetInfoAsync(songs, artwork: true)));
+        if (album != null)
+        {
+            var inSongs = new MenuItem { Header = "Show in Songs" };
+            inSongs.Click += async (_, _) => { if (Actions != null) await Actions.ShowAlbumInSongsAsync(album.Album, album.Artist, album.Compilation); };
+            menu.Opened += (_, _) => inSongs.IsEnabled = Actions != null;
+            menu.Items.Add(inSongs);
+            // A grouped compilation belongs to no one artist, and an artist's page needs no link to itself.
+            if (!onAlbumPage && selectedArtist == null && !string.IsNullOrWhiteSpace(album.Artist) && !(album.Compilation && groupCompilations))
+            {
+                var byArtist = new MenuItem { Header = Plain($"Show albums by {album.Artist}") };
+                byArtist.Click += async (_, _) => { artistMode = false; selectedArtist = album.Artist; offset = 0; SaveNavigation(); await ShowAlbumsAsync(); };
+                menu.Items.Add(byArtist);
+            }
+        }
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Command("Show in Explorer", songs => { Actions!.Reveal(songs); return Task.CompletedTask; }));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Command("Remove from library…", songs => Actions!.RemoveAsync(songs, albumName)));
+    }
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
         var token = lifetime.Token; var request = ++generation;
         heading.Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
         visibleArtwork.Clear(); root.Children.Clear(); SetPaging("", false, false);
-        var back = new Button { Content = selectedArtist == null ? "← All albums" : "← " + selectedArtist, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6) };
+        shownTrackList = null; shownTracks = Array.Empty<Track>();
+        var back = new Button { Content = new TextBlock { Text = selectedArtist == null ? "← All albums" : "← " + selectedArtist }, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6) };
         back.Click += async (_, _) => await ShowAlbumsAsync(); root.Children.Add(back);
         var albumHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 16) };
         var albumCover = new Image { Width = 160, Height = 160, Stretch = Stretch.UniformToFill };
@@ -386,6 +487,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         var albumCoverContent = new Grid(); albumCoverContent.Children.Add(albumPlaceholder); albumCoverContent.Children.Add(albumCover); albumCover.Tag = albumPlaceholder;
         var coverFrame = new Border { Width = 160, Height = 160, Child = albumCoverContent, ClipToBounds = true };
         coverFrame.SetResourceReference(BackgroundProperty, "TrackBackground"); albumHeader.Children.Add(coverFrame);
+        coverFrame.ContextMenu = AlbumMenu(album, onAlbumPage: true);
         var albumInfo = new StackPanel { Margin = new Thickness(18, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var albumTitle = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, FontSize = 24, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         albumTitle.SetResourceReference(ForegroundProperty, "TextPrimary"); albumInfo.Children.Add(albumTitle);
@@ -409,9 +511,19 @@ internal sealed class VisualAlbumsWindow : UserControl
             albumActions.Children.Add(playAll); albumActions.Children.Add(shuffleAlbum); root.Children.Add(albumActions);
             var trackList = new ListBox { SelectionMode = SelectionMode.Extended, ToolTip = "Select tracks to copy or drag to a playlist; double-click to play" };
             foreach (var track in tracks) trackList.Items.Add(new ListBoxItem { Tag = track, Content = $"{(track.TrackNumber > 0 ? track.TrackNumber.ToString() : "?")}    {track.Title}   ·   {track.Artist}", Padding = new Thickness(10, 8, 10, 8) });
-            void CopySelected() => CopySelection?.Invoke(trackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag));
-            var menu = new ContextMenu(); var copy = new MenuItem { Header = "Copy", InputGestureText = "Ctrl+C" }; copy.Click += (_, _) => CopySelected(); menu.Items.Add(copy); trackList.ContextMenu = menu;
-            trackList.PreviewKeyDown += (_, e) => { if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; CopySelected(); } };
+            IReadOnlyList<Track> Selected() => trackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray();
+            shownTrackList = trackList; shownTracks = tracks;
+            var menu = new ContextMenu();
+            FillMenu(menu, () => Task.FromResult(Selected()), async (selected, _) => { if (selected.Count > 0) await play(query, new QueueEntry(selected[0].Id, selected[0].PlaylistPosition), false); }, null, null);
+            trackList.ContextMenu = menu;
+            // Right-clicking a song that isn't selected acts on that song alone, as in the song list.
+            trackList.PreviewMouseRightButtonDown += (_, e) =>
+            {
+                for (var node = e.OriginalSource as DependencyObject; node != null && !ReferenceEquals(node, trackList); node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+                    if (node is ListBoxItem { IsSelected: false } item) { trackList.SelectedItems.Clear(); item.IsSelected = true; break; }
+            };
+            trackList.ContextMenuOpening += (_, e) => { if (trackList.SelectedItems.Count == 0) e.Handled = true; };
+            trackList.PreviewKeyDown += (_, e) => { if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && Actions != null) { e.Handled = true; Actions.Copy(Selected()); } };
             trackList.MouseDoubleClick += async (_, e) => { if (trackList.SelectedItem is ListBoxItem { Tag: Track track }) { e.Handled = true; await play(query, new QueueEntry(track.Id, track.PlaylistPosition), false); } };
             TrackListDrag(trackList);
             root.Children.Add(trackList);

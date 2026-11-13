@@ -1334,13 +1334,34 @@ public partial class MainWindow : Window
         var selection = Selection();
         if (selection.Count == 0)
             return;
-        var choices = playlists.Where(p => !p.IsFolder && !p.IsSmart).ToArray();
+        var choices = PlaylistTargets;
         var choice = Dialogs.Choose(this, "Add to playlist", "Choose a playlist", choices.Select(p => $"{p.Name}  [#{p.Id}]"));
         if (choice == null)
             return;
-        var target = choices.First(p => $"{p.Name}  [#{p.Id}]" == choice);
-        await Task.Run(() => store.AddToPlaylist(target.Id, selection.Select(t => t.Id)));
-        await ReloadPlaylistsAsync();
+        await AddTracksToPlaylistAsync(selection, choices.First(p => $"{p.Name}  [#{p.Id}]" == choice));
+    }
+    /// <summary>The playlists songs can be added to: regular ones, not folders or smart playlists.</summary>
+    IReadOnlyList<Playlist> PlaylistTargets => playlists.Where(p => !p.IsFolder && !p.IsSmart).ToArray();
+    /// <summary>Adds <paramref name="tracks"/> to <paramref name="target"/>, or to a new playlist named by the user when it is null.</summary>
+    async Task AddTracksToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target)
+    {
+        if (RemoteView || tracks.Count == 0) return;
+        try
+        {
+            long id; string name;
+            if (target == null)
+            {
+                var entered = Dialogs.Text(this, "New playlist", "Playlist name");
+                if (string.IsNullOrWhiteSpace(entered)) return;
+                name = entered.Trim();
+                id = await Task.Run(() => store.CreatePlaylist(name, SelectedFolder()));
+            }
+            else { id = target.Id; name = target.Name; }
+            await Task.Run(() => store.AddToPlaylist(id, tracks.Select(t => t.Id)));
+            await ReloadPlaylistsAsync();
+            Status.Text = tracks.Count == 1 ? $"Added 1 track to {name}." : $"Added {tracks.Count:N0} tracks to {name}.";
+        }
+        catch (Exception ex) { ShowNotice($"Could not add to the playlist. {ex.Message}", warning: true); }
     }
     void PlaylistsTree_RightClick(object sender, MouseButtonEventArgs e)
     {
@@ -1385,10 +1406,19 @@ public partial class MainWindow : Window
     async void RemoveFromLibrary_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var selected = Selection().GroupBy(t => t.Id).Select(g => g.First()).ToArray();
+        await RemoveTracksAsync(Selection(), null);
+    }
+    /// <summary>Asks, then removes <paramref name="tracks"/> from the library and every playlist, and their audio files if the user chooses.</summary>
+    /// <param name="album">The album the songs make up, named in the question; null for a selection.</param>
+    async Task RemoveTracksAsync(IReadOnlyList<Track> tracks, string? album)
+    {
+        if (RemoteView) return;
+        var selected = tracks.GroupBy(t => t.Id).Select(g => g.First()).ToArray();
         if (selected.Length == 0) return;
+        var count = selected.Length == 1 ? "1" : $"{selected.Length:N0}";
+        var what = album == null ? $"{count} selected {(selected.Length == 1 ? "track" : "tracks")}" : $"{(selected.Length == 1 ? "the 1 track" : $"the {count} tracks")} of “{album}”";
         var choices = new[] { "Remove from library; keep audio files", "Remove from library and delete audio files" };
-        var choice = Dialogs.Choose(this, "Remove from library", $"Remove {selected.Length:N0} selected tracks from the library and all playlists?", choices);
+        var choice = Dialogs.Choose(this, "Remove from library", $"Remove {what} from the library and all playlists?", choices);
         if (choice == null) return;
         var deleteFiles = choice == choices[1];
         if (deleteFiles && MessageBox.Show(this, $"Remove {selected.Length:N0} tracks from the library AND delete their current audio files?\n\nFiles will be sent to the Recycle Bin when supported. Network files and files that cannot use the Recycle Bin may be permanently deleted. Historical source paths are never deleted.\n\nThis affects the actual audio files. Continue?", "Delete audio files", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
@@ -1864,8 +1894,18 @@ public partial class MainWindow : Window
         }
         return null;
     }
-    async void Edit_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: false);
-    async void EditArtwork_Click(object sender, RoutedEventArgs e) => await EditDetailsAsync(openArtwork: true);
+    async void Edit_Click(object sender, RoutedEventArgs e) => await EditDetailsForViewAsync(openArtwork: false);
+    async void EditArtwork_Click(object sender, RoutedEventArgs e) => await EditDetailsForViewAsync(openArtwork: true);
+    /// <summary>Get Info acts on what the showing view has selected: the focused album or songs in the album gallery, the song list's selection otherwise.</summary>
+    async Task EditDetailsForViewAsync(bool openArtwork)
+    {
+        if (AlbumPaging && VisualLibraryHost.Visibility == Visibility.Visible)
+        {
+            if (await visualLibrary!.FocusedTracksAsync() is { Count: > 0 } tracks) await EditDetailsAsync(openArtwork, tracks.ToList());
+            return;
+        }
+        await EditDetailsAsync(openArtwork);
+    }
     static readonly (string, string)[] SongInfoSpecs = new[] { ("Title", "Title"), ("Artist", "Artist"), ("AlbumArtist", "Album artist"), ("Album", "Album"), ("Genre", "Genre"), ("Composer", "Composer"), ("Grouping", "Grouping"), ("TrackNumber", "Track number"), ("TrackCount", "Track total"), ("DiscNumber", "Disc number"), ("DiscCount", "Disc total"), ("Year", "Year"), ("Rating", "Rating (0–100)"), ("Compilation", "Part of a compilation"), ("MediaCategory", "Section"), ("Comments", "Comments"), ("SortTitle", "Sort title"), ("SortArtist", "Sort artist"), ("SortAlbum", "Sort album"), ("SortAlbumArtist", "Sort album artist"), ("SortComposer", "Sort composer") };
     static readonly System.Reflection.PropertyInfo[] SongInfoProperties = SongInfoSpecs.Select(s => typeof(Track).GetProperty(s.Item1)!).ToArray();
     static (string, string)[] SongInfoFields(IReadOnlyList<Track> tracks)
@@ -1879,15 +1919,16 @@ public partial class MainWindow : Window
             return (s.Item2, value);
         }).ToArray();
     }
-    async Task EditDetailsAsync(bool openArtwork)
+    /// <param name="given">Songs chosen outside the song list, such as an album in the gallery; Song Info then can't step to neighbouring rows.</param>
+    async Task EditDetailsAsync(bool openArtwork, List<Track>? given = null)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var tracks = Selection();
+        var tracks = given ?? Selection();
         if (tracks.Count == 0)
             return;
         var fields = SongInfoFields(tracks);
         TrackRow[] Rows() => TracksGrid.Items.OfType<TrackRow>().ToArray();
-        int SelectedIndex(TrackRow[] rows) => TracksGrid.SelectedItems.Count == 1 && TracksGrid.SelectedItem is TrackRow selected ? Array.IndexOf(rows, selected) : -1;
+        int SelectedIndex(TrackRow[] rows) => given == null && TracksGrid.SelectedItems.Count == 1 && TracksGrid.SelectedItem is TrackRow selected ? Array.IndexOf(rows, selected) : -1;
         async Task<Dialogs.SongInfoStep?> Step(Dialogs.TrackDetailsResult request)
         {
             if (busy) { Status.Text = "Wait for the current library operation to finish."; return null; }
@@ -2298,9 +2339,15 @@ public partial class MainWindow : Window
     void Reveal_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var t = Selection().FirstOrDefault();
-        if (t != null && File.Exists(t.Location))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
+        RevealTracks(Selection());
+    }
+    /// <summary>Opens the folder of the first song that is still on disk, with its file selected.</summary>
+    void RevealTracks(IReadOnlyList<Track> tracks)
+    {
+        if (RemoteView || tracks.Count == 0) return;
+        var t = tracks.FirstOrDefault(track => !string.IsNullOrWhiteSpace(track.Location) && File.Exists(track.Location));
+        if (t == null) { Status.Text = tracks.Count == 1 ? "The audio file could not be found." : "None of these audio files could be found."; return; }
+        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
     }
     void SongsView_Click(object sender, RoutedEventArgs e) => SetLibraryView(false);
     /// <summary>Queues everything a query matches and starts at <paramref name="entry"/>.</summary>
@@ -2449,7 +2496,7 @@ public partial class MainWindow : Window
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
             }, settings.VisualRecentlyAddedRange, range => { settings.VisualRecentlyAddedRange = range; SaveSettings(); });
-            visualLibrary.CopySelection = tracks => CopyTracks(tracks, false);
+            visualLibrary.Actions = this;
             visualLibrary.ListVersion = LibraryVersionFor;
             visualLibrary.PagingChanged += UpdatePageFooter;
             VisualLibraryHost.Content = visualLibrary;

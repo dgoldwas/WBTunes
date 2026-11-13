@@ -1,0 +1,58 @@
+using System.Windows;
+using WBTunes.Core;
+
+namespace WBTunes.Desktop;
+
+/// <summary>What the album gallery's context menus can do with an album's or a selection's songs, carried out the same way as from the song list.</summary>
+internal interface IAlbumActions
+{
+    /// <summary>Puts the songs after the one playing (<paramref name="next"/>) or at the end of the queue; starts them when nothing is playing.</summary>
+    Task EnqueueAsync(IReadOnlyList<Track> tracks, bool next);
+    IReadOnlyList<Playlist> PlaylistTargets { get; }
+    /// <summary>A null <paramref name="target"/> asks for the name of a new playlist.</summary>
+    Task AddToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target);
+    void Copy(IReadOnlyList<Track> tracks);
+    Task GetInfoAsync(IReadOnlyList<Track> tracks, bool artwork);
+    Task ShowAlbumInSongsAsync(string album, string owner, bool compilation);
+    void Reveal(IReadOnlyList<Track> tracks);
+    /// <summary>With an <paramref name="album"/> name the question names the album; without one it speaks of the selected songs.</summary>
+    Task RemoveAsync(IReadOnlyList<Track> tracks, string? album);
+}
+
+public partial class MainWindow : IAlbumActions
+{
+    async Task IAlbumActions.EnqueueAsync(IReadOnlyList<Track> tracks, bool next)
+    {
+        try { await EnqueueTracksAsync(tracks, next); }
+        catch (Exception ex) { Report(ex); }
+    }
+    async Task EnqueueTracksAsync(IReadOnlyList<Track> tracks, bool next)
+    {
+        if (tracks.Count == 0) return;
+        var entries = tracks.Select(t => new QueueEntry(t.Id, null)).ToArray();
+        var count = tracks.Count == 1 ? "1 song" : $"{tracks.Count:N0} songs";
+        // With nothing of our own playing there is no queue to add to, so the songs simply play.
+        if (sharedPlaybackClient != null || current == null || queueIndex < 0 || queueIndex >= queue.Count)
+        {
+            sharedPlaybackClient = null; sharedPlaybackId = 0; ++playRequest;
+            queue = entries; failedQueueTracks.Clear(); queueIndex = 0;
+            await PlayAvailableFromCurrentAsync();
+            return;
+        }
+        var at = next ? queueIndex + 1 : queue.Count;
+        queue = queue.Take(at).Concat(entries).Concat(queue.Skip(at)).ToArray();
+        if (NowPlayingOpen) RefreshNowPlayingQueue();
+        Status.Text = (next ? $"{count} will play next." : $"Added {count} to the end of the queue.") + (Shuffle.IsChecked == true ? " Shuffle is on, so the queue plays in random order." : "");
+    }
+    IReadOnlyList<Playlist> IAlbumActions.PlaylistTargets => PlaylistTargets;
+    Task IAlbumActions.AddToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target) => AddTracksToPlaylistAsync(tracks, target);
+    void IAlbumActions.Copy(IReadOnlyList<Track> tracks) => CopyTracks(tracks, false);
+    Task IAlbumActions.GetInfoAsync(IReadOnlyList<Track> tracks, bool artwork) => tracks.Count == 0 ? Task.CompletedTask : EditDetailsAsync(artwork, tracks.ToList());
+    async Task IAlbumActions.ShowAlbumInSongsAsync(string album, string owner, bool compilation)
+    {
+        try { await ShowInLibraryAsync("Album", album, scope: new AlbumScope(album, owner, compilation)); }
+        catch (Exception ex) { Report(ex); }
+    }
+    void IAlbumActions.Reveal(IReadOnlyList<Track> tracks) => RevealTracks(tracks);
+    Task IAlbumActions.RemoveAsync(IReadOnlyList<Track> tracks, string? album) => RemoveTracksAsync(tracks, album);
+}
