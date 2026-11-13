@@ -1,8 +1,12 @@
 # Update log
 
-## Unreleased
+## 2026.11.13.02 — 2026-11-13
 
 - Floating search shows the number of albums for each artist instead of the number of songs.
+- Faster on large libraries. On a 300,000-song test library: Albums and Recently Added open in about 0.6 s instead of 1.8 s, Discover in about 0.7 s instead of 2 s, and a search containing an accented letter (such as "señor") answers in about 2.5 s instead of 6.5 s.
+- Sorting the whole library by date added, time or size shows its first page in about 5 ms instead of 100–150 ms.
+- WBTunes opens with one library read instead of two when there is no saved search, browser selection or grouping to restore.
+- The column browser keeps its scroll position when the list refreshes without the library having changed, as after each song played.
 
 ## 2026.11.10.03 — 2026-11-10
 

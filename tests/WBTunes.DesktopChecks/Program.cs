@@ -907,6 +907,8 @@ internal static class Program
                     var openJump = windowType.GetMethod("OpenJump", stageFlags)!; var jumpField = windowType.GetField("jump", stageFlags)!;
                     openJump.Invoke(window, new object[] { "jump tar" });
                     var overlay = (JumpOverlay)jumpField.GetValue(window)!;
+                    // Opening Jump rebuilds the index when the library has changed, and the rebuild searches again; wait for it so this search is the last.
+                    await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
                     await overlay.SearchAsync(); window.UpdateLayout();
                     if (!overlay.IsOpen || overlay.Text != "jump tar") throw new Exception("Jump did not open with the typed text");
                     if (overlay.SelectedItem is not { Kind: JumpKind.Song, Title: "Jump target" }) throw new Exception("Jump did not highlight the matching song: " + overlay.SelectedItem);

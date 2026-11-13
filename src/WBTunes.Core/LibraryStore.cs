@@ -476,7 +476,10 @@ public sealed partial class LibraryStore
                         }
                     }
                     var unicodeSearch = word.Any(character => !char.IsAscii(character));
-                    clauses.Add("(" + string.Join(" OR ", searchColumns.Select(col => unicodeSearch ? $"wbtunes_contains({col},${parameter})" : $"{col} LIKE ${parameter} ESCAPE '\\'")) + ")");
+                    // Every field in one call into .NET rather than one call each: a word holds no whitespace, so it can't match across the spaces
+                    // joining the fields. Calling for each of the 26 fields took 6.5 s on a 300,000-song library, against about 2.5 s.
+                    if (unicodeSearch && searchColumns.Length > 1) clauses.Add($"wbtunes_contains({string.Join("||' '||", searchColumns.Select(col => $"coalesce({col},'')"))},${parameter})");
+                    else clauses.Add("(" + string.Join(" OR ", searchColumns.Select(col => unicodeSearch ? $"wbtunes_contains({col},${parameter})" : $"{col} LIKE ${parameter} ESCAPE '\\'")) + ")");
                     var searchValue = unicodeSearch ? word : "%" + word.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
                     cmd.Parameters.AddWithValue("$" + parameter, searchValue);
                 }
@@ -527,7 +530,7 @@ public sealed partial class LibraryStore
         {
             if (!MediaCategories.IsValid(q.MediaCategory)) throw new ArgumentException("Unknown media category.");
             // Both forms repeat the partial index's condition literally; SQLite won't infer it from an equality. Music excludes the few other tracks by id, so the sort and facet indexes still cover music views.
-            clauses.Add(q.MediaCategory == MediaCategories.Music ? "t.id NOT IN (SELECT id FROM tracks WHERE media_category<>'music')" : $"t.id IN (SELECT id FROM tracks WHERE media_category<>'music' AND media_category='{q.MediaCategory}')");
+            clauses.Add(q.MediaCategory == MediaCategories.Music ? MusicOnly : $"t.id IN (SELECT id FROM tracks WHERE media_category<>'music' AND media_category='{q.MediaCategory}')");
         }
         if (q.PlaylistId.HasValue)
         {
@@ -577,6 +580,18 @@ public sealed partial class LibraryStore
             where = $"t.id IN (SELECT id FROM (SELECT t.id AS id, sum({measure}) OVER (ORDER BY {selectionOrder}, t.id ROWS UNBOUNDED PRECEDING) AS running FROM tracks t {selectionJoin} WHERE {where}) WHERE running <= {parameter})";
         }
         return where;
+    }
+    private const string MusicOnly = "t.id NOT IN (SELECT id FROM tracks WHERE media_category<>'music')";
+    /// <summary>The index that already holds the whole library in the order of its first sort column, when nothing but the section filters the list.
+    /// SQLite's planner otherwise reads and sorts every track to show the first page (about 100 ms for 300,000 songs, against 1 ms),
+    /// because the index covers only the first part of the order. Filtered lists are left to the planner, which may have a better way in.</summary>
+    private static string SortIndexHint(TrackQuery q, string where)
+    {
+        if (q.PlaylistId.HasValue || q.SmartOrderJoined || where is not ("1=1" or "1=1 AND " + MusicOnly)) return "";
+        var first = q.Sorts is { Count: > 0 } ? q.Sorts[0].Field : q.SortBy;
+        // Only columns whose values rarely repeat: songs sharing a value are still sorted among themselves, and the many sharing a rating,
+        // a year or a play count of zero made that slower than the planner's own way.
+        return first switch { "DateAdded" => "INDEXED BY tracks_date_added", "DurationMs" => "INDEXED BY tracks_duration", "FileSizeBytes" => "INDEXED BY tracks_file_size", _ => "" };
     }
     private const string AlbumOrder = "coalesce(nullif(t.sort_album,''),t.album) COLLATE NOCASE,t.disc_number,t.track_number";
     private const string ArtistOrder = "coalesce(nullif(t.sort_artist,''),t.artist) COLLATE NOCASE," + AlbumOrder;
@@ -790,6 +805,8 @@ public sealed partial class LibraryStore
     // The album an album heading in the song list stands for: the same owner and compilation grouping the Albums view uses.
     private static string AlbumOwner(bool groupCompilations) => groupCompilations ? "CASE WHEN t.compilation!=0 THEN 'Compilations' ELSE coalesce(nullif(trim(t.album_artist),''),t.artist) END" : "coalesce(nullif(trim(t.album_artist),''),t.artist)";
     private static string AlbumCompilation(bool groupCompilations) => groupCompilations ? "CASE WHEN t.compilation!=0 THEN 1 ELSE 0 END" : "0";
+    private static readonly HashSet<string> NonTextSorts = new(StringComparer.OrdinalIgnoreCase)
+        { "Id", "SkipCount", "Compilation", "Enabled", "TrackNumber", "DiscNumber", "Year", "Rating", "PlayCount", "DurationMs", "FileSizeBytes", "BitRate", "SampleRate", "DateAdded", "LastPlayed" };
     private static string SortExpression(TrackQuery q)
     {
         var terms = q.Sorts is { Count: > 0 } ? q.Sorts : new List<SortTerm> { new(q.SortBy, q.Desc) };
@@ -815,7 +832,10 @@ public sealed partial class LibraryStore
                 sort = "pi.position";
             if (term.Field.Equals("PlaylistOrder", StringComparison.OrdinalIgnoreCase) && q.SmartOrderJoined)
                 sort = "so.ord";
-            expressions.Add($"{sort} COLLATE WBTUNES_NOCASE {(term.Desc ? "DESC" : "ASC")}");
+            // Numbers and stored dates (all one UTC format) sort the same without the text collation, which kept SQLite off their indexes
+            // and called into .NET for every date compared.
+            var plain = sort is "pi.position" or "so.ord" || NonTextSorts.Contains(term.Field) && Fields.ContainsKey(term.Field);
+            expressions.Add($"{sort}{(plain ? "" : " COLLATE WBTUNES_NOCASE")} {(term.Desc ? "DESC" : "ASC")}");
         }
         // By album name alone, two albums called "Greatest Hits" would interleave track by track; by album artist alone, every album
         // of one artist would. Each album stays together, in disc and track order.
@@ -833,7 +853,7 @@ public sealed partial class LibraryStore
         var q = ExpandSmart(query, c);
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd); var smartOrder = SmartOrderSource(q, cmd);
-        cmd.CommandText = $"SELECT {TrackColumns},{(q.PlaylistId.HasValue ? "pi.position" : "NULL")} AS playlist_position,{smartOrder.Order} AS smart_order FROM tracks t {(q.PlaylistId.HasValue ? Join : smartOrder.From)} WHERE {where} ORDER BY {SortExpression(q)} LIMIT $limit OFFSET $offset";
+        cmd.CommandText = $"SELECT {TrackColumns},{(q.PlaylistId.HasValue ? "pi.position" : "NULL")} AS playlist_position,{smartOrder.Order} AS smart_order FROM tracks t {SortIndexHint(q, where)} {(q.PlaylistId.HasValue ? Join : smartOrder.From)} WHERE {where} ORDER BY {SortExpression(q)} LIMIT $limit OFFSET $offset";
         cmd.Parameters.AddWithValue("$limit", Math.Clamp(q.Limit, 1, 1000000));
         cmd.Parameters.AddWithValue("$offset", Math.Max(0, q.Offset));
         using var r = cmd.ExecuteReader();
@@ -858,13 +878,12 @@ public sealed partial class LibraryStore
         using var cmd = c.CreateCommand();
         var where = Filter(q, cmd);
         const string effectiveArtist = "coalesce(nullif(trim(t.album_artist),''),t.artist)";
-        cmd.CommandText = $"SELECT DISTINCT {effectiveArtist} FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} AND trim({effectiveArtist})<>'' ORDER BY 1 COLLATE WBTUNES_NOCASE LIMIT $visual_limit OFFSET $visual_offset";
-        cmd.Parameters.AddWithValue("$visual_limit", Math.Clamp(limit, 1, 500));
-        cmd.Parameters.AddWithValue("$visual_offset", Math.Max(0, offset));
+        cmd.CommandText = $"SELECT DISTINCT {effectiveArtist} FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} AND trim({effectiveArtist})<>''";
         using var reader = cmd.ExecuteReader();
         var rows = new List<string>();
         while (reader.Read()) rows.Add(reader.GetString(0));
-        return rows;
+        // Sorted here with the comparison WBTUNES_NOCASE makes, rather than by a call into .NET for each comparison inside SQLite.
+        return rows.OrderBy(name => name, StringComparer.InvariantCultureIgnoreCase).ThenBy(name => name, StringComparer.Ordinal).Skip(Math.Max(0, offset)).Take(Math.Clamp(limit, 1, 500)).ToList();
     }
 
     /// <param name="addedSince">When set, only albums whose first song was added at or after this stored date_added value.</param>
@@ -887,23 +906,47 @@ public sealed partial class LibraryStore
         var where = Filter(q, cmd);
         var artist = AlbumOwner(groupCompilations);
         var compilation = AlbumCompilation(groupCompilations);
-        var ordering = sortBy switch
+        // SQLite groups with its built-in NOCASE, and the groups that differ only by the case of accented letters are merged and sorted here
+        // with the comparison WBTUNES_NOCASE makes. Grouping and sorting by WBTUNES_NOCASE inside SQLite called into .NET for every
+        // comparison: about 1.8 s for 300,000 songs, against 0.6 s this way. The name, cover and location are those of the album's first song.
+        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, min(coalesce(t.date_added,'')), count(*), max(t.year) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE NOCASE, album_owner COLLATE NOCASE, compilation";
+        var merged = new Dictionary<(string, string, bool), (VisualAlbum Album, long FirstId, long Year)>(AlbumGroupComparer.Instance);
+        using (var reader = cmd.ExecuteReader())
+            while (reader.Read())
+            {
+                var album = new VisualAlbum(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.IsDBNull(4) ? "" : reader.GetString(4), reader.IsDBNull(5) ? "" : reader.GetString(5), reader.GetInt64(6));
+                var firstId = reader.GetInt64(3); var year = reader.IsDBNull(7) ? 0 : reader.GetInt64(7);
+                var key = (album.Album, album.Artist, album.Compilation);
+                if (merged.TryGetValue(key, out var same))
+                {
+                    var first = firstId < same.FirstId ? album : same.Album;
+                    album = first with { DateAdded = string.CompareOrdinal(album.DateAdded, same.Album.DateAdded) < 0 ? album.DateAdded : same.Album.DateAdded, TrackCount = album.TrackCount + same.Album.TrackCount };
+                    firstId = Math.Min(firstId, same.FirstId); year = Math.Max(year, same.Year);
+                }
+                merged[key] = (album, firstId, year);
+            }
+        cancellationToken.ThrowIfCancellationRequested();
+        var text = StringComparer.InvariantCultureIgnoreCase;
+        var found = addedSince == null ? merged.Values : merged.Values.Where(x => string.CompareOrdinal(x.Album.DateAdded, addedSince) >= 0);
+        var ordered = sortBy switch
         {
-            "Album" => "t.album COLLATE WBTUNES_NOCASE,album_owner COLLATE WBTUNES_NOCASE",
-            "Tracks" => "count(*) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
-            "Year" => "max(t.year) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
-            "RecentlyAdded" => "min(coalesce(t.date_added,'')) DESC,album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE",
-            _ => "album_owner COLLATE WBTUNES_NOCASE,t.album COLLATE WBTUNES_NOCASE"
+            "Album" => found.OrderBy(x => x.Album.Album, text).ThenBy(x => x.Album.Artist, text),
+            "Tracks" => found.OrderByDescending(x => x.Album.TrackCount).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
+            "Year" => found.OrderByDescending(x => x.Year).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
+            "RecentlyAdded" => found.OrderByDescending(x => x.Album.DateAdded, StringComparer.Ordinal).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
+            _ => found.OrderBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text)
         };
-        cmd.CommandText = $"SELECT t.album,{artist} AS album_owner,{compilation} AS compilation, MIN(t.id), t.location, min(coalesce(t.date_added,'')), count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where} GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation {(addedSince != null ? "HAVING min(coalesce(t.date_added,'')) >= $visual_added_since" : "")} ORDER BY {ordering} LIMIT $visual_limit OFFSET $visual_offset";
-        if (addedSince != null) cmd.Parameters.AddWithValue("$visual_added_since", addedSince);
-        cmd.Parameters.AddWithValue("$visual_limit", limit);
-        cmd.Parameters.AddWithValue("$visual_offset", offset);
-        using var reader = cmd.ExecuteReader();
-        var rows = new List<VisualAlbum>();
-        while (reader.Read()) rows.Add(new VisualAlbum(reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.IsDBNull(4) ? "" : reader.GetString(4), reader.IsDBNull(5) ? "" : reader.GetString(5), reader.GetInt64(6)));
-        reader.Close();
-        return rows;
+        var rows = ordered.ThenBy(x => x.Album.Compilation).ThenBy(x => x.FirstId).Select(x => x.Album).Skip(offset);
+        return (limit < 0 ? rows : rows.Take(limit)).ToList();
+    }
+    /// <summary>Albums are one when their names and owners match as WBTUNES_NOCASE matches them.</summary>
+    private sealed class AlbumGroupComparer : IEqualityComparer<(string Album, string Owner, bool Compilation)>
+    {
+        public static readonly AlbumGroupComparer Instance = new();
+        public bool Equals((string Album, string Owner, bool Compilation) x, (string Album, string Owner, bool Compilation) y)
+            => x.Compilation == y.Compilation && StringComparer.InvariantCultureIgnoreCase.Equals(x.Album, y.Album) && StringComparer.InvariantCultureIgnoreCase.Equals(x.Owner, y.Owner);
+        public int GetHashCode((string Album, string Owner, bool Compilation) x)
+            => HashCode.Combine(StringComparer.InvariantCultureIgnoreCase.GetHashCode(x.Album), StringComparer.InvariantCultureIgnoreCase.GetHashCode(x.Owner), x.Compilation);
     }
 
     public sealed record AlbumBlockStats(string Album, string Owner, bool Compilation, long Tracks, long DurationMs, int Year);
@@ -933,17 +976,33 @@ public sealed partial class LibraryStore
         cancellationToken.ThrowIfCancellationRequested();
         using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
         using var cmd = c.CreateCommand();
-        cmd.CommandText = $"SELECT t.album,{AlbumOwner(groupCompilations)} AS album_owner,{AlbumCompilation(groupCompilations)} AS compilation,max(nullif(trim(t.album_artist),'')),count(*),sum(CASE WHEN t.imported_plays+t.local_plays>0 THEN 1 ELSE 0 END),max(max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))),min(nullif(t.date_added,'')),max(t.year),min(t.id) FROM tracks t WHERE trim(t.album)<>'' AND t.id NOT IN (SELECT id FROM tracks WHERE media_category<>'music') GROUP BY t.album COLLATE WBTUNES_NOCASE, album_owner COLLATE WBTUNES_NOCASE, compilation";
+        cmd.CommandText = $"SELECT t.album,{AlbumOwner(groupCompilations)} AS album_owner,{AlbumCompilation(groupCompilations)} AS compilation,max(nullif(trim(t.album_artist),'')),count(*),sum(CASE WHEN t.imported_plays+t.local_plays>0 THEN 1 ELSE 0 END),max(max(coalesce(t.last_played,''),coalesce(t.local_last_played,''))),min(nullif(t.date_added,'')),max(t.year),min(t.id) FROM tracks t WHERE trim(t.album)<>'' AND t.id NOT IN (SELECT id FROM tracks WHERE media_category<>'music') GROUP BY t.album COLLATE NOCASE, album_owner COLLATE NOCASE, compilation";
         using var r = cmd.ExecuteReader();
-        var rows = new List<AlbumSummary>();
+        // Grouped by NOCASE in SQLite and merged here, as ReadVisualAlbums does and for the same reason.
+        var merged = new Dictionary<(string, string, bool), (AlbumSummary Album, string AlbumArtist)>(AlbumGroupComparer.Instance);
         string Text(int column) => r.IsDBNull(column) ? "" : r.GetString(column);
+        static string Later(string a, string b) => string.CompareOrdinal(a, b) >= 0 ? a : b;
         while (r.Read())
         {
-            var compilation = r.GetInt64(2) != 0; var owner = Text(1);
-            var artist = compilation ? (Text(3) is { Length: > 0 } albumArtist ? albumArtist : "Various artists") : owner;
-            rows.Add(new AlbumSummary(Text(0), owner, compilation, artist, r.GetInt64(4), r.IsDBNull(5) ? 0 : r.GetInt64(5), Text(6), Text(7), r.IsDBNull(8) ? 0 : (int)r.GetInt64(8), r.GetInt64(9)));
+            var album = new AlbumSummary(Text(0), Text(1), r.GetInt64(2) != 0, "", r.GetInt64(4), r.IsDBNull(5) ? 0 : r.GetInt64(5), Text(6), Text(7), r.IsDBNull(8) ? 0 : (int)r.GetInt64(8), r.GetInt64(9));
+            var albumArtist = Text(3);
+            var key = (album.Album, album.Owner, album.Compilation);
+            if (merged.TryGetValue(key, out var same))
+            {
+                var other = same.Album; var first = album.FirstTrackId < other.FirstTrackId ? album : other;
+                album = first with
+                {
+                    Tracks = album.Tracks + other.Tracks, PlayedTracks = album.PlayedTracks + other.PlayedTracks, LastPlayed = Later(album.LastPlayed, other.LastPlayed),
+                    DateAdded = album.DateAdded == "" ? other.DateAdded : other.DateAdded == "" ? album.DateAdded : string.CompareOrdinal(album.DateAdded, other.DateAdded) < 0 ? album.DateAdded : other.DateAdded,
+                    Year = Math.Max(album.Year, other.Year), FirstTrackId = Math.Min(album.FirstTrackId, other.FirstTrackId)
+                };
+                albumArtist = Later(albumArtist, same.AlbumArtist);
+            }
+            merged[key] = (album, albumArtist);
         }
-        return rows;
+        var text = StringComparer.InvariantCultureIgnoreCase;
+        return merged.Values.Select(x => x.Album with { Artist = x.Album.Compilation ? (x.AlbumArtist.Length > 0 ? x.AlbumArtist : "Various artists") : x.Album.Owner })
+            .OrderBy(x => x.Album, text).ThenBy(x => x.Owner, text).ThenBy(x => x.Compilation).ToList();
     }
 
     /// <summary>Everything the search index needs from every track, read in one pass.</summary>

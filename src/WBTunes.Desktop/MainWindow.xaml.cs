@@ -244,11 +244,13 @@ public partial class MainWindow : Window
         await RefreshAsync();
         changing = true;
         SearchBox.Text = settings.SearchText ?? "";
+        // With no search, selection or grouping to restore, the list just loaded is already the one to show.
+        var restored = SearchBox.Text.Length > 0; var groupBefore = GroupBy.SelectedItem;
         foreach (var (field, values) in settings.BrowserSelections ?? new())
-            if (facetLists.TryGetValue(field, out var list)) { list.SelectedItems.Clear(); foreach (var choice in list.Items.OfType<FacetChoice>().Where(choice => choice.Value != null && values.Contains(choice.Value))) list.SelectedItems.Add(choice); if (list.SelectedItems.Count == 0 && list.Items.Count > 0) list.SelectedIndex = 0; }
+            if (facetLists.TryGetValue(field, out var list)) { restored |= values.Count > 0; list.SelectedItems.Clear(); foreach (var choice in list.Items.OfType<FacetChoice>().Where(choice => choice.Value != null && values.Contains(choice.Value))) list.SelectedItems.Add(choice); if (list.SelectedItems.Count == 0 && list.Items.Count > 0) list.SelectedIndex = 0; }
         if (!string.IsNullOrWhiteSpace(settings.GroupBy)) GroupBy.SelectedItem = GroupBy.Items.Cast<ComboBoxItem>().FirstOrDefault(item => ((string?)item.Tag ?? item.Content?.ToString()) == settings.GroupBy) ?? GroupBy.SelectedItem;
         searchTimer.Stop(); changing = false;
-        await RefreshAsync();
+        if (restored || !ReferenceEquals(groupBefore, GroupBy.SelectedItem)) await RefreshAsync();
         // Discover may have been opened while the library was loading; leave it open.
         if (!DiscoverOpen)
         {
@@ -394,6 +396,15 @@ public partial class MainWindow : Window
                     var old = SelectedValues(list);
                     if (old.Count == 0 && pendingFacetSelections.TryGetValue(field, out var pending)) old = pending;
                     var values = data.facets.GetValueOrDefault(field) ?? Array.Empty<string>();
+                    // The same list as last time (kept while the library hasn't changed, as after each song played) is already showing:
+                    // rebuilding its thousands of rows would cost time on the UI thread and scroll the list back to the top.
+                    var shown = (values, field == "Artist" && data.compilationBucketAvailable);
+                    if (list.Tag is (IReadOnlyList<string> shownValues, bool shownCompilations) && ReferenceEquals(shownValues, values) && shownCompilations == shown.Item2 && !pendingFacetSelections.ContainsKey(field))
+                    {
+                        if (list.SelectedItems.Count == 0) list.SelectedIndex = 0;
+                        continue;
+                    }
+                    list.Tag = shown;
                     var choices = new[] { new FacetChoice($"All ({FacetCount(values) + (field == "Artist" && data.compilationBucketAvailable ? 1 : 0):N0})", null, true) }
                         .Concat(values.Select(value => new FacetChoice(string.IsNullOrWhiteSpace(value) ? "(Blank)" : value, value)))
                         .Concat(field == "Artist" && data.compilationBucketAvailable ? new[] { new FacetChoice("Compilations", CompilationFacetValue) } : Array.Empty<FacetChoice>()).ToArray();
