@@ -13,6 +13,7 @@ internal interface IAlbumActions
     Task AddToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target);
     void Copy(IReadOnlyList<Track> tracks);
     Task GetInfoAsync(IReadOnlyList<Track> tracks, bool artwork);
+    Task FindReplaceAsync(IReadOnlyList<Track> tracks);
     Task ShowAlbumInSongsAsync(string album, string owner, bool compilation);
     void Reveal(IReadOnlyList<Track> tracks);
     /// <summary>With an <paramref name="album"/> name the question names the album; without one it speaks of the selected songs.</summary>
@@ -48,6 +49,7 @@ public partial class MainWindow : IAlbumActions
     Task IAlbumActions.AddToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target) => AddTracksToPlaylistAsync(tracks, target);
     void IAlbumActions.Copy(IReadOnlyList<Track> tracks) => CopyTracks(tracks, false);
     Task IAlbumActions.GetInfoAsync(IReadOnlyList<Track> tracks, bool artwork) => tracks.Count == 0 ? Task.CompletedTask : EditDetailsAsync(artwork, tracks.ToList());
+    Task IAlbumActions.FindReplaceAsync(IReadOnlyList<Track> tracks) => tracks.Count == 0 ? Task.CompletedTask : FindReplaceAsync(tracks.ToList());
     async Task IAlbumActions.ShowAlbumInSongsAsync(string album, string owner, bool compilation)
     {
         try { await ShowInLibraryAsync("Album", album, scope: new AlbumScope(album, owner, compilation)); }

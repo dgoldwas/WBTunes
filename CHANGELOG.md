@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.15.12 — 2026-11-15
+
+- Find and replace in the songs you've selected, or a whole album: press Ctrl+H, or choose Find and replace… from the song list's or an album's right-click menu, or Edit › Find and Replace…. Pick the one field to search (title, artist, album, genre, comments and so on), what to find and what to put in its place; Match case is optional. As you type it says how many songs would change and shows an example. Changing artist or album moves managed files to match, and changing a title renames them, as Song Info does.
+- Menus, dropdowns and tooltips are frosted glass, as in WBDAW: nearly opaque, with a lit top edge. Menu rows are a little tighter, and shortcuts and separators are quieter.
+
 ## 2026.11.15.10 — 2026-11-15
 
 - Rename a playlist or folder in place: double-click its name, select it and press F2, or choose Rename from its right-click menu. Enter or clicking away saves the new name, and Escape keeps the old one. There's no longer a separate rename window.

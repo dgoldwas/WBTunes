@@ -88,6 +88,50 @@ internal static class Dialogs
         w.Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         return w.ShowDialog() == true ? values.Select(value => value()).ToArray() : null;
     }
+    /// <summary>What Find and Replace changes: <see cref="Find"/> becomes <see cref="Replace"/> wherever it appears in one field.</summary>
+    internal sealed record FindReplaceRequest(string Field, string Find, string Replace, bool MatchCase)
+    {
+        public string Apply(string text) => Find.Length == 0 ? text : text.Replace(Find, Replace, MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    }
+    // The field and Match case are kept for the next time, since a cleanup usually runs over several albums.
+    static string? findReplaceField; static bool findReplaceMatchCase;
+    /// <summary>Asks what to find and replace in one field of the songs, showing as it is typed how many songs would change.</summary>
+    public static FindReplaceRequest? FindReplace(Window owner, IReadOnlyList<Track> tracks, (string Property, string Label)[] fields)
+    {
+        var card = new GlassCard(owner, "Find and replace", 480) { Window = { Title = "Find and replace" } };
+        card.AddText(tracks.Count == 1 ? $"In “{tracks[0].Title}”" : $"In {tracks.Count:N0} selected songs", 6);
+        TextBlock Label(string text) { var label = new TextBlock { Text = text, Margin = new Thickness(0, 10, 0, 5) }; label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); return label; }
+        var field = new ComboBox { ItemsSource = fields.Select(f => f.Label).ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(fields, f => f.Property == findReplaceField)) };
+        var find = new TextBox(); var replace = new TextBox();
+        var matchCase = new CheckBox { Content = "Match case", IsChecked = findReplaceMatchCase, Margin = new Thickness(0, 12, 0, 0) };
+        var preview = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 20, Margin = new Thickness(0, 14, 0, 0) };
+        preview.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+        card.Body.Children.Add(Label("Field")); card.Body.Children.Add(field);
+        card.Body.Children.Add(Label("Find")); card.Body.Children.Add(find);
+        card.Body.Children.Add(Label("Replace with")); card.Body.Children.Add(replace);
+        card.Body.Children.Add(matchCase); card.Body.Children.Add(preview);
+        FindReplaceRequest Request() => new(fields[Math.Max(0, field.SelectedIndex)].Property, find.Text, replace.Text, matchCase.IsChecked == true);
+        FindReplaceRequest? result = null;
+        card.AddButton("Cancel", () => card.Window.Close(), cancel: true);
+        var apply = card.AddButton("Replace", () => { result = Request(); card.Window.Close(); }, primary: true);
+        void Update()
+        {
+            var request = Request(); var property = typeof(Track).GetProperty(request.Field)!;
+            var changes = request.Find.Length == 0 ? Array.Empty<(string Before, string After)>()
+                : tracks.Select(t => (string)property.GetValue(t)!).Select(before => (Before: before, After: request.Apply(before))).Where(c => c.After != c.Before).ToArray();
+            apply.IsEnabled = changes.Length > 0;
+            preview.Text = request.Find.Length == 0 ? "Type the text to find."
+                : changes.Length == 0 ? $"No {fields[Math.Max(0, field.SelectedIndex)].Label.ToLowerInvariant()} contains “{request.Find}”."
+                : (tracks.Count == 1 ? "" : $"Changes {changes.Length:N0} of {tracks.Count:N0} songs, for example:\n") + $"{changes[0].Before}  →  {(changes[0].After.Length == 0 ? "(empty)" : changes[0].After)}";
+        }
+        field.SelectionChanged += (_, _) => Update(); find.TextChanged += (_, _) => Update(); replace.TextChanged += (_, _) => Update();
+        matchCase.Checked += (_, _) => Update(); matchCase.Unchecked += (_, _) => Update();
+        find.Loaded += (_, _) => find.Focus();
+        Update();
+        card.Window.ShowDialog();
+        if (result != null) { findReplaceField = result.Field; findReplaceMatchCase = result.MatchCase; }
+        return result;
+    }
     internal sealed record TrackDetailsResult(string[] Values, bool ArtworkChanged, byte[]? Artwork, bool LyricsChanged, string Lyrics, int Move = 0);
     /// <summary>The fewest letters typed before an editable box suggests values.</summary>
     internal const int SuggestAfterLetters = 2;

@@ -2179,11 +2179,7 @@ public partial class MainWindow : Window
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return true;
         async Task WriteDetails() { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { ChangeTrackFile(track, () => { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); }); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); }
         var organize = changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Album", "TrackNumber", "DiscNumber", "Compilation" });
-        async Task RenameFiles()
-        {
-            var problems = await Task.Run(() => tracks.Where(track => store.GetTrack(track.Id)?.Title == track.Title).Select(track => { string? problem = null; ChangeTrackFile(track, () => problem = ManagedFileRename.Apply(store, settings.MediaRoot, track, previousTitles[track.Id], Path.Combine(App.DataDirectory, "journals"))); return problem; }).OfType<string>().ToArray());
-            if (problems.Length > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
-        }
+        Task RenameFiles() => RenameRetitledFilesAsync(tracks, previousTitles);
         await inlineSaves;
         if (stepping)
         {
@@ -2200,6 +2196,56 @@ public partial class MainWindow : Window
         }
         if (result.ArtworkChanged) { visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location)); albumArt.Clear(); _ = RefreshAsync(); }
         return true;
+    }
+    async Task RenameRetitledFilesAsync(IReadOnlyList<Track> tracks, IReadOnlyDictionary<long, string> previousTitles)
+    {
+        var problems = await Task.Run(() => tracks.Where(track => store.GetTrack(track.Id)?.Title == track.Title).Select(track => { string? problem = null; ChangeTrackFile(track, () => problem = ManagedFileRename.Apply(store, settings.MediaRoot, track, previousTitles[track.Id], Path.Combine(App.DataDirectory, "journals"))); return problem; }).OfType<string>().ToArray());
+        if (problems.Length > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
+    }
+    async void FindReplace_Click(object sender, RoutedEventArgs e) => await FindReplaceForViewAsync();
+    /// <summary>Find and Replace acts on the same songs Get Info would.</summary>
+    async Task FindReplaceForViewAsync()
+    {
+        if (AlbumPaging && VisualLibraryHost.Visibility == Visibility.Visible)
+        {
+            if (await visualLibrary!.FocusedTracksAsync() is { Count: > 0 } tracks) await FindReplaceAsync(tracks.ToList());
+            return;
+        }
+        await FindReplaceAsync(Selection());
+    }
+    // The text fields of Song Info; numbers, the compilation flag and the section aren't text to search.
+    static readonly string[] FindReplaceProperties = { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "Comments", "SortTitle", "SortArtist", "SortAlbum", "SortAlbumArtist", "SortComposer" };
+    async Task FindReplaceAsync(List<Track> tracks)
+    {
+        if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
+        if (tracks.Count == 0) { Status.Text = "Select the songs or album to search first."; return; }
+        var fields = SongInfoSpecs.Where(spec => FindReplaceProperties.Contains(spec.Item1)).ToArray();
+        if (Dialogs.FindReplace(this, tracks, fields) is not { } request) return;
+        var property = typeof(Track).GetProperty(request.Field)!;
+        var changes = tracks.Select(track => (Track: track, Value: request.Apply((string)property.GetValue(track)!))).Where(change => change.Value != (string)property.GetValue(change.Track)!).ToArray();
+        if (changes.Length == 0) return;
+        var changed = changes.Select(change => change.Track).ToList();
+        var changedFields = new HashSet<string>(StringComparer.Ordinal) { request.Field };
+        var previousTitles = changed.ToDictionary(track => track.Id, track => track.Title);
+        await inlineSaves;
+        await RunJob("Writing audio tags…", async () =>
+        {
+            var failures = await Task.Run(() =>
+            {
+                var failed = new List<string>();
+                foreach (var (track, value) in changes)
+                {
+                    JobToken.ThrowIfCancellationRequested();
+                    property.SetValue(track, value);
+                    try { ChangeTrackFile(track, () => { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); store.SaveTrack(track); }); }
+                    catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); }
+                }
+                return failed;
+            });
+            if (failures.Count > 0) ShowNotice($"Updated {changes.Length - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true);
+        });
+        if (request.Field is "Artist" or "AlbumArtist" or "Album") await AutoOrganizeEditedTracksAsync(changed);
+        else if (request.Field == "Title") await RunJob("Renaming audio files…", () => RenameRetitledFilesAsync(changed, previousTitles));
     }
     async Task AutoOrganizeEditedTracksAsync(IReadOnlyList<Track> tracks)
     {
@@ -3258,6 +3304,11 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             Edit_Click(sender, new RoutedEventArgs());
+        }
+        else if (e.Key == Key.H && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            e.Handled = true;
+            FindReplace_Click(sender, new RoutedEventArgs());
         }
         else if (e.Key == Key.OemComma && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {

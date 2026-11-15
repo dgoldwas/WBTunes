@@ -456,6 +456,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(Command("Get info…", songs => Actions!.GetInfoAsync(songs, artwork: false), "Ctrl+I"));
         menu.Items.Add(Command("Edit artwork…", songs => Actions!.GetInfoAsync(songs, artwork: true)));
+        menu.Items.Add(Command("Find and replace…", songs => Actions!.FindReplaceAsync(songs), "Ctrl+H"));
         if (album != null)
         {
             var inSongs = new MenuItem { Header = "Show in Songs" };
