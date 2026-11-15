@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.15.02 — 2026-11-15
+
+- The player row is taller and tighter: previous, play and next, the now-playing capsule and volume sit together, and the capsule is wider, showing the title on one line with the artist and album beneath it.
+- The search box is wider.
+
 ## 2026.11.15.01 — 2026-11-15
 
 - A new look, Glass. The window draws its own title bar with File, Edit and View in it, and on Windows 11 the Mica backdrop shows behind the title bar, player and sidebar. Songs and albums sit on one solid card, so lists keep sharp text and scroll as quickly as before.

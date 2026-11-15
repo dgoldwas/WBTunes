@@ -954,7 +954,7 @@ internal static class Program
                     if (chosenShows != true) throw new Exception("Enter or a click should show the result in the library");
                     await Task.Delay(300);
                     openJump.Invoke(window, new object[] { "jump target" }); await overlay.SearchAsync();
-                    var jumpNowTitle = (System.Windows.Documents.Run)window.FindName("NowTitle"); jumpNowTitle.Text = "";
+                    var jumpNowTitle = (TextBlock)window.FindName("NowTitle"); jumpNowTitle.Text = "";
                     overlay.Activate(play: true);
                     if (chosenShows != false) throw new Exception("Ctrl+Enter or Ctrl+click should play the result");
                     overlay.Activated -= noteChoice;

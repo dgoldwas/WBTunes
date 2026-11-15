@@ -125,7 +125,7 @@ public partial class MainWindow
             MuteButton.ToolTip = narrow ? "Mute (scroll to change the volume)" : settings.Muted ? "Unmute" : "Mute";
         }
         var folded = narrow && !SearchBox.IsKeyboardFocusWithin && SearchBox.Text.Length == 0 && !SearchField.IsDropDownOpen;
-        SearchPill.Width = folded ? 34 : narrow ? 200 : 232;
+        SearchPill.Width = folded ? 34 : narrow ? 240 : 300;
         SearchTextArea.Visibility = SearchField.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
         SearchIcon.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;
         SearchPill.Margin = new Thickness(narrow ? 8 : 14, 0, 0, 0);
@@ -170,7 +170,7 @@ public partial class MainWindow
     static string NowDetail(string artist, string album)
     {
         var parts = new[] { artist, album }.Where(part => !string.IsNullOrWhiteSpace(part)).ToArray();
-        return parts.Length == 0 ? "" : " · " + string.Join(" · ", parts);
+        return string.Join(" · ", parts);
     }
 
     // The rows the list has drawn right now. Only these need their selection shape worked out, however long the list is.
