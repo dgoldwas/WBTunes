@@ -1462,7 +1462,10 @@ public partial class MainWindow : Window
     }
     void PlaylistClipboard_KeyDown(object sender, KeyEventArgs e)
     {
+        // While a name is being edited, Ctrl+V pastes text into it.
+        if (renamingNode != null || e.OriginalSource is TextBox) return;
         if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; PasteTracks_Click(sender, e); }
+        else if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None && PlaylistsTree.SelectedItem is TreeViewItem node) { e.Handled = true; BeginPlaylistRename(node); }
     }
     async void AddToPlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -1641,17 +1644,52 @@ public partial class MainWindow : Window
     }
     async void MovePlaylistUp_Click(object sender, RoutedEventArgs e) => await MovePlaylistAsync(-1);
     async void MovePlaylistDown_Click(object sender, RoutedEventArgs e) => await MovePlaylistAsync(1);
-    async void RenamePlaylist_Click(object sender, RoutedEventArgs e)
+    void RenamePlaylist_Click(object sender, RoutedEventArgs e)
     {
-        if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist p)
-            return;
-        var name = Dialogs.Text(this, "Rename playlist or folder", "Name", p.Name);
-        if (string.IsNullOrWhiteSpace(name))
-            return;
-        await Task.Run(() => store.RenamePlaylist(p.Id, name));
-        if (playlistId == p.Id)
-            ViewTitle.Text = name;
-        await ReloadPlaylistsAsync();
+        if (PlaylistsTree.SelectedItem is TreeViewItem node) BeginPlaylistRename(node);
+    }
+    /// <summary>Only smart playlists have rules to edit, and rename and delete need a playlist to act on.</summary>
+    void PlaylistMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var p = (PlaylistsTree.SelectedItem as TreeViewItem)?.Tag as Playlist;
+        EditSmartMenuItem.Visibility = p?.IsSmart == true ? Visibility.Visible : Visibility.Collapsed;
+        RenamePlaylistMenuItem.IsEnabled = DeletePlaylistMenuItem.IsEnabled = p != null;
+    }
+    TreeViewItem? renamingNode;
+    /// <summary>Renames a playlist or folder in place: its name becomes a text box. Enter or clicking away saves; Escape puts the name back.</summary>
+    void BeginPlaylistRename(TreeViewItem node)
+    {
+        if (renamingNode != null || node.Tag is not Playlist p || node.Header is not DockPanel header || header.Children.OfType<TextBlock>().LastOrDefault() is not { } label) return;
+        renamingNode = node;
+        var box = new TextBox { Text = p.Name, MinHeight = 24, Height = 24, Padding = new Thickness(5, 0, 5, 0), Margin = new Thickness(-6, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(box, "Playlist name");
+        label.Visibility = Visibility.Collapsed; header.Children.Add(box);
+        var done = false;
+        async void Finish(bool save)
+        {
+            if (done) return;
+            done = true;
+            var name = box.Text.Trim();
+            header.Children.Remove(box); label.Visibility = Visibility.Visible; renamingNode = null;
+            if (!save || name.Length == 0 || name == p.Name) { PlaylistsTree.Focus(); return; }
+            try
+            {
+                await Task.Run(() => store.RenamePlaylist(p.Id, name));
+                label.Text = name;
+                if (playlistId == p.Id) ViewTitle.Text = name;
+                await ReloadPlaylistsAsync();
+            }
+            catch (Exception ex) { Report(ex); }
+        }
+        box.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; Finish(true); }
+            else if (e.Key == Key.Escape) { e.Handled = true; Finish(false); }
+            // Up and Down would move the playlist selection out from under the name being typed.
+            else if (e.Key is Key.Up or Key.Down) e.Handled = true;
+        };
+        box.LostKeyboardFocus += (_, _) => Finish(true);
+        box.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
     }
     async void DeletePlaylist_Click(object sender, RoutedEventArgs e)
     {
@@ -1928,8 +1966,12 @@ public partial class MainWindow : Window
     }
     void PlaylistTree_Pressed(object sender, MouseButtonEventArgs e)
     {
+        if (e.OriginalSource is DependencyObject source && FindParent<TextBox>(source) != null) { playlistDragNode = null; return; }
         playlistDragNode = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
         playlistDragStart = e.GetPosition(PlaylistsTree);
+        // Double-clicking a playlist's name renames it; the chevron still just opens and closes a folder.
+        if (e.ClickCount == 2 && playlistDragNode != null && FindParent<System.Windows.Controls.Primitives.ToggleButton>(e.OriginalSource as DependencyObject) == null)
+        { e.Handled = true; playlistDragNode.IsSelected = true; var node = playlistDragNode; playlistDragNode = null; Dispatcher.BeginInvoke(DispatcherPriority.Input, () => BeginPlaylistRename(node)); }
     }
     void PlaylistTree_Move(object sender, MouseEventArgs e)
     {
