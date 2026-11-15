@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.15.04 — 2026-11-15
+
+- In a wide or maximized window, the search box grows to fill the player row once the now-playing capsule is at its widest.
+- The minimize, maximize and close buttons no longer show twice. Windows was drawing its own set behind WBTunes's.
+
 ## 2026.11.15.03 — 2026-11-15
 
 - The sidebar runs the full height of the window, and the player sits above the song list, beside the sidebar. The now-playing capsule and the search box are wider to fill the row.

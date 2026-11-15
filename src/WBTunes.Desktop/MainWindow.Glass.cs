@@ -14,6 +14,9 @@ namespace WBTunes.Desktop;
 public partial class MainWindow
 {
     [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr handle, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr handle, int index, int value);
+    const int GwlStyle = -16, WsSysMenu = 0x80000;
     const int WmNcHitTest = 0x84, WmNcMouseMove = 0xA0, WmNcLButtonDown = 0xA1, WmNcLButtonUp = 0xA2, WmNcMouseLeave = 0x2A2, HtMaxButton = 9;
     bool maximizeHovered, maximizePressed, narrowPlayerRow;
     /// <summary>Below this width the player row folds the times, volume slider and search field down to icons.</summary>
@@ -41,6 +44,13 @@ public partial class MainWindow
         {
             WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 34, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false, GlassFrameThickness = new Thickness(0, 0, 0, 1) });
             SetResourceReference(BackgroundProperty, "WindowBackground");
+        }
+        else if (ThemePalette.BackdropSupported)
+        {
+            // With the frame extended for Mica, Windows also draws its own minimize, maximize and close buttons in the glass, behind
+            // the app's. Without the system menu style it draws none, and the app's buttons, Alt+F4 and Snap layouts still work.
+            var handle = new WindowInteropHelper(this).Handle;
+            SetWindowLong(handle, GwlStyle, GetWindowLong(handle, GwlStyle) & ~WsSysMenu);
         }
         UpdateMaximizedLayout();
     }
@@ -125,7 +135,10 @@ public partial class MainWindow
             MuteButton.ToolTip = narrow ? "Mute (scroll to change the volume)" : settings.Muted ? "Unmute" : "Mute";
         }
         var folded = narrow && !SearchBox.IsKeyboardFocusWithin && SearchBox.Text.Length == 0 && !SearchField.IsDropDownOpen;
-        SearchPill.Width = folded ? 34 : narrow ? 240 : 340;
+        // Wide, search takes whatever the capsule leaves once it reaches its widest.
+        SearchPill.Width = folded ? 34 : double.NaN;
+        SearchPill.HorizontalAlignment = folded ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+        SearchColumn.MinWidth = folded ? 42 : narrow ? 254 : 354;
         SearchTextArea.Visibility = SearchField.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
         SearchIcon.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;
         SearchPill.Margin = new Thickness(narrow ? 8 : 14, 0, 0, 0);
