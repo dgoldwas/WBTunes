@@ -154,6 +154,20 @@ internal static class Dialogs
     public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false, bool canPrevious = false, bool canNext = false, Func<TrackDetailsResult, Task<SongInfoStep?>>? step = null)
     {
         var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        // As in iTunes, moving into a field by tabbing or clicking selects its text so typing replaces it; a second click places the caret. The editable boxes set
+        // their own selection as they take focus, so this waits for that.
+        window.AddHandler(UIElement.GotKeyboardFocusEvent, new System.Windows.Input.KeyboardFocusChangedEventHandler((_, e) =>
+        {
+            if (e.NewFocus is TextBox box) box.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => { if (box.IsKeyboardFocused) box.SelectAll(); });
+        }));
+        window.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            var node = e.OriginalSource as DependencyObject;
+            while (node != null && node is not TextBox) node = node is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+            if (node is not TextBox { IsKeyboardFocusWithin: false, IsEnabled: true } field) return;
+            // Taking the press keeps the click from moving the caret into the text just selected.
+            field.Focus(); e.Handled = true;
+        };
         // These lists scan the whole library, so moving between songs reuses them.
         var known = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         IReadOnlyList<string> Suggestions(string field) => known.TryGetValue(field, out var list) ? list : known[field] = suggestions(field);
