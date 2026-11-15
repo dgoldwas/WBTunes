@@ -154,7 +154,7 @@ public partial class MainWindow : Window
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
         JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
         LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName);
-        ViewTitle.Text = settings.LibraryName;
+        ViewTitle.Text = settings.LibraryName; MarkCurrentLibrary();
         // The informational version keeps the zero-padded YYYY.MM.DD.## form; Assembly.Version would show 2026.11.3.1.
         VersionLabel.Text = $"WBTunes {System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)?.InformationalVersion}";
         VolumeBar.Value = settings.Volume; UpdateMute();
@@ -558,7 +558,7 @@ public partial class MainWindow : Window
     {
         RememberViewSort();
         if (category != null) mediaView = category;
-        playlistId = null; remoteTicket = null; remoteClient = null; remoteRows.Clear();
+        playlistId = null; remoteTicket = null; remoteClient = null; remoteRows.Clear(); MarkCurrentLibrary();
         changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem selectedNode) selectedNode.IsSelected = false; changing = false;
         ViewTitle.Text = mediaView switch { MediaCategories.Audiobook => "Audiobooks", MediaCategories.VoiceMemo => "Voice Memos", _ => settings.LibraryName };
         offset = 0;
@@ -577,7 +577,7 @@ public partial class MainWindow : Window
             // Playlists always show as a song list, whichever library view was open.
             if (DiscoverOpen || settings.VisualLibraryView) SetLibraryView(false, save: false);
             RememberViewSort();
-            playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear();
+            playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear(); MarkCurrentLibrary();
             ViewTitle.Text = p.Name;
             offset = 0;
             RestoreViewSort();
@@ -1011,11 +1011,18 @@ public partial class MainWindow : Window
     {
         SharedLibrariesPanel.Children.Clear();
         foreach (var entry in mountedShares.Values.ToArray()) MountSharedLibraryButton(entry);
+        MarkCurrentLibrary();
+    }
+    /// <summary>Gives the library being browsed, local or shared, the selected look in the sidebar.</summary>
+    void MarkCurrentLibrary()
+    {
+        SidebarItem.SetIsCurrent(LibraryRootButton, remoteTicket == null);
+        foreach (var button in SharedLibrariesPanel.Children.OfType<Button>()) SidebarItem.SetIsCurrent(button, button.Tag is ShareTicket ticket && ticket.LibraryId == remoteTicket?.LibraryId);
     }
     void MountSharedLibraryButton(ShareTicket entry)
     {
-        var button = new Button { Content = SidebarLabel(SharedLibraryGlyph, string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName), Style = (Style)FindResource("SidebarButton"), ToolTip = "Browse shared library (read-only)" };
-        button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
+        var button = new Button { Content = SidebarLabel(SharedLibraryGlyph, string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName), Style = (Style)FindResource("SidebarButton"), ToolTip = "Browse shared library (read-only)", Tag = entry };
+        button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; MarkCurrentLibrary(); changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
         var menu = new ContextMenu(); var disconnect = new MenuItem { Header = "Disconnect and forget" }; disconnect.Click += (_, _) => sharingSession.Forget(entry.LibraryId); menu.Items.Add(disconnect); button.ContextMenu = menu;
         SharedLibrariesPanel.Children.Add(button);
     }
@@ -1842,10 +1849,13 @@ public partial class MainWindow : Window
     void Library_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = !busy && (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent("WBTunesRemoteTracks") || e.Data.GetDataPresent("WBTunesBrowserSelection")) ? DragDropEffects.Copy : DragDropEffects.None;
+        SidebarItem.SetIsDropTarget(LibraryRootButton, e.Effects != DragDropEffects.None);
         e.Handled = true;
     }
+    void Library_DragLeave(object sender, DragEventArgs e) => SidebarItem.SetIsDropTarget(LibraryRootButton, false);
     async void Library_Drop(object sender, DragEventArgs e)
     {
+        SidebarItem.SetIsDropTarget(LibraryRootButton, false);
         if (e.Data.GetData("WBTunesRemoteTracks") is RemoteDrag remote) { e.Handled = true; await ImportRemoteAsync(remote, null); return; }
         if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser)
         {
@@ -3279,4 +3289,14 @@ public partial class MainWindow : Window
     }
     static string PositionText(int value, int total) => value <= 0 ? "" : total > 0 ? $"{value} of {total}" : value.ToString(CultureInfo.InvariantCulture);
     static string EmptyZero(long value) => value == 0 ? "" : value.ToString(CultureInfo.InvariantCulture);
+}
+/// <summary>Sidebar row states the SidebarButton style draws: the library being browsed, and a library that will take what is being dragged over it.</summary>
+public static class SidebarItem
+{
+    public static readonly DependencyProperty IsCurrentProperty = DependencyProperty.RegisterAttached("IsCurrent", typeof(bool), typeof(SidebarItem), new PropertyMetadata(false));
+    public static readonly DependencyProperty IsDropTargetProperty = DependencyProperty.RegisterAttached("IsDropTarget", typeof(bool), typeof(SidebarItem), new PropertyMetadata(false));
+    public static bool GetIsCurrent(DependencyObject element) => (bool)element.GetValue(IsCurrentProperty);
+    public static void SetIsCurrent(DependencyObject element, bool value) => element.SetValue(IsCurrentProperty, value);
+    public static bool GetIsDropTarget(DependencyObject element) => (bool)element.GetValue(IsDropTargetProperty);
+    public static void SetIsDropTarget(DependencyObject element, bool value) => element.SetValue(IsDropTargetProperty, value);
 }
