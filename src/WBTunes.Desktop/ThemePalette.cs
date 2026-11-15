@@ -38,9 +38,11 @@ internal static class ThemePalette
         ("SurfaceBackground", "FFFFFF", "222225"),
         ("SurfaceAltBackground", "F7F7F9", "2A2A2E"),
         ("DialogBackground", "FBFBFC", "232326"),
-        // Menus and toasts: opaque stand-ins for acrylic, so opening a menu never waits on a blur.
-        ("MenuBackground", "FCFCFD", "2C2C30"),
+        // Menus and tooltips are glass, as in WBDAW: nearly opaque so text stays legible over anything, with a lit top
+        // edge (MenuGlint). No blur, so opening a menu never waits on the compositor. Toasts stay solid.
+        ("MenuBackground", "F0FCFCFD", "F02C2C30"),
         ("MenuBorder", "1A000000", "1FFFFFFF"),
+        ("MenuGlint", "FFFFFFFF", "14FFFFFF"),
         ("MenuHighlight", "12000000", "1CFFFFFF"),
         ("ToastBackground", "FFFFFF", "343439"),
         ("ToastBorder", "1F000000", "24FFFFFF"),
