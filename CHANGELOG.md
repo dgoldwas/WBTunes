@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.11.14.03 — 2026-11-14
+
+- WBTunes reopens where you left it, at the same size and on the same monitor, and maximized if it was. Before, it remembered only the size and opened wherever Windows put it.
+- The sidebar marks the library you're browsing, local or shared, and the local library lights up while you drag songs it can take over it.
+- In Song Info, tabbing or clicking into a field selects its text so typing replaces it, as in iTunes. A second click places the cursor.
+
 ## 2026.11.14.02 — 2026-11-14
 
 - Converting a batch of songs is about four times faster on a 12-core PC. WBTunes now converts one song per CPU core at the same time instead of two. Choose how many under Simultaneous conversions in Conversion settings.
