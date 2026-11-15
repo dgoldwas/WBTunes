@@ -1,9 +1,10 @@
 # Update log
 
-## 2026.11.15.07 — 2026-11-15
+## 2026.11.15.08 — 2026-11-15
 
 - The player takes three quarters of its row and search the last quarter.
-- A small button after the View menu hides and shows the sidebar, as View › Show sidebar does.
+- A small button in the sidebar's top-right corner, beside Library, hides the sidebar; while it's hidden, a button at the start of the player row brings it back. View › Show sidebar still works too.
+- The column browser fills its width again after the window or sidebar changes size. It had been left narrower and centred.
 
 ## 2026.11.15.05 — 2026-11-15
 

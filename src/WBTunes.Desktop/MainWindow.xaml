@@ -153,7 +153,6 @@
     <MenuItem Header="_Edit"><MenuItem Header="Preferences…" InputGestureText="Ctrl+," Click="Settings_Click"/><Separator/><MenuItem Header="Get Info…" InputGestureText="Ctrl+I" Click="Edit_Click"/><MenuItem Header="Clear filters" Click="ClearFilters_Click"/><Separator/><MenuItem x:Name="CheckForUpdatesMenu" Header="Check for Updates…" Click="CheckForUpdates_Click"/></MenuItem>
     <MenuItem Header="_View"><MenuItem x:Name="JumpMenu" Header="Jump to…" InputGestureText="Ctrl+K" Click="Jump_Click"/><Separator x:Name="JumpMenuSeparator"/><MenuItem Header="All audio" Click="AllAudio_Click"/><MenuItem x:Name="NowPlayingMenu" Header="Now Playing" InputGestureText="F11" IsEnabled="False" Click="NowPlaying_Click"/><Separator/><MenuItem x:Name="ColumnBrowserMenu" Header="Column browser" IsCheckable="True" IsChecked="True" Click="ColumnBrowserMenu_Click"/><MenuItem x:Name="AlbumArtworkMenu" Header="Album artwork in song list" IsCheckable="True" IsChecked="True" Click="AlbumArtworkMenu_Click" ToolTip="Show each album's cover beside its songs when the song list is sorted by album or album artist"/><MenuItem x:Name="SidebarMenu" Header="Show sidebar" IsCheckable="True" IsChecked="True" Click="SidebarMenu_Click"/><Separator/><MenuItem x:Name="DarkModeMenu" Header="Dark mode" IsCheckable="True" Click="DarkMode_Click"/></MenuItem>
    </Menu>
-   <Button x:Name="SidebarToggleButton" Style="{StaticResource IconButton}" Width="28" Height="26" Margin="6,0,0,0" FontSize="12" Foreground="{DynamicResource TextMuted}" Content="&#xE89F;" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True" Click="SidebarToggle_Click" ToolTip="Hide sidebar" AutomationProperties.Name="Hide sidebar"/>
   </StackPanel>
   <TextBlock Text="WBTunes" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMuted}" IsHitTestVisible="False"/>
  </Grid>
@@ -163,6 +162,7 @@
   <!-- Transport, capsule and volume take three quarters of the row; search takes the last quarter. -->
   <Grid x:Name="PlayerGroup" Grid.Column="0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="240"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
   <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+   <Button x:Name="ShowSidebarButton" Style="{StaticResource IconButton}" Width="28" Height="28" Margin="0,0,10,0" FontSize="12" Content="&#xE8A0;" Visibility="Collapsed" Click="SidebarToggle_Click" ToolTip="Show sidebar" AutomationProperties.Name="Show sidebar"/>
    <Button Style="{StaticResource TransportButton}" Content="&#xE892;" Click="PreviousTrack_Click" ToolTip="Previous track" AutomationProperties.Name="Previous track"/>
    <Button x:Name="PauseButton" Style="{StaticResource PrimaryTransportButton}" Content="&#xE768;" Click="Pause_Click" ToolTip="Play or pause (right-click to stop)" AutomationProperties.Name="Play or pause"><Button.ContextMenu><ContextMenu><MenuItem Header="Stop" Click="Stop_Click"/></ContextMenu></Button.ContextMenu></Button>
    <Button Style="{StaticResource TransportButton}" Content="&#xE893;" Click="NextTrack_Click" ToolTip="Next track" AutomationProperties.Name="Next track"/>
@@ -209,7 +209,7 @@
    <StackPanel DockPanel.Dock="Top">
     <Button x:Name="LibraryRootButton" Style="{StaticResource SidebarButton}" FontWeight="SemiBold" Click="AllAudio_Click" AllowDrop="True" DragEnter="Library_DragOver" DragOver="Library_DragOver" DragLeave="Library_DragLeave" Drop="Library_Drop" ToolTip="Show your whole library"/>
     <StackPanel x:Name="SharedLibrariesPanel"/>
-    <TextBlock Text="Library" Style="{StaticResource SectionHeading}" Margin="10,14,0,6"/>
+    <DockPanel Margin="10,10,4,4"><Button x:Name="SidebarToggleButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24" FontSize="12" Content="&#xE89F;" Click="SidebarToggle_Click" ToolTip="Hide sidebar" AutomationProperties.Name="Hide sidebar"/><TextBlock Text="Library" Style="{StaticResource SectionHeading}"/></DockPanel>
     <ListBox x:Name="LibraryNavigation" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource LibraryNavigationItemStyle}" SelectionChanged="LibraryNavigation_Changed">
      <ListBoxItem Tag="RecentlyAdded"><DockPanel><TextBlock Text="&#xE823;" FontFamily="{StaticResource IconFont}" FontSize="14" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}" FontWeight="Normal"/><TextBlock Text="Recently Added" VerticalAlignment="Center"/></DockPanel></ListBoxItem>
      <ListBoxItem Tag="Songs"><DockPanel><TextBlock Text="&#xEC4F;" FontFamily="{StaticResource IconFont}" FontSize="14" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}" FontWeight="Normal"/><TextBlock Text="Songs" VerticalAlignment="Center"/></DockPanel></ListBoxItem>
@@ -293,7 +293,7 @@
     </Grid>
     <!-- Column browser: one quiet block with hairline dividers instead of bordered boxes. -->
     <Border Grid.Row="1" Margin="16,0,16,6" Padding="6,8,6,2" CornerRadius="8" Background="{DynamicResource SubtleBackground}">
-     <ScrollViewer x:Name="FacetScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" SizeChanged="FacetScroller_SizeChanged"><Grid x:Name="FacetGrid"/></ScrollViewer>
+     <ScrollViewer x:Name="FacetScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" SizeChanged="FacetScroller_SizeChanged"><Grid x:Name="FacetGrid" HorizontalAlignment="Left"/></ScrollViewer>
     </Border>
     <GridSplitter x:Name="BrowserSplitter" Grid.Row="1" Height="6" Margin="16,0" HorizontalAlignment="Stretch" VerticalAlignment="Bottom" ResizeDirection="Rows" ResizeBehavior="CurrentAndNext" Background="Transparent" Cursor="SizeNS" Focusable="False" ToolTip="Drag to resize the column browser" DragCompleted="BrowserSplitter_DragCompleted"/>
     <Grid Grid.Row="2">

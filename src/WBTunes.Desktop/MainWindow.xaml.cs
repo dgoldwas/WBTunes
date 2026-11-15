@@ -862,7 +862,8 @@ public partial class MainWindow : Window
     {
         if (FacetGrid == null || FacetScroller == null || FacetGrid.ColumnDefinitions.Count == 0) return;
         var minimum = facetLists.Count * 170d + Math.Max(0, facetLists.Count - 1) * 5;
-        var available = FacetScroller.ViewportWidth > 0 ? FacetScroller.ViewportWidth : FacetScroller.ActualWidth;
+        // ViewportWidth still holds the old size while SizeChanged runs; the scroller has no padding or vertical bar, so its own width is the room.
+        var available = FacetScroller.ActualWidth;
         FacetGrid.Width = Math.Max(minimum, available);
     }
     void ColumnsMenu_Opened(object sender, RoutedEventArgs e)
@@ -2488,10 +2489,10 @@ public partial class MainWindow : Window
         SidebarSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarRoot.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarMenu.IsChecked = !collapsed;
-        SidebarToggleButton.Content = collapsed ? ShowPaneGlyph : HidePaneGlyph;
-        SidebarToggleButton.ToolTip = collapsed ? "Show sidebar" : "Hide sidebar";
-        System.Windows.Automation.AutomationProperties.SetName(SidebarToggleButton, collapsed ? "Show sidebar" : "Hide sidebar");
+        // Hiding is done from the sidebar's own corner; once it's hidden, a button at the start of the player row brings it back.
+        ShowSidebarButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
         ContentCard.Margin = collapsed ? new Thickness(8, 0, 8, 8) : new Thickness(0, 0, 8, 8);
+        PlayerRow.Margin = collapsed ? new Thickness(8, 0, 8, 0) : new Thickness(0, 0, 8, 0);
         if (save) SaveSettings();
     }
     void SidebarToggle_Click(object sender, RoutedEventArgs e) => SetSidebarCollapsed(!settings.SidebarCollapsed);
