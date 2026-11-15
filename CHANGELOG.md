@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.14.01 — 2026-11-14
+
+- Imported songs keep accented letters in their tags. A title such as "Cello Étude Suite" was read as "Cello Ã‰tude Suite". Songs imported with garbled tags keep them until they're removed and imported again.
+- You can edit the song that's playing. Tag, artwork and lyrics changes are written to its file, and renaming or moving it after an edit works too. Playback carries on from the same place, and a paused song stays paused. Before, the write failed because the file was in use.
+
 ## 2026.11.13.02 — 2026-11-13
 
 - Floating search shows the number of albums for each artist instead of the number of songs.

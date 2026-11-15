@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
 namespace WBTunes.Audio;
@@ -23,6 +24,9 @@ public static class MediaTools
     internal static Process Start(string tool, IEnumerable<string> arguments)
     {
         var info = new ProcessStartInfo(Resolve(tool)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        // ffmpeg/ffprobe always write UTF-8; without this, redirected output is decoded with the console codepage and accented tags turn into mojibake.
+        info.StandardOutputEncoding = Encoding.UTF8;
+        info.StandardErrorEncoding = Encoding.UTF8;
         foreach (var argument in arguments)
             info.ArgumentList.Add(argument);
         return Process.Start(info) ?? throw new IOException($"Could not start {tool}.");
@@ -62,7 +66,11 @@ public static class MediaTools
         try
         {
             if (!process.HasExited)
+            {
                 process.Kill(true);
+                // Termination is quick; waiting means the file it was reading is closed when this returns.
+                process.WaitForExit(2000);
+            }
         }
         catch (InvalidOperationException) { }
         catch (System.ComponentModel.Win32Exception) { }

@@ -149,7 +149,9 @@ public sealed class AudioPlayer : IDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && request != Volatile.Read(ref generation))
         {
-            return 0;
+            // A seek or tag write that took over this start carries on the same playback.
+            lock (gate)
+                return currentPlaybackId == playbackId ? playbackId : 0;
         }
         catch
         {
@@ -339,9 +341,78 @@ public sealed class AudioPlayer : IDisposable
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Runs <paramref name="change"/> (a tag write, rename or move) with <paramref name="path"/> closed if it is the playing file,
+    /// then reopens it where it left off, paused if it was paused. <paramref name="change"/> returns the file's new path when it moved it.
+    /// Blocks until the change is done, so call it off the UI thread.
+    /// </summary>
+    public void ReleaseSourceWhile(string path, Func<string?> change)
+    {
+        if (string.IsNullOrWhiteSpace(path)) { change(); return; }
+        var full = Path.GetFullPath(path);
+        Session? previous = null;
+        CancellationTokenSource? previousStart = null;
+        long request = 0, playbackId;
+        TimeSpan position = TimeSpan.Zero, listenedBefore = TimeSpan.Zero;
+        var earlier = Task.CompletedTask;
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool open;
+        lock (gate)
+        {
+            playbackId = currentPlaybackId;
+            open = playbackId != 0 && string.Equals(source, full, StringComparison.OrdinalIgnoreCase) && (active != null || pendingStart != null);
+            if (open)
+            {
+                previous = active; previousStart = pendingStart; pendingStart = null;
+                position = previous == null ? pendingPosition : previous.Offset + Heard(previous);
+                listenedBefore = previous == null ? seekListened : previous.ListenedBefore + Heard(previous);
+                seekListened = listenedBefore; pendingPosition = position; active = null; request = ++generation;
+                // A seek made during the change waits for it, as it would for a previous seek's cleanup.
+                earlier = seekCleanup; seekCleanup = released.Task;
+            }
+        }
+        if (!open)
+        {
+            // Nothing has the file open; a finished track only needs to follow a move.
+            Follow(change(), full, playbackId);
+            return;
+        }
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        try
+        {
+            // Cancelled here rather than in the background, so a starting decoder has exited before the file is touched.
+            try { previousStart?.Cancel(); } catch (ObjectDisposedException) { }
+            earlier.Wait();
+            previous?.Dispose();
+            Follow(change(), full, playbackId);
+        }
+        finally
+        {
+            released.SetResult();
+            CancellationTokenSource? startCancellation = null;
+            lock (gate)
+                if (request == generation && !disposed)
+                {
+                    startCancellation = new CancellationTokenSource();
+                    pendingStart = startCancellation; path = source ?? full;
+                }
+            // A seek, Stop or new track during the change has already replaced this playback.
+            if (startCancellation != null)
+                _ = Task.Run(() => SeekAsync(path, position, request, playbackId, listenedBefore, startCancellation, Task.CompletedTask));
+        }
+    }
+
+    private void Follow(string? moved, string full, long playbackId)
+    {
+        if (moved == null) return;
+        lock (gate)
+            if (currentPlaybackId == playbackId && string.Equals(source, full, StringComparison.OrdinalIgnoreCase))
+                source = Path.GetFullPath(moved);
+    }
+
     private async Task SeekAsync(string path, TimeSpan position, long request, long playbackId, TimeSpan listenedBefore, CancellationTokenSource startCancellation, Task cleanup)
     {
-        try { await cleanup.ConfigureAwait(false); await StartAsync(path, position, request, playbackId, listenedBefore, startCancellation.Token).ConfigureAwait(false); }
+        try { await cleanup.ConfigureAwait(false); lock (gate) if (request == generation && source != null) path = source; await StartAsync(path, position, request, playbackId, listenedBefore, startCancellation.Token).ConfigureAwait(false); }
         catch (Exception error)
         {
             lock (gate)

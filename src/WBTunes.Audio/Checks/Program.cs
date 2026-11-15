@@ -31,6 +31,12 @@ try
     var customizedMetadata=await AudioMetadata.ReadAsync(customized);
     Check(customizedMetadata.SampleRate==48000 && customizedMetadata.Channels==2 && customizedMetadata.BitRateKbps==128,"MP3 obeys explicit bitrate, sample rate and channel count");
     Check(customizedMetadata.Title=="Library title override" && customizedMetadata.AlbumArtist=="Library album artist","Conversion writes library metadata overrides");
+    var accented = Path.Combine(root, "12 Cello Étude Suite.flac");
+    var accentedInfo = new ProcessStartInfo(MediaTools.Resolve("ffmpeg")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+    foreach (var arg in new[] { "-v", "error", "-i", source, "-metadata", "title=Cello Étude Suite", "-metadata", "artist=Dvořák", accented }) accentedInfo.ArgumentList.Add(arg);
+    using (var process = Process.Start(accentedInfo)!) { await process.StandardError.ReadToEndAsync(); await process.WaitForExitAsync(); }
+    var accentedMeta = await AudioMetadata.ReadAsync(accented);
+    Check(accentedMeta.Title == "Cello Étude Suite" && accentedMeta.Artist == "Dvořák", "Accented tags are read as UTF-8");
     var vbrOutput = await conversion.ConvertAsync(source, Path.Combine(root, "vbr"), "aac", new ConversionOptions { RateMode = "vbr", BitRateKbps = 192, Channels = 2 });
     var vbrMeta = await AudioMetadata.ReadAsync(vbrOutput);
     Check(Path.GetExtension(vbrOutput) == ".m4a" && vbrMeta.Channels == 2 && vbrMeta.DurationMs > 0, "AAC VBR preset creates playable stereo M4A");
@@ -107,6 +113,28 @@ try
         player.Stop();
         await Task.Delay(1600);
         Check(endingCount == 1,"Manual stop never reports a completed play");
+
+        var playing = Path.Combine(root, "playing.flac"); var renamed = Path.Combine(root, "playing renamed.flac");
+        var longInfo = new ProcessStartInfo(MediaTools.Resolve("ffmpeg")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-metadata", "title=Before", playing }) longInfo.ArgumentList.Add(arg);
+        using (var process = Process.Start(longInfo)!) { await process.StandardError.ReadToEndAsync(); await process.WaitForExitAsync(); }
+        Exception? failure = null; player.PlaybackFailed += (_, error) => failure = error;
+        AudioTagMetadata Titled(string title) => new(title, "", "", "", "", "", "", 0, 0, 0, "", false, "", "", "", "", "");
+        await player.PlayAsync(playing);
+        await Task.Delay(1500);
+        var before = player.Position;
+        await Task.Run(() => player.ReleaseSourceWhile(playing, () => { AudioTagWriter.WriteMetadata(playing, Titled(new string('L', 4000)), new HashSet<string> { "Title" }); File.Move(playing, renamed); return renamed; }));
+        await Task.Delay(400);
+        Check(failure == null && player.IsPlaying && player.Position >= before, "Retagging and renaming the playing file keeps playing from the same place");
+        Check((await AudioMetadata.ReadAsync(renamed)).Title.Length == 4000, "Playing file's tags are rewritten");
+        player.Pause(); var paused = player.Position;
+        await Task.Run(() => player.ReleaseSourceWhile(renamed, () => { AudioTagWriter.WriteMetadata(renamed, Titled("After"), new HashSet<string> { "Title" }); return null; }));
+        await Task.Delay(400);
+        Check(failure == null && !player.IsPlaying && player.WantsPlayback == false && Math.Abs((player.Position - paused).TotalMilliseconds) < 50, "Retagging a paused file stays paused in place");
+        player.Resume(); await Task.Delay(300);
+        Check(player.IsPlaying && player.Position > paused, "Playback resumes after a paused retag");
+        player.Stop();
+        await Task.Delay(500); // Stop closes the decoder in the background.
     }
     Console.WriteLine($"{checks} audio checks passed.");
 }
