@@ -1,5 +1,21 @@
 # Update log
 
+## 2026.11.15.01 — 2026-11-15
+
+- A new look, Glass. The window draws its own title bar with File, Edit and View in it, and on Windows 11 the Mica backdrop shows behind the title bar, player and sidebar. Songs and albums sit on one solid card, so lists keep sharp text and scroll as quickly as before.
+- The player has a row of its own: previous, play and next, then one capsule with the cover, times, title, shuffle, repeat and Now Playing, and a thin seek line along its bottom. Volume and search sit to the right; search shows Ctrl K when floating search is on. In a narrow window the times go and volume and search fold down to their icons. Right-click Play for Stop.
+- Choose a tint colour in Preferences › Appearance: Butter, Graphite, Sky, Mint, Rose, Violet or Coral. It colours Play, the progress line, the playing song and focus rings, and with Tint selected songs on, the selection too. The theme (light or dark) is there as well, and both preview as you choose.
+- The view's header names it, says what a playlist holds, and shows each filter in force (the search and every column browser choice) as a chip you can clear with its ×. Play, Shuffle and Edit details sit beside it. Shuffle plays everything in the list in random order.
+- Song lists drop the stripes and gridlines; hover and selection carry the rows. A run of selected songs reads as one rounded shape, the playing song gets a speaker in front of its title, and the footer sums up a selection of more than one song.
+- The column browser is one quiet block with hairlines between its columns. Its options moved to the … menu, and its own button sits beside Choose columns.
+- Menus, tooltips and dropdowns are rounded and opaque; destructive commands such as Remove from library… are red.
+- Alerts and questions are cards in the app's own style instead of the grey Windows box. Removing songs asks Cancel, Keep files or Move to Recycle Bin.
+- Status messages and finished-job reports appear as toasts at the bottom right; jobs show their progress and Cancel in a toast too.
+- The Albums grid has flat cards with rounded covers, and its Sort and Show choices sit in the header beside a List / Grid switch.
+- Now Playing follows the light or dark theme, takes its tint from the cover at a lightness that stays readable, and shows the queue in a panel with where you are in it. Its backdrop no longer drifts, so the window stops redrawing while the stage is open.
+- Dragging songs shows a small chip with the count, the playlist under the pointer gets a tinted ring, and reordering shows an accent line where the songs will land.
+- Faster: switching between Songs, Albums and Discover no longer restyles the whole window, and selecting songs no longer reads the whole selection unless more than one is selected.
+
 ## 2026.11.14.03 — 2026-11-14
 
 - WBTunes reopens where you left it, at the same size and on the same monitor, and maximized if it was. Before, it remembered only the size and opened wherever Windows put it.

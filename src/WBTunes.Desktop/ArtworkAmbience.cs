@@ -10,13 +10,20 @@ public sealed record ArtworkAmbienceResult(BitmapSource? Backdrop, Color Accent)
 public static class ArtworkAmbience
 {
     public static readonly Color NeutralAccent = Color.FromRgb(0xE6, 0xE6, 0xE6);
+    static readonly Color NeutralLightAccent = Color.FromRgb(0x3A, 0x3A, 0x40);
     const int SampleWidth = 64, BlurPasses = 3, BlurRadius = 5, HueBins = 36;
-    const double BackdropMaxLuma = .3;
+    const double BackdropMaxLuma = .3, LightBackdropMinLuma = .8;
+    public static Color Neutral(bool light) => light ? NeutralLightAccent : NeutralAccent;
+    /// <summary>Whether dark text reads best on this colour.</summary>
+    public static bool IsLight(Color c) => (.2126 * c.R + .7152 * c.G + .0722 * c.B) / 255 > .55;
 
-    /// <summary>Safe to call off the UI thread. Unreadable or missing artwork gives no backdrop and a neutral accent.</summary>
-    public static ArtworkAmbienceResult Analyze(byte[]? artwork)
+    public static ArtworkAmbienceResult Analyze(byte[]? artwork) => Analyze(artwork, light: false);
+
+    /// <summary>Safe to call off the UI thread. Unreadable or missing artwork gives no backdrop and a neutral accent. The cover gives
+    /// only the hue: the light stage gets a pale backdrop and a deep accent, the dark one a dim backdrop and a bright accent.</summary>
+    public static ArtworkAmbienceResult Analyze(byte[]? artwork, bool light)
     {
-        if (artwork == null || artwork.Length == 0) return new(null, NeutralAccent);
+        if (artwork == null || artwork.Length == 0) return new(null, Neutral(light));
         try
         {
             var bitmap = new BitmapImage();
@@ -26,16 +33,16 @@ public static class ArtworkAmbience
             int width = converted.PixelWidth, height = converted.PixelHeight, stride = width * 4;
             var pixels = new byte[stride * height];
             converted.CopyPixels(pixels, stride, 0);
-            var accent = ChooseAccent(pixels);
-            var backdrop = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, BuildBackdrop(pixels, width, height), stride);
+            var accent = ChooseAccent(pixels, light);
+            var backdrop = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, BuildBackdrop(pixels, width, height, light), stride);
             backdrop.Freeze();
             return new(backdrop, accent);
         }
-        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or InvalidOperationException) { return new(null, NeutralAccent); }
+        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or InvalidOperationException) { return new(null, Neutral(light)); }
     }
 
-    /// <summary>The most prominent vivid hue, lifted so it reads on a dark stage. Greyscale covers stay neutral.</summary>
-    static Color ChooseAccent(byte[] bgra)
+    /// <summary>The most prominent vivid hue, at a lightness that reads on the stage. Greyscale covers stay neutral.</summary>
+    static Color ChooseAccent(byte[] bgra, bool light)
     {
         var weights = new double[HueBins]; var hueX = new double[HueBins]; var hueY = new double[HueBins]; var saturations = new double[HueBins];
         var total = 0d;
@@ -49,15 +56,15 @@ public static class ArtworkAmbience
             weights[bin] += weight; saturations[bin] += saturation * weight; total += weight;
             hueX[bin] += Math.Cos(hue * Math.PI / 180) * weight; hueY[bin] += Math.Sin(hue * Math.PI / 180) * weight;
         }
-        if (total / (bgra.Length / 4d) < .003) return NeutralAccent;
+        if (total / (bgra.Length / 4d) < .003) return Neutral(light);
         var best = 0;
         for (var bin = 1; bin < HueBins; bin++) if (weights[bin] > weights[best]) best = bin;
         var chosenHue = Math.Atan2(hueY[best], hueX[best]) * 180 / Math.PI;
-        var chosenSaturation = Math.Clamp(saturations[best] / weights[best], .5, .9);
-        return FromHsl((chosenHue + 360) % 360, chosenSaturation, .7);
+        var chosenSaturation = Math.Clamp(saturations[best] / weights[best], .5, light ? .65 : .7);
+        return FromHsl((chosenHue + 360) % 360, chosenSaturation, light ? .32 : .76);
     }
 
-    static byte[] BuildBackdrop(byte[] source, int width, int height)
+    static byte[] BuildBackdrop(byte[] source, int width, int height, bool light)
     {
         var channels = new double[3][];
         for (var channel = 0; channel < 3; channel++)
@@ -74,6 +81,14 @@ public static class ArtworkAmbience
             var luma = (.2126 * r + .7152 * g + .0722 * b) / 255;
             // Push colour further from grey, then cap brightness so a pale cover still gives a dark stage.
             r = luma * 255 + (r - luma * 255) * 1.35; g = luma * 255 + (g - luma * 255) * 1.35; b = luma * 255 + (b - luma * 255) * 1.35;
+            if (light)
+            {
+                // A pale wash of the cover's colours: mixed toward white until it is at least as light as the stage needs.
+                const double mix = LightBackdropMinLuma - .02;
+                r += (255 - r) * mix; g += (255 - g) * mix; b += (255 - b) * mix;
+                output[i * 4] = (byte)Math.Clamp(b, 0, 255); output[i * 4 + 1] = (byte)Math.Clamp(g, 0, 255); output[i * 4 + 2] = (byte)Math.Clamp(r, 0, 255); output[i * 4 + 3] = 255;
+                continue;
+            }
             var scale = luma > BackdropMaxLuma ? BackdropMaxLuma / luma : 1;
             output[i * 4] = (byte)Math.Clamp(b * scale, 0, 255); output[i * 4 + 1] = (byte)Math.Clamp(g * scale, 0, 255); output[i * 4 + 2] = (byte)Math.Clamp(r * scale, 0, 255); output[i * 4 + 3] = 255;
         }

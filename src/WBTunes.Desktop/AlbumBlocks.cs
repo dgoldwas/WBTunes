@@ -24,12 +24,12 @@ public sealed class AlbumBlock : INotifyPropertyChanged
         CoverSize = CoverSizeFor(rowsShown);
     }
     // Heading height, row height, and the cover's gaps above and below, matching the album block template.
-    const double HeadingHeight = 38, RowHeight = 27, CoverTop = 14, CoverBottom = 8, BlockBottom = 6;
+    const double HeadingHeight = 42, RowHeight = 30, CoverTop = 12, CoverBottom = 8, BlockBottom = 6;
     /// <summary>Many albums in a library are singles, so a cover shrinks to the height of a short album instead of padding it out.</summary>
     internal static double CoverSizeFor(int rows) => Math.Clamp(HeadingHeight + rows * RowHeight + BlockBottom - CoverTop - CoverBottom, 44, AlbumArtLoader.CoverSize);
     public double CoverSize { get; }
     public double BlockMinHeight => CoverTop + CoverSize + CoverBottom;
-    public Thickness CoverMargin => new(116 - CoverSize, CoverTop, 0, 0);
+    public Thickness CoverMargin => new(128 - CoverSize, CoverTop, 0, 0);
     public Rect CoverClip => new(0, 0, CoverSize, CoverSize);
     /// <summary>Shuffling one song does nothing, so short albums offer only Play.</summary>
     public bool CanShuffle => CoverSize >= 70;
@@ -112,7 +112,7 @@ internal sealed class AlbumArtLoader
         this.dispatcher = dispatcher; this.displayScale = displayScale; this.lifetime = lifetime;
     }
     /// <summary>The size covers are shown at in the song list, in device-independent pixels.</summary>
-    public const double CoverSize = 104;
+    public const double CoverSize = 112;
     /// <summary>Forgets every cover, for when artwork has been edited.</summary>
     public void Clear() { cache.Clear(); recent.Clear(); generation++; }
 

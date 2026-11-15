@@ -31,8 +31,8 @@ public partial class MainWindow : Window
     static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     static FrameworkElement SidebarLabel(string glyph, string text)
     {
-        var icon = new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 13, Width = 24, VerticalAlignment = VerticalAlignment.Center };
-        icon.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+        var icon = new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 14, Width = 25, FontWeight = FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
+        icon.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
         var label = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var panel = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(icon, Dock.Left); panel.Children.Add(icon); panel.Children.Add(label);
@@ -46,7 +46,8 @@ public partial class MainWindow : Window
     void UpdateSearchPlaceholder()
     {
         var field = SearchField.SelectedItem as ComboBoxItem;
-        SearchPlaceholder.Text = field == null || (string?)field.Tag == "All" ? "Search" : $"Search {field.Content.ToString()!.ToLowerInvariant()}";
+        var scope = playlistId.HasValue ? "this playlist" : settings.VisualLibraryView && !RemoteView ? "albums" : mediaView == MediaCategories.Audiobook ? "audiobooks" : mediaView == MediaCategories.VoiceMemo ? "voice memos" : "songs";
+        SearchPlaceholder.Text = field == null || (string?)field.Tag == "All" ? $"Search {scope}" : $"Search {field.Content.ToString()!.ToLowerInvariant()}";
         SearchField.ToolTip = $"Searching: {field?.Content ?? "All fields"}";
     }
     readonly LibraryStore store;
@@ -116,14 +117,35 @@ public partial class MainWindow : Window
     string trackPageText = "";
     HashSet<long>? reselectPlaylistPositions;
     AlbumArtLoader albumArt = null!; long? markedPlayingTrack;
+    /// <summary>A toast that stays until dismissed, for results and problems worth reading.</summary>
     void ShowNotice(string message, bool warning = false)
     {
         Notice.Text = message;
-        NoticeBox.BorderBrush = (Brush)FindResource(warning ? "BorderHover" : "Border");
-        NoticeBox.Background = (Brush)FindResource(warning ? "HoverBackground" : "SubtleBackground");
+        NoticeIcon.Text = warning ? "" : "";
+        NoticeIcon.SetResourceReference(TextBlock.ForegroundProperty, warning ? "DangerText" : "TextSecondary");
         NoticeBox.Visibility = Visibility.Visible;
+        // The same news shouldn't show twice.
+        if (StatusToast.Visibility == Visibility.Visible && StatusText.Text == message) StatusToast.Visibility = Visibility.Collapsed;
     }
     void DismissNotice_Click(object sender, RoutedEventArgs e) => NoticeBox.Visibility = Visibility.Collapsed;
+    /// <summary>Short news that needs no answer, such as "Added 4 tracks to Bond": a toast that goes away by itself.
+    /// While a job runs its own toast shows progress, so these wait; "Ready" just clears the toast.</summary>
+    sealed class StatusLine(MainWindow owner)
+    {
+        string text = "Ready";
+        public string Text { get => text; set { text = value ?? ""; owner.ShowStatus(text); } }
+    }
+    readonly StatusLine Status;
+    readonly DispatcherTimer statusTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    void ShowStatus(string text)
+    {
+        if (StatusToast == null) return;
+        statusTimer.Stop();
+        if (text.Length == 0 || text == "Ready" || busy || closing || NoticeBox.Visibility == Visibility.Visible && Notice.Text == text) { StatusToast.Visibility = Visibility.Collapsed; return; }
+        StatusText.Text = text; StatusToast.Visibility = Visibility.Visible;
+        statusTimer.Start();
+    }
+    void DismissStatus_Click(object sender, RoutedEventArgs e) { statusTimer.Stop(); StatusToast.Visibility = Visibility.Collapsed; }
     const int PageSize = 500;
     const string CompilationFacetValue = "\u0001WBTunesCompilations";
     string SettingsPath => Path.Combine(App.DataDirectory, "settings.json");
@@ -141,20 +163,24 @@ public partial class MainWindow : Window
             settings.VisualLayoutVersion = 1;
         }
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) settings.MediaRoot = Path.Combine(App.DataDirectory, "Media");
-        ThemePalette.Apply(settings.DarkMode);
+        Status = new StatusLine(this);
+        ThemePalette.Apply(settings.DarkMode, settings.Tint, settings.TintSelection);
         InitializeComponent();
+        statusTimer.Tick += (_, _) => { statusTimer.Stop(); StatusToast.Visibility = Visibility.Collapsed; };
+        InitializeGlassChrome();
         foreach (var column in TracksGrid.Columns)
         {
             column.IsReadOnly = !InlineEditFields.Contains(column.SortMemberPath);
             if (!column.IsReadOnly && column is DataGridTextColumn text) text.EditingElementStyle = (Style)FindResource("InlineTrackEditor");
         }
-        SourceInitialized += (_, _) => { UpdateTitleBarTheme(); placementRestored = WindowPlacement.Apply(this, settings.WindowPlacement); };
+        SourceInitialized += (_, _) => { UpdateTitleBarTheme(); EnableGlassBackdrop(); placementRestored = WindowPlacement.Apply(this, settings.WindowPlacement); };
         albumArt = new AlbumArtLoader(Dispatcher, () => VisualTreeHelper.GetDpi(TracksGrid).DpiScaleX, lifetime.Token);
         AlbumArtworkMenu.IsChecked = settings.AlbumArtworkInSongList;
         DarkModeMenu.IsChecked = settings.DarkMode;
         SidebarColumn.Width = new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
         JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
+        SearchShortcutHint.Tag = settings.FloatingSearch ? "On" : "Off";
         LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName);
         ViewTitle.Text = settings.LibraryName; MarkCurrentLibrary();
         // The informational version keeps the zero-padded YYYY.MM.DD.## form; Assembly.Version would show 2026.11.3.1.
@@ -196,7 +222,7 @@ public partial class MainWindow : Window
                 failedQueueTracks.Add(playbackTrack.TrackId);
                 Status.Text = $"Playback failed for {Path.GetFileName(e.SourcePath)}; skipping to the next track. {e.Exception.Message}";
                 if (failedQueueTracks.Count < queue.Select(item => item.TrackId).Distinct().Count()) await AdvanceAsync(1);
-                else { NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; SetPlayerArtwork(null); CloseNowPlaying(); await RefreshAsync(); }
+                else { NowTitle.Text = "Queue finished"; NowArtist.Text = ""; SetPlayerArtwork(null); CloseNowPlaying(); await RefreshAsync(); }
             }
             else { Status.Text = $"Playback failed: {e.Exception.Message}"; ShowNotice($"Playback error: {e.Exception.Message}", warning: true); }
         });
@@ -216,9 +242,13 @@ public partial class MainWindow : Window
         StartUpdateChecks();
         var centeredText = new Style(typeof(TextBlock));
         centeredText.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
-        centeredText.Setters.Add(new Setter(TextBlock.MarginProperty, new Thickness(8, 0, 8, 0)));
         centeredText.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
-        foreach (var column in TracksGrid.Columns.OfType<DataGridTextColumn>()) column.ElementStyle = centeredText;
+        // Titles read brighter than the details beside them.
+        var titleText = new Style(typeof(TextBlock), centeredText);
+        titleText.Setters.Add(new Setter(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextPrimary")));
+        var orderText = new Style(typeof(TextBlock), centeredText);
+        orderText.Setters.Add(new Setter(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextMuted")));
+        foreach (var column in TracksGrid.Columns.OfType<DataGridTextColumn>()) column.ElementStyle = column.SortMemberPath switch { "Title" => titleText, "PlaylistOrder" => orderText, _ => centeredText };
         UpdateSidebarArtworkSize();
         // Settings saved before window placement was remembered only have a size.
         if (!placementRestored && settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth)
@@ -434,14 +464,21 @@ public partial class MainWindow : Window
             ApplyGrouping();
             UpdatePlayingMarkers(force: true);
             if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
-            viewSummary = $"{total:N0} {(total == 1 ? "track" : "tracks")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)}";
+            viewSummary = $"{total:N0} {(total == 1 ? "song" : "songs")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)}";
             UpdateSummary();
-            trackPageText = total == 0 ? "0 tracks" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
+            trackPageText = total == 0 ? "" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             UpdatePageFooter();
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
+            // A playlist says what it is and what it holds under its name; a shared library says it can't be changed.
+            var subtitle = RemoteView ? "Shared library · read-only. Drag songs to your library or a playlist to copy them."
+                : p == null ? "" : $"{(p.IsSmart ? "Smart playlist" : "Playlist")} · {total:N0} {(total == 1 ? "song" : "songs")} · {FormatLibraryDuration(data.summary.DurationMs)}";
+            ViewSubtitle.Text = subtitle; ViewSubtitle.Visibility = subtitle.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            UpdateFilterChips();
             RefreshSelectionButton.Visibility = !RemoteView && p?.HasRandomLimit == true ? Visibility.Visible : Visibility.Collapsed;
             RemoveOccurrencesMenuItem.Visibility = MoveOccurrenceUpMenuItem.Visibility = MoveOccurrenceDownMenuItem.Visibility = !RemoteView && p is { IsFolder: false, IsSmart: false } ? Visibility.Visible : Visibility.Collapsed;
-            Notice.Text = RemoteView ? "Shared library is read-only. Drag tracks to your local library or a local playlist to copy them." : p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson) ? "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported." : total == 0 ? "Import your iTunes XML or add audio files to begin. Your existing audio files stay in place." : p is { IsSmart: false, IsFolder: false } ? "Click Playlist Order to sort, then drag tracks to rearrange this playlist. Click any header to sort." : "Click a column to sort; Shift-click adds another sort column. Drag selected tracks onto a playlist.";
+            if (p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson)) ViewSubtitle.ToolTip = "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported.";
+            else ViewSubtitle.ToolTip = p is { IsSmart: false, IsFolder: false } ? "Sort by # (playlist order), then drag songs to rearrange this playlist." : null;
+            if (total == 0 && p == null && !RemoteView && searchEmptyLibraryHint) { searchEmptyLibraryHint = false; ShowNotice("Import your iTunes XML or add audio files from the File menu to begin. Your existing audio files stay in place."); }
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
         }
@@ -484,7 +521,7 @@ public partial class MainWindow : Window
     int artworkRequest;
     async void Tracks_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        UpdateSummary(); var request = ++artworkRequest; var track = Selection().FirstOrDefault();
+        UpdateSummary(); QueueRowShapes(); var request = ++artworkRequest; var track = TracksGrid.SelectedItem is TrackRow { Track: var first } ? first : null;
         SelectedArtwork.Source = null; SelectedArtworkPanel.Visibility = Visibility.Collapsed;
         if (track == null) return;
         try
@@ -496,14 +533,49 @@ public partial class MainWindow : Window
         }
         catch { if (request == artworkRequest) SelectedArtwork.Source = null; }
     }
+    bool searchEmptyLibraryHint = true;
+    /// <summary>The footer says what the view holds; while more than one song is selected it sums up the selection instead.</summary>
     void UpdateSummary()
     {
-        var selected = Selection();
-        if (selected.Count == 0) { Summary.Text = viewSummary; return; }
+        var selected = TracksGrid.SelectedItems.Count > 1 ? Selection() : (IReadOnlyCollection<Track>)Array.Empty<Track>();
+        if (selected.Count <= 1) { SummaryStrong.Text = ""; Summary.Text = viewSummary; return; }
         var count = selected.Count;
-        var bytes = selected.Sum(track => Math.Max(0, track.FileSizeBytes));
-        var duration = selected.Sum(track => Math.Max(0, track.DurationMs));
-        Summary.Text = $"{count:N0} selected {(count == 1 ? "track" : "tracks")} · {FormatBytes(bytes)} · {FormatLibraryDuration(duration)}";
+        long bytes = 0, duration = 0;
+        foreach (var track in selected) { bytes += Math.Max(0, track.FileSizeBytes); duration += Math.Max(0, track.DurationMs); }
+        SummaryStrong.Text = $"{count:N0} selected";
+        Summary.Text = $"   {FormatLibraryDuration(duration)} · {FormatBytes(bytes)}";
+    }
+    /// <summary>One chip per filter in force (the search and each column browser field), each with a button that clears just that filter.</summary>
+    void UpdateFilterChips()
+    {
+        FilterChips.Children.Clear();
+        var search = SearchBox.Text.Trim();
+        if (search.Length > 0)
+        {
+            var field = SearchField.SelectedItem is ComboBoxItem { Tag: string tag } item && tag != "All" ? item.Content?.ToString() ?? "Search" : "Search";
+            AddChip($"{field}: {search}", "Clear search", () => { SearchBox.Text = ""; });
+        }
+        foreach (var (field, list) in facetLists)
+        {
+            var chosen = list.SelectedItems.OfType<FacetChoice>().Where(choice => !choice.IsAll).ToArray();
+            if (chosen.Length == 0) continue;
+            var label = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : FacetOptions.First(option => option.Field == field).Label;
+            var text = $"{label}: {chosen[0].Label}" + (chosen.Length > 1 ? $" +{chosen.Length - 1:N0}" : "");
+            var target = list;
+            AddChip(text, $"Clear {label.ToLowerInvariant()} filter", () => { target.SelectedItems.Clear(); if (target.Items.Count > 0) target.SelectedIndex = 0; });
+        }
+    }
+    void AddChip(string text, string clearName, Action clear)
+    {
+        var chip = new Border { Style = (Style)FindResource("FilterChip"), ToolTip = text };
+        var row = new DockPanel();
+        var close = new Button { Style = (Style)FindResource("ChipCloseButton"), Margin = new Thickness(6, 0, 0, 0), ToolTip = clearName };
+        System.Windows.Automation.AutomationProperties.SetName(close, clearName);
+        close.Click += (_, _) => clear();
+        DockPanel.SetDock(close, Dock.Right); row.Children.Add(close);
+        row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis });
+        chip.Child = row;
+        FilterChips.Children.Add(chip);
     }
     string SelectedGroupField() => (GroupBy.SelectedItem as ComboBoxItem) is { } item ? (string?)item.Tag ?? item.Content?.ToString() ?? "None" : "None";
     async Task ReloadPlaylistsAsync()
@@ -723,19 +795,19 @@ public partial class MainWindow : Window
             var label = FacetOptions.First(x => x.Field == field).Label;
             var savedWidth = settings.FacetWidths.GetValueOrDefault(field);
             FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(savedWidth > 0 ? savedWidth : 1, GridUnitType.Star), MinWidth = 170 });
-            var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label) }; list.SelectionChanged += Facet_Changed;
+            var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label), ItemContainerStyle = FacetItemStyle };
+            VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
+            list.SelectionChanged += Facet_Changed;
             if (field == "Album") list.PreviewKeyDown += AlbumFacet_KeyDown;
             list.PreviewMouseLeftButtonDown += Facet_Pressed; list.PreviewMouseLeftButtonUp += Facet_Released; list.PreviewMouseMove += Facet_Move;
-            var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Margin = new Thickness(0, 0, 6, 0), Content = list };
+            var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Content = list };
             Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list;
             if (i < fields.Count - 1)
             {
+                // A hairline between columns that is also the handle for resizing them.
                 FacetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(9), MinWidth = 9, MaxWidth = 9 });
-                var splitter = new GridSplitter { Width = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ShowsPreview = false, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "Drag to resize browser columns" };
-                splitter.MouseEnter += (_, _) => splitter.SetResourceReference(Control.BackgroundProperty, "BorderHover");
-                splitter.MouseLeave += (_, _) => splitter.SetResourceReference(Control.BackgroundProperty, "WindowBackground");
+                var splitter = new GridSplitter { Width = 9, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, ShowsPreview = false, Focusable = false, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "Drag to resize browser columns", Template = FacetDividerTemplate };
                 Grid.SetColumn(splitter, i * 2 + 1); FacetGrid.Children.Add(splitter);
-                splitter.SetResourceReference(Control.BackgroundProperty, "WindowBackground");
                 splitter.DragCompleted += (_, _) =>
                 {
                     for (var j = 0; j < fields.Count; j++) settings.FacetWidths[fields[j]] = FacetGrid.ColumnDefinitions[j * 2].ActualWidth;
@@ -745,12 +817,39 @@ public partial class MainWindow : Window
         }
         LayoutFacets();
     }
+    /// <summary>A value in the column browser: 24px tall, bold while chosen.</summary>
+    static Style? facetItemStyle;
+    static Style FacetItemStyle => facetItemStyle ??= CreateFacetItemStyle();
+    static Style CreateFacetItemStyle()
+    {
+        var style = new Style(typeof(ListBoxItem), (Style)Application.Current.FindResource(typeof(ListBoxItem)));
+        style.Setters.Add(new Setter(MinHeightProperty, 24d));
+        var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+        selected.Setters.Add(new Setter(FontWeightProperty, FontWeights.SemiBold));
+        style.Triggers.Add(selected);
+        style.Seal();
+        return style;
+    }
+    static ControlTemplate? facetDividerTemplate;
+    static ControlTemplate FacetDividerTemplate => facetDividerTemplate ??= CreateFacetDividerTemplate();
+    static ControlTemplate CreateFacetDividerTemplate()
+    {
+        var root = new FrameworkElementFactory(typeof(Border));
+        root.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var line = new FrameworkElementFactory(typeof(Border));
+        line.SetValue(WidthProperty, 1d); line.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center); line.SetValue(MarginProperty, new Thickness(0, 2, 0, 6));
+        line.SetResourceReference(Border.BackgroundProperty, "Divider");
+        root.AppendChild(line);
+        var template = new ControlTemplate(typeof(GridSplitter)) { VisualTree = root };
+        template.Seal();
+        return template;
+    }
     void FacetScroller_SizeChanged(object sender, SizeChangedEventArgs e) => LayoutFacets();
     void LayoutFacets()
     {
         if (FacetGrid == null || FacetScroller == null || FacetGrid.ColumnDefinitions.Count == 0) return;
         var minimum = facetLists.Count * 170d + Math.Max(0, facetLists.Count - 1) * 5;
-        var available = Math.Max(FacetScroller.ViewportWidth, FacetScroller.ActualWidth);
+        var available = FacetScroller.ViewportWidth > 0 ? FacetScroller.ViewportWidth : FacetScroller.ActualWidth;
         FacetGrid.Width = Math.Max(minimum, available);
     }
     void ColumnsMenu_Opened(object sender, RoutedEventArgs e)
@@ -809,6 +908,8 @@ public partial class MainWindow : Window
             return;
         var blocks = AlbumBlocksActive;
         ArtworkGutterColumn.Visibility = blocks ? Visibility.Visible : Visibility.Collapsed;
+        // Hover and selection fills start after the covers' column, so a cover sits on the plain card.
+        RowShape.SetInset(TracksGrid, blocks ? new Thickness(ArtworkGutterColumn.Width.Value, 0, 0, 0) : new Thickness(0));
         if (blocks && ArtworkGutterColumn.DisplayIndex != 0) ArtworkGutterColumn.DisplayIndex = 0;
         var v = CollectionViewSource.GetDefaultView(TracksGrid.ItemsSource);
         v.GroupDescriptions.Clear();
@@ -1688,8 +1789,9 @@ public partial class MainWindow : Window
         if (playlistId.HasValue && selected.All(t => t.PlaylistPosition.HasValue))
             data.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
         using var preview = new TrackDragPreview(this, selected);
+        RowShape.SetDragging(TracksGrid, true);
         try { DragDrop.DoDragDrop(TracksGrid, data, DragDropEffects.Copy | DragDropEffects.Move); }
-        finally { ClearDropMarker(); deferredTrackClick = false; trackDragRow = null; }
+        finally { RowShape.SetDragging(TracksGrid, false); ClearDropMarker(); deferredTrackClick = false; trackDragRow = null; }
     }
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
     sealed record BrowserDrag(TrackQuery Query, ShareTicket? Ticket, HomeShareClient? Client);
@@ -1757,16 +1859,27 @@ public partial class MainWindow : Window
         if (dropLayer != null) { dropMarker = new DropMarker(target, insertion, after) { IsHitTestVisible = false }; dropLayer.Add(dropMarker); }
     }
     void DropTarget_Leave(object sender, DragEventArgs e) => ClearDropMarker();
+    /// <summary>The drop target while dragging: a tinted ring round the playlist under the pointer, or an accent line with a dot where reordered songs will land.</summary>
     sealed class DropMarker(UIElement target, bool insertion, bool after) : Adorner(target)
     {
         public bool Insertion { get; } = insertion; public bool After { get; } = after;
         protected override void OnRender(DrawingContext dc)
         {
-            var rect = new Rect(AdornedElement.RenderSize); var ink = Application.Current.TryFindResource("TextPrimary") as Brush ?? Brushes.Black; var halo = Application.Current.TryFindResource("SurfaceBackground") as Brush ?? Brushes.White; var pen = new Pen(ink, Insertion ? 2 : 1);
-            if (Insertion) { var y = After ? Math.Max(1, rect.Height - 1.5) : 1.5; dc.DrawLine(new Pen(halo, 4), new Point(0, y), new Point(rect.Width, y)); dc.DrawLine(pen, new Point(0, y), new Point(rect.Width, y)); }
-            else dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(60, 128, 128, 128)), pen, new Rect(1, 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2)), 3, 3);
+            var rect = new Rect(AdornedElement.RenderSize);
+            var ink = Application.Current.TryFindResource("AccentInk") as Brush ?? Brushes.Goldenrod;
+            var tint = Application.Current.TryFindResource("DropTargetBackground") as Brush ?? Brushes.Transparent;
+            var halo = Application.Current.TryFindResource("SurfaceBackground") as Brush ?? Brushes.White;
+            if (Insertion)
+            {
+                var y = After ? Math.Max(1, rect.Height - 1) : 1;
+                dc.DrawLine(new Pen(ink, 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, new Point(6, y), new Point(Math.Max(6, rect.Width - 2), y));
+                dc.DrawEllipse(halo, new Pen(ink, 2), new Point(4, y), 3.5, 3.5);
+            }
+            else dc.DrawRoundedRectangle(tint, new Pen(ink, 1.5), new Rect(0.75, 0.75, Math.Max(0, rect.Width - 1.5), Math.Max(0, rect.Height - 1.5)), 7, 7);
         }
     }
+    /// <summary>A playlist's own row, without the playlists nested under it.</summary>
+    static UIElement PlaylistRowOf(TreeViewItem node) => node.Template?.FindName("Row", node) as UIElement ?? node;
     void Tracks_DragOver(object sender, DragEventArgs e)
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop))
@@ -1820,7 +1933,7 @@ public partial class MainWindow : Window
         else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser) e.Effects = (browser.Client == null || !busy) && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else e.Effects = DragDropEffects.None;
-        if (e.Effects != DragDropEffects.None && node != null) ShowDropMarker(node, false); else ClearDropMarker();
+        if (e.Effects != DragDropEffects.None && node != null) ShowDropMarker(PlaylistRowOf(node), false); else ClearDropMarker();
         e.Handled = true;
     }
     async void Playlist_Drop(object sender, DragEventArgs e)
@@ -2282,14 +2395,24 @@ public partial class MainWindow : Window
     void DarkMode_Click(object sender, RoutedEventArgs e)
     {
         settings.DarkMode = DarkModeMenu.IsChecked;
-        ThemePalette.Apply(settings.DarkMode);
-        UpdateTitleBarTheme();
+        ApplyTheme();
         SaveSettings();
+    }
+    /// <summary>Applies the saved theme and tint everywhere: the window roles, the Windows frame and Mica's light or dark tone.</summary>
+    void ApplyTheme()
+    {
+        ThemePalette.Apply(settings.DarkMode, settings.Tint, settings.TintSelection);
+        DarkModeMenu.IsChecked = settings.DarkMode;
+        UpdateTitleBarTheme();
+        nowPlayingStage?.ApplyTheme();
     }
     void Settings_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory);
-        if (dialog.ShowDialog() != true) return;
+        var accepted = dialog.ShowDialog() == true;
+        // Preferences previews the theme and tint live; Cancel puts back what was saved.
+        ApplyTheme();
+        if (!accepted) return;
         LibraryRootButton.Content = SidebarLabel(LibraryGlyph, settings.LibraryName);
         if (playlistId == null && !RemoteView) ViewTitle.Text = settings.LibraryName;
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
@@ -2348,14 +2471,11 @@ public partial class MainWindow : Window
         settings.SidebarCollapsed = collapsed;
         SidebarColumn.MinWidth = collapsed ? 0 : 180;
         SidebarColumn.Width = collapsed ? new GridLength(0) : new GridLength(Math.Clamp(settings.SidebarWidth, 180, 420));
-        SidebarSplitterColumn.Width = collapsed ? new GridLength(0) : new GridLength(12);
+        SidebarSplitterColumn.Width = collapsed ? new GridLength(0) : new GridLength(8);
         SidebarSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarRoot.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarMenu.IsChecked = !collapsed;
-        SidebarToggleButton.Content = collapsed ? ShowPaneGlyph : HidePaneGlyph;
-        SidebarToggleButton.ToolTip = collapsed ? "Show sidebar" : "Collapse sidebar";
-        SidebarToggleButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, collapsed ? "Show sidebar" : "Collapse sidebar");
-        MainContentGrid.Margin = collapsed ? new Thickness(14, 12, 20, 8) : new Thickness(8, 12, 20, 8);
+        ContentCard.Margin = collapsed ? new Thickness(8, 0, 8, 8) : new Thickness(0, 0, 8, 8);
         if (save) SaveSettings();
     }
     void SidebarToggle_Click(object sender, RoutedEventArgs e) => SetSidebarCollapsed(!settings.SidebarCollapsed);
@@ -2427,6 +2547,7 @@ public partial class MainWindow : Window
     void ApplyFloatingSearch()
     {
         JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
+        SearchShortcutHint.Tag = settings.FloatingSearch ? "On" : "Off";
         if (settings.FloatingSearch) { _ = RefreshSearchIndexAsync(); return; }
         jump?.Close();
         if (jump != null) jump.Index = null;
@@ -2544,6 +2665,7 @@ public partial class MainWindow : Window
             visualLibrary.ListVersion = LibraryVersionFor;
             visualLibrary.PagingChanged += UpdatePageFooter;
             VisualLibraryHost.Content = visualLibrary;
+            VisualHeaderHost.Content = visualLibrary.HeaderBar;
         }
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
         SetLibraryView(true);
@@ -2618,6 +2740,7 @@ public partial class MainWindow : Window
     void SetColumnBrowserVisible(bool visible)
     {
         ColumnBrowserMenu.IsChecked = visible;
+        BrowserToggle.IsChecked = visible;
         ColumnBrowserBar.Visibility = FacetScroller.Visibility = BrowserSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         BrowserRow.MinHeight = visible ? 80 : 0;
         BrowserRow.Height = visible ? new GridLength(Math.Clamp(settings.ColumnBrowserHeight, 80, 800)) : new GridLength(0);
@@ -2641,9 +2764,13 @@ public partial class MainWindow : Window
         TracksView.Visibility = VisualLibraryHost.Visibility = Visibility.Collapsed;
         DiscoverHost.Visibility = Visibility.Visible;
         ViewActions.Visibility = PageNavigation.Visibility = Visibility.Collapsed;
-        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = Visibility.Collapsed;
+        PlaySelectionButton.Visibility = ShuffleViewButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = Visibility.Collapsed;
         ColumnBrowserBar.Visibility = FacetScroller.Visibility = BrowserSplitter.Visibility = Visibility.Collapsed;
         BrowserRow.MinHeight = 0; BrowserRow.Height = new GridLength(0);
+        // Discover has its own shelves; the header just names it.
+        if (TitleArea.Visibility == Visibility.Visible || VisualHeaderHost.Visibility == Visibility.Visible) titleBeforeDiscover = ViewTitle.Text;
+        ViewTitle.Text = "Discover"; ViewSubtitle.Visibility = Visibility.Collapsed; FilterChips.Visibility = Visibility.Collapsed;
+        TitleArea.Visibility = Visibility.Visible; VisualHeaderHost.Visibility = Visibility.Collapsed;
         settings.LastViewDiscover = true; SaveSettings();
         SelectLibrarySection("Discover");
         _ = discover.ShowAsync(GroupCompilations.IsChecked == true, xmlMonitor?.Version ?? -1);
@@ -2696,21 +2823,29 @@ public partial class MainWindow : Window
     {
         if (LibraryNavigation.Items.OfType<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, "RecentlyAdded")) is { } recent) LibraryNavigation.SelectedItem = recent;
     }
+    string? titleBeforeDiscover;
     void SetLibraryView(bool visual, bool save = true)
     {
+        if (DiscoverOpen && titleBeforeDiscover != null) { ViewTitle.Text = titleBeforeDiscover; titleBeforeDiscover = null; }
         DiscoverHost.Visibility = Visibility.Collapsed;
         settings.LastViewDiscover = false;
         ViewActions.Visibility = PageNavigation.Visibility = Visibility.Visible;
+        FilterChips.Visibility = Visibility.Visible;
         settings.VisualLibraryView = visual;
-        ThemePalette.Apply(settings.DarkMode);
+        // The theme is applied once when it changes; re-applying it here made every view switch restyle the whole window.
         TracksView.Visibility = visual ? Visibility.Collapsed : Visibility.Visible;
         VisualLibraryHost.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
-        SongsViewButton.IsEnabled = visual;
-        AlbumsViewButton.IsEnabled = !visual;
+        // In the album gallery the gallery's own heading and sort take the title's place, beside a List / Grid switch.
+        VisualHeaderHost.Visibility = visual && VisualHeaderHost.Content != null ? Visibility.Visible : Visibility.Collapsed;
+        TitleArea.Visibility = VisualHeaderHost.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        ViewModeSwitch.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
+        SongsViewButton.IsChecked = !visual;
+        AlbumsViewButton.IsChecked = visual;
         SetColumnBrowserVisible(visual ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs);
         var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
-        PlaySelectionButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = songActions;
+        PlaySelectionButton.Visibility = ShuffleViewButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = ColumnsButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
+        UpdateSearchPlaceholder();
         SelectLibrarySection(playlistId == null && mediaView != MediaCategories.Music ? SectionTag(mediaView) : visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
         UpdatePageFooter();
         if (save) SaveSettings();
@@ -2767,7 +2902,7 @@ public partial class MainWindow : Window
             if (remoteRequest != playRequest || closing) { File.Delete(temp); return; }
             player.Stop(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } }
             sharedPlaybackPath = temp; queue = Array.Empty<QueueEntry>(); queueIndex = -1; current = track;
-            NowTitle.Text = track.Title; NowArtist.Text = $"{track.Artist} · {track.Album}";
+            NowTitle.Text = track.Title; NowArtist.Text = NowDetail(track.Artist, track.Album);
             (byte[]? Bytes, ImageSource? Cover) artwork = default; try { artwork = await Task.Run(() => ReadPlayerArtwork(temp)); } catch { }
             if (remoteRequest != playRequest || closing) { try { File.Delete(temp); } catch (IOException) { } return; }
             SetPlayerArtwork(artwork.Bytes, artwork.Cover);
@@ -2808,7 +2943,7 @@ public partial class MainWindow : Window
         try
         {
             current = track;
-            NowTitle.Text = track.Title; NowArtist.Text = $"{track.Artist} · {track.Album}"; SetPlayerArtwork(null);
+            NowTitle.Text = track.Title; NowArtist.Text = NowDetail(track.Artist, track.Album); SetPlayerArtwork(null);
             var playbackId = await player.PlayIdentifiedAsync(track.Location, lifetime.Token, track.DurationMs > 0 ? TimeSpan.FromMilliseconds(track.DurationMs) : null);
             if (playbackId == 0 || request != playRequest)
                 return;
@@ -2823,7 +2958,7 @@ public partial class MainWindow : Window
             current = track;
             failedQueueTracks.Remove(track.Id);
             NowTitle.Text = track.Title;
-            NowArtist.Text = $"{track.Artist} · {track.Album}";
+            NowArtist.Text = NowDetail(track.Artist, track.Album);
             try { var artwork = await Task.Run(() => ReadPlayerArtwork(track.Location)); if (request == playRequest) SetPlayerArtwork(artwork.Bytes, artwork.Cover); } catch { if (request == playRequest) SetPlayerArtwork(null); }
         }
         catch (Exception e)
@@ -2853,7 +2988,7 @@ public partial class MainWindow : Window
                 while (queueIndex < queue.Count && failedQueueTracks.Contains(queue[queueIndex].TrackId)) queueIndex++;
             }
         }
-        current = null; player.Stop(); NowTitle.Text = "Queue finished"; NowArtist.Text = "No playable tracks remain in this queue"; SetPlayerArtwork(null); await RefreshAsync();
+        current = null; player.Stop(); NowTitle.Text = "Queue finished"; NowArtist.Text = ""; SetPlayerArtwork(null); await RefreshAsync();
     }
     async Task AdvanceAsync(int step, bool ended = false)
     {
@@ -2880,7 +3015,7 @@ public partial class MainWindow : Window
             current = null;
             player.Stop();
             NowTitle.Text = "Queue finished";
-            NowArtist.Text = "Select a track to start listening";
+            NowArtist.Text = "";
             SetPlayerArtwork(null);
             await RefreshAsync();
             return;
@@ -2933,7 +3068,7 @@ public partial class MainWindow : Window
         sharedPlaybackClient = null; sharedPlaybackId = 0; current = null;
         player.Stop(); PauseButton.Content = PlayGlyph;
         NowTitle.Text = "Nothing playing";
-        NowArtist.Text = "Select a track to start listening";
+        NowArtist.Text = "";
         SetPlayerArtwork(null);
     }
     bool isSeeking;
@@ -3210,6 +3345,9 @@ public partial class MainWindow : Window
         public float Volume { get; set; } = 0.65f;
         public bool Muted { get; set; }
         public bool DarkMode { get; set; }
+        /// <summary>The tint colour's name (see <see cref="ThemePalette.Tints"/>), and whether selected songs take it or a neutral grey.</summary>
+        public string Tint { get; set; } = "Butter";
+        public bool TintSelection { get; set; } = true;
         public bool VisualLibraryView { get; set; }
         public bool FloatingSearch { get; set; } = true;
         public bool AlbumArtworkInSongList { get; set; } = true;
@@ -3228,7 +3366,7 @@ public partial class MainWindow : Window
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
         public SavedWindowPlacement? WindowPlacement { get; set; }
-        public double SidebarWidth { get; set; } = 248;
+        public double SidebarWidth { get; set; } = 240;
         public bool SidebarCollapsed { get; set; }
         public List<ColumnLayout> Columns { get; set; } = new();
         public List<string> VisibleFacetFields { get; set; } = new() { "Genre", "Artist", "Album", "Composer", "Grouping" };

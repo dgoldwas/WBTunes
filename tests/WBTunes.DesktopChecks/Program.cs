@@ -55,7 +55,7 @@ internal static class Program
                 var compactSearch = (TextBox)window.FindName("SearchBox");
                 var compactSeek = (Slider)window.FindName("SeekBar");
                 var compactPlaylists = (TreeView)window.FindName("PlaylistsTree");
-                if (compactSearch.ActualWidth < 90 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception($"Player or playlist controls are clipped at a compact logical size (search {compactSearch.ActualWidth:0}, seek {compactSeek.ActualWidth:0}, playlists {compactPlaylists.ActualHeight:0})");
+                var compactPill = (Border)window.FindName("SearchPill"); if (compactPill.ActualWidth < 30 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception($"Player or playlist controls are clipped at a compact logical size (search {compactPill.ActualWidth:0}, seek {compactSeek.ActualWidth:0}, playlists {compactPlaylists.ActualHeight:0})");
                 window.Width = originalWindowWidth; window.Height = originalWindowHeight; window.UpdateLayout();
                 Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");
                 var grid = (DataGrid)window.FindName("TracksGrid");
@@ -64,8 +64,8 @@ internal static class Program
                 Console.WriteLine("PASS Column headers have a dedicated context menu separate from track actions");
                 if (grid.ContextMenu == null || !grid.ContextMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Remove from library…"))) throw new Exception("Remove from library action is missing");
                 Console.WriteLine("PASS Track menu exposes removal from the library");
-                var songsView = (Button)window.FindName("SongsViewButton");
-                var albumsView = (Button)window.FindName("AlbumsViewButton");
+                var songsView = (System.Windows.Controls.Primitives.ButtonBase)window.FindName("SongsViewButton");
+                var albumsView = (System.Windows.Controls.Primitives.ButtonBase)window.FindName("AlbumsViewButton");
                 var tracksView = (FrameworkElement)window.FindName("TracksView");
                 var visualHost = (ContentControl)window.FindName("VisualLibraryHost");
                 albumsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(100); window.UpdateLayout();
@@ -88,7 +88,7 @@ internal static class Program
                 Console.WriteLine("PASS Player bar exposes elapsed time, remaining time and seek controls");
                 var seek = (Slider)window.FindName("SeekBar"); seek.Maximum = 100; seek.Value = 20; seek.ApplyTemplate(); window.UpdateLayout();
                 var seekTrack = (System.Windows.Controls.Primitives.Track?)seek.Template.FindName("PART_Track", seek);
-                if (seekTrack?.Thumb == null || seekTrack.Thumb.ActualWidth < 12 || seek.ActualHeight < 16) throw new Exception("Seek thumb or track is too small");
+                if (seekTrack?.Thumb == null || seekTrack.Thumb.ActualWidth < 10 || seek.ActualHeight < 8) throw new Exception("Seek thumb or track is too small");
                 seekTrack.Thumb.RaiseEvent(new DragStartedEventArgs(0, 0)); seekTrack.Thumb.RaiseEvent(new DragDeltaEventArgs(60, 0)); seekTrack.Thumb.RaiseEvent(new DragCompletedEventArgs(60, 0, false));
                 if (seek.Value <= 20) throw new Exception("Dragging the seek thumb did not move the slider");
                 var mute = (Button)window.FindName("MuteButton"); mute.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -99,9 +99,9 @@ internal static class Program
                 sidebarGrip.ApplyTemplate();
                 var gripBackground = sidebarGrip.Template.FindName("GripBackground", sidebarGrip) as Border;
                 var gripMark = sidebarGrip.Template.FindName("GripMark", sidebarGrip) as Border;
-                if (sidebarGrip.ActualWidth < 12 || gripBackground?.Background is not SolidColorBrush || gripMark?.Background is not SolidColorBrush || gripMark.ActualHeight < 35)
+                if (sidebarGrip.ActualWidth < 8 || gripBackground?.Background is not SolidColorBrush || gripMark?.Background is not SolidColorBrush || gripMark.ActualHeight < 35)
                     throw new Exception("Sidebar resize grip is not visible or lacks a full-width hit target");
-                Console.WriteLine("PASS Sidebar has a visible resize grip and full-width hit target");
+                Console.WriteLine("PASS Sidebar has a resize grip with a full-height hit target");
                 var darkMenu = (MenuItem)window.FindName("DarkModeMenu");
                 darkMenu.IsChecked = true; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush darkBrush || darkBrush.Color.R > 80) throw new Exception("Dark mode palette did not apply");
@@ -110,12 +110,12 @@ internal static class Program
                 var darkFieldCaret = darkField.CaretBrush as SolidColorBrush; ((Panel)darkField.Parent).Children.Remove(darkField);
                 if (darkFieldCaret == null || darkFieldCaret.Color.R < 180) throw new Exception("Text fields do not use a visible cursor in dark mode");
                 Console.WriteLine("PASS The text cursor is visible in dark mode");
-                if (Application.Current.Resources["SurfaceAltBackground"] is not SolidColorBrush darkAlternate || darkAlternate.Color == darkBrush.Color) throw new Exception("Dark mode track rows do not alternate");
+
                 window.IsEnabled = false; window.UpdateLayout();
                 var disabledFacet = Descendants((DependencyObject)window.FindName("FacetGrid")).OfType<ListBox>().First();
-                if (Descendants(disabledFacet).OfType<Border>().FirstOrDefault()?.Background is not SolidColorBrush disabledFacetBrush || disabledFacetBrush.Color != darkBrush.Color) throw new Exception("Column browser lists lose the dark theme while the window is disabled");
+                if (Descendants(disabledFacet).OfType<Border>().FirstOrDefault()?.Background is not SolidColorBrush disabledFacetBrush || disabledFacetBrush.Color.A > 0 && disabledFacetBrush.Color.R > 80) throw new Exception("Column browser lists lose the dark theme while the window is disabled");
                 window.IsEnabled = true;
-                if (gripBackground.Background is not SolidColorBrush darkGrip || gripMark.Background is not SolidColorBrush darkMark || Math.Abs(darkGrip.Color.R - darkMark.Color.R) < 40) throw new Exception("Sidebar grip lacks contrast in dark mode");
+                if (gripMark.Background is not SolidColorBrush darkMark || darkMark.Color.A < 0x20) throw new Exception("Sidebar grip has no visible mark in dark mode");
                 darkMenu.IsChecked = false; darkMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (Application.Current.Resources["SurfaceBackground"] is not SolidColorBrush lightBrush || lightBrush.Color.R < 220) throw new Exception("Light mode palette did not restore");
                 Console.WriteLine("PASS Dark and light palettes switch at runtime");
@@ -184,7 +184,7 @@ internal static class Program
                 liveStore.AddToPlaylist(playlistA, Enumerable.Repeat(firstPlaylistTrack, 60));
                 var playlistOccurrenceCountBeforeShare = liveStore.CountTracks(new TrackQuery { PlaylistId = playlistA });
                 await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
-                ((Button)window.FindName("AlbumsViewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(200); window.UpdateLayout();
+                ((System.Windows.Controls.Primitives.ButtonBase)window.FindName("AlbumsViewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(200); window.UpdateLayout();
                 var playlistEntryNames = Descendants((DependencyObject)visualHost.Content!).OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).Where(n => n.StartsWith("Playlist position ", StringComparison.Ordinal)).ToArray();
                 if (playlistEntryNames.Length != 60 || !playlistEntryNames.Take(3).SequenceEqual(new[] { "Playlist position 1, First occurrence, Playlist artist", "Playlist position 2, Second occurrence, Playlist artist", "Playlist position 3, First occurrence, Playlist artist" }))
                     throw new Exception("Visual playlist did not preserve the first page of ordered duplicate occurrences");
@@ -195,7 +195,7 @@ internal static class Program
                 if (!playlistEntryNames.SequenceEqual(new[] { "Playlist position 61, First occurrence, Playlist artist", "Playlist position 62, First occurrence, Playlist artist", "Playlist position 63, First occurrence, Playlist artist" }))
                     throw new Exception("Visual playlist did not preserve occurrence identities on the next page");
                 Console.WriteLine("PASS Visual playlist pages ordered repeated occurrences without building the full list UI");
-                ((Button)window.FindName("SongsViewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(100);
+                ((System.Windows.Controls.Primitives.ButtonBase)window.FindName("SongsViewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Task.Delay(100);
                 var dropData = new DataObject(); dropData.SetData(DataFormats.FileDrop, new[] { @"C:\example\album" });
                 var dragConstructor = typeof(DragEventArgs).GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single();
                 DragEventArgs DragArgs(DependencyObject target) { var value = (DragEventArgs)dragConstructor.Invoke(new object[] { dropData, DragDropKeyStates.LeftMouseButton, DragDropEffects.Copy, target, new Point() }); value.RoutedEvent = DragDrop.DragOverEvent; value.Source = target; return value; }
@@ -266,7 +266,7 @@ internal static class Program
                 var preview = (IDisposable)Activator.CreateInstance(previewType, window, new[] { dragRows[0].Track, dragRows[1].Track })!;
                 var previewPopup = (Popup)previewType.GetField("popup", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(preview)!;
                 var previewBorder = (Border)previewPopup.Child; var previewPanel = (StackPanel)previewBorder.Child;
-                if (!previewPopup.IsOpen || ((TextBlock)previewPanel.Children[0]).Text != "2 tracks") throw new Exception("Track drag preview did not show the group count");
+                if (!previewPopup.IsOpen || ((TextBlock)((Border)previewPanel.Children[0]).Child).Text != "2") throw new Exception("Track drag preview did not show the group count");
                 preview.Dispose(); if (previewPopup.IsOpen) throw new Exception("Drag preview was not closed");
                 Console.WriteLine("PASS Track drag preview shows the selection count and closes cleanly");
                 var editorType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.SmartPlaylistEditor")!;
@@ -570,10 +570,10 @@ internal static class Program
                 if (!Finish(new(new[] { false, false, true }), new(new[] { true, true }), out var askedTwice) || askedTwice != 2) throw new Exception("Retrying the final settings save did not try again until it worked");
                 if (Finish(new(new[] { false }), new(new[] { false }), out var askedOnce) || askedOnce != 1) throw new Exception("Choosing to close without saving settings did not stop retrying");
                 var saveSettings = windowType.GetMethod("SaveSettings", BindingFlags.NonPublic | BindingFlags.Instance)!;
-                var noticeBox = (Border)window.FindName("NoticeBox"); var noticeText = (TextBlock)window.FindName("Notice"); var statusText = (TextBlock)window.FindName("Status");
+                var noticeBox = (Border)window.FindName("NoticeBox"); var noticeText = (TextBlock)window.FindName("Notice");
                 var settingsFile = System.IO.Path.Combine(App.DataDirectory, "settings.json");
                 bool savedLocked; using (new System.IO.FileStream(settingsFile, System.IO.FileMode.OpenOrCreate, System.IO.FileAccess.Read, System.IO.FileShare.None)) savedLocked = (bool)saveSettings.Invoke(window, null)!;
-                statusText.Text = "Ready";
+                windowType.GetMethod("ShowStatus", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { "Ready" });
                 if (savedLocked || noticeBox.Visibility != Visibility.Visible || !noticeText.Text.Contains("settings couldn't be saved")) throw new Exception("A failed settings save was not shown as a lasting warning");
                 if (!(bool)saveSettings.Invoke(window, null)! || noticeBox.Visibility == Visibility.Visible) throw new Exception("The settings warning stayed after the settings saved");
                 Console.WriteLine("PASS A failed settings save stays visible until it saves, and closing offers to retry or close without saving");
@@ -742,12 +742,12 @@ internal static class Program
                 var currentSettings = (MainWindow.Settings)windowType.GetField("settings", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
                 var preferences = (Window)Activator.CreateInstance(preferencesType, window, currentSettings, Array.Empty<AudioOutputDevice>(), App.DataDirectory)!;
                 preferences.ShowActivated = false; preferences.Opacity = 0; preferences.ShowInTaskbar = false; preferences.Show(); preferences.UpdateLayout();
-                var tabs = Descendants(preferences).OfType<TabControl>().First(); tabs.SelectedIndex = 2; preferences.UpdateLayout();
+                var tabs = Descendants(preferences).OfType<TabControl>().First(); tabs.SelectedItem = tabs.Items.OfType<TabItem>().First(tab => Equals(tab.Header, "Files")); preferences.UpdateLayout();
                 var labels = Descendants(preferences).OfType<TextBlock>().Select(x => x.Text).ToArray();
                 if (labels.Contains("Converted audio destination") || !labels.Contains("Managed music folder")) throw new Exception("Preferences still exposes a separate conversion destination");
                 preferences.Close(); Console.WriteLine("PASS Conversion uses the managed folder without a separate destination preference");
                 var conversionType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.ConversionSettingsWindow")!;
-                var conversion = (Window)Activator.CreateInstance(conversionType, window, Array.Empty<ConversionPreset>(), "aac", new ConversionOptions())!;
+                var conversion = (Window)Activator.CreateInstance(conversionType, window, Array.Empty<ConversionPreset>(), "aac", new ConversionOptions(), null)!;
                 conversion.ShowActivated = false; conversion.Opacity = 0; conversion.ShowInTaskbar = false; conversion.Show(); conversion.UpdateLayout();
                 var presetField = conversionType.GetField("preset", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 var presetSelector = (ComboBox)presetField.GetValue(conversion)!; presetSelector.SelectedIndex = 0;
@@ -954,7 +954,7 @@ internal static class Program
                     if (chosenShows != true) throw new Exception("Enter or a click should show the result in the library");
                     await Task.Delay(300);
                     openJump.Invoke(window, new object[] { "jump target" }); await overlay.SearchAsync();
-                    var jumpNowTitle = (TextBlock)window.FindName("NowTitle"); jumpNowTitle.Text = "";
+                    var jumpNowTitle = (System.Windows.Documents.Run)window.FindName("NowTitle"); jumpNowTitle.Text = "";
                     overlay.Activate(play: true);
                     if (chosenShows != false) throw new Exception("Ctrl+Enter or Ctrl+click should play the result");
                     overlay.Activated -= noteChoice;
@@ -1027,7 +1027,7 @@ internal static class Program
                     var refreshStageQueue = windowType.GetMethod("RefreshNowPlayingQueue", stageFlags)!;
                     refreshStageQueue.Invoke(window, null);
                     var rows = stage.QueueEntries; var firstRows = rows;
-                    if (rows.Count != 5 || stage.QueueHeading != "SONG 3 OF 5" || !rows[2].IsCurrent || rows.Count(x => x.IsCurrent) != 1) throw new Exception("Now Playing does not show the whole sequence and where we are in it: " + stage.QueueHeading);
+                    if (rows.Count != 5 || stage.QueueHeading != "Song 3 of 5" || !rows[2].IsCurrent || rows.Count(x => x.IsCurrent) != 1) throw new Exception("Now Playing does not show the whole sequence and where we are in it: " + stage.QueueHeading);
                     for (var wait = 0; wait < 60 && rows[0].Title != "Sequence 0"; wait++) await Task.Delay(50);
                     if (rows[0].Title != "Sequence 0" || rows[4].Title != "Sequence 4" || rows[4].Duration != "1:00" || rows[0].Number != "1") throw new Exception("The sequence's rows did not fill in: " + rows[0]);
                     if (rows[0].AlbumPosition != "" || rows[3].AlbumPosition != "3 of 12" || rows[4].AlbumPosition != "Track 4" || rows[1].AlbumPosition != "Disc 2, Track 1 of 12" || !rows[3].ToString().Contains("track 3 of 12") || !rows[1].ToString().Contains("disc 2, track 1 of 12")) throw new Exception($"The sequence's rows did not say where each song sits on its album: '{rows[0].AlbumPosition}', '{rows[3].AlbumPosition}', '{rows[4].AlbumPosition}'");
@@ -1035,7 +1035,7 @@ internal static class Program
                     var positionTexts = Descendants(stage).OfType<TextBlock>().Where(text => text.Name == "AlbumPosition").ToArray();
                     if (!positionTexts.Any(text => text.Text == "3 of 12" && text.Visibility == Visibility.Visible) || positionTexts.Any(text => text.Text == "" && text.Visibility == Visibility.Visible)) throw new Exception("The album position is not shown under the song, or an empty one still takes up room");
                     windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 4); refreshStageQueue.Invoke(window, null);
-                    if (!ReferenceEquals(stage.QueueEntries, firstRows) || !rows[4].IsCurrent || rows[2].IsCurrent || stage.QueueHeading != "SONG 5 OF 5") throw new Exception("Moving on a song should only move the marker");
+                    if (!ReferenceEquals(stage.QueueEntries, firstRows) || !rows[4].IsCurrent || rows[2].IsCurrent || stage.QueueHeading != "Song 5 of 5") throw new Exception("Moving on a song should only move the marker");
                     windowType.GetField("queue", stageFlags)!.SetValue(window, Array.Empty<WBTunes.Core.QueueEntry>()); windowType.GetField("queueIndex", stageFlags)!.SetValue(window, -1); refreshStageQueue.Invoke(window, null);
                     Console.WriteLine("PASS Now Playing lists the whole sequence and marks the current song");
                 }

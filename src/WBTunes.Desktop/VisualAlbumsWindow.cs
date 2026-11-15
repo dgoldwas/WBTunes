@@ -39,13 +39,15 @@ internal sealed class VisualAlbumsWindow : UserControl
     readonly Func<TrackQuery, QueueEntry, bool, Task> play;
     readonly StackPanel root = new();
     readonly WrapPanel cards = new();
-    readonly TextBlock heading = new() { FontSize = 32, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 16) };
+    readonly TextBlock heading = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock status = new() { Margin = new Thickness(0, 8, 0, 12), FontSize = 12 };
+    /// <summary>The gallery's heading and its Sort and Show choices, which the main window shows in its own header.</summary>
+    public FrameworkElement HeaderBar { get; }
     readonly StackPanel playlistRows = new();
     bool canPrevious, canNext;
-    readonly ComboBox sortBox = new() { Width = 150, Margin = new Thickness(14, 0, 0, 0) };
-    readonly ComboBox rangeBox = new() { Width = 140, Margin = new Thickness(14, 0, 0, 0) };
-    readonly TextBlock rangeLabel = new() { Text = "Show", Margin = new Thickness(18, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly ComboBox sortBox = new() { Margin = new Thickness(12, 0, 0, 0), Height = 32, Tag = "Sort" };
+    readonly ComboBox rangeBox = new() { Margin = new Thickness(4, 0, 0, 0), Height = 32, Tag = "Show" };
+    readonly FrameworkElement rangeLabel = new Border();
     readonly StackPanel sections = new();
     string recentlyAddedRange;
     readonly Action<string> saveRecentlyAddedRange;
@@ -65,6 +67,8 @@ internal sealed class VisualAlbumsWindow : UserControl
     readonly Dictionary<string, BitmapImage> artworkCache = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<Image, string> visibleArtwork = new();
     const int PageSize = 60;
+    static readonly Geometry CoverClip = CreateCoverClip(184);
+    static Geometry CreateCoverClip(double size) { var clip = new RectangleGeometry(new Rect(0, 0, size, size), 8, 8); clip.Freeze(); return clip; }
 
     public VisualAlbumsWindow(LibraryStore store, TrackQuery query, bool groupCompilations, Func<TrackQuery, QueueEntry, bool, Task> play, string sortBy, Action<string> saveSort, string? selectedArtist, bool artistMode, int pageOffset, Action<string?, bool, int> saveNavigation)
         : this(store, query, groupCompilations, play, sortBy, false, saveSort, _ => { }, selectedArtist, artistMode, pageOffset, saveNavigation) { }
@@ -77,13 +81,14 @@ internal sealed class VisualAlbumsWindow : UserControl
         standardAlbumSortBy = new[] { "Artist", "Album", "Tracks", "Year" }.Contains(sortBy) ? sortBy : "Artist";
         recentlyAddedMode = recentlyAdded; albumSortBy = recentlyAdded ? "RecentlyAdded" : standardAlbumSortBy;
         System.Windows.Automation.AutomationProperties.SetName(sortBox, "Sort albums");
-        SetResourceReference(BackgroundProperty, "SurfaceBackground"); SetResourceReference(ForegroundProperty, "TextPrimary");
-        var layout = new Grid { Margin = new Thickness(26, 24, 24, 20) };
+        SetResourceReference(ForegroundProperty, "TextPrimary");
+        var layout = new Grid { Margin = new Thickness(16, 4, 8, 0) };
         var outer = new DockPanel(); layout.Children.Add(outer); Content = layout;
-        var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); outer.Children.Add(top);
-        top.Children.Add(heading);
-        var viewButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-        top.Children.Add(viewButtons);
+        sortBox.SetResourceReference(StyleProperty, "QuietComboBox"); rangeBox.SetResourceReference(StyleProperty, "QuietComboBox");
+        var viewButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var headerBar = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(viewButtons, Dock.Right); headerBar.Children.Add(viewButtons); headerBar.Children.Add(heading);
+        HeaderBar = headerBar;
         foreach (var (value, label) in new[] { ("Artist", "Artist"), ("Album", "Album"), ("Tracks", "Most tracks"), ("Year", "Newest year"), ("RecentlyAdded", "Recently added") })
             sortBox.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         sortBox.SelectedItem = sortBox.Items.OfType<ComboBoxItem>().First(x => Equals(x.Tag, albumSortBy));
@@ -95,7 +100,6 @@ internal sealed class VisualAlbumsWindow : UserControl
             else { standardAlbumSortBy = value; this.saveSort(value); }
             if (!artistMode) _ = ShowAlbumsAsync();
         };
-        viewButtons.Children.Add(new TextBlock { Text = "Sort", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         viewButtons.Children.Add(sortBox);
         System.Windows.Automation.AutomationProperties.SetName(rangeBox, "How far back Recently Added reaches");
         foreach (var (value, label) in RecentlyAdded.Ranges)
@@ -107,11 +111,9 @@ internal sealed class VisualAlbumsWindow : UserControl
             this.recentlyAddedRange = value; this.saveRecentlyAddedRange(value); offset = 0; SaveNavigation();
             _ = ShowAlbumsAsync();
         };
-        viewButtons.Children.Add(rangeLabel);
         viewButtons.Children.Add(rangeBox);
-        var helper = new TextBlock { Text = "Browse albums in your current library view", Margin = new Thickness(0, 0, 0, 14) };
-        helper.SetResourceReference(ForegroundProperty, "TextMuted"); top.Children.Add(helper);
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root }; outer.Children.Add(scroll);
+        status.SetResourceReference(ForegroundProperty, "TextMuted");
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root, Padding = new Thickness(0, 0, 8, 12) }; outer.Children.Add(scroll);
         Loaded += async (_, _) => await ShowAlbumsAsync();
     }
     public void UpdateQuery(TrackQuery query, bool compilations, string currentHeading)
@@ -156,7 +158,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         rangeLabel.Visibility = rangeBox.Visibility = grouped ? Visibility.Visible : Visibility.Collapsed;
         if (!playlistMode && selectedArtist != null && !artistMode)
         {
-            var backToArtists = new Button { Content = "← All artists", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
+            var backToArtists = new Button { Content = "← All artists", Margin = new Thickness(0, 4, 8, 8), HorizontalAlignment = HorizontalAlignment.Left }; backToArtists.SetResourceReference(StyleProperty, "GhostButton");
             backToArtists.Click += async (_, _) => { selectedArtist = null; artistMode = true; offset = 0; SaveNavigation(); await ShowAlbumsAsync(); };
             root.Children.Add(backToArtists);
         }
@@ -173,7 +175,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 status.Text = tracks.Count == 0 ? "No tracks match this playlist and its current filters." : "";
                 SetPaging(tracks.Count == 0 ? "" : $"{offset + 1:N0}–{offset + Math.Min(PageSize, tracks.Count):N0}", offset > 0, tracks.Count > PageSize);
                 if (tracks.Count == 0) return;
-                var playAll = new Button { Content = "▶ Play playlist", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 0, 12) };
+                var playAll = new Button { Content = "Play", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 12) }; playAll.SetResourceReference(StyleProperty, "PrimaryButton");
                 playAll.Click += async (_, _) =>
                 {
                     var first = tracks[0];
@@ -186,7 +188,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                     }
                     await play(browseQuery, new QueueEntry(first.Id, first.PlaylistPosition), false);
                 };
-                var shuffleAll = new Button { Content = "⤨ Shuffle playlist", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 0, 12) };
+                var shuffleAll = new Button { Content = "Shuffle", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12) };
                 shuffleAll.Click += async (_, _) => await play(browseQuery, new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), true);
                 var actions = new StackPanel { Orientation = Orientation.Horizontal }; actions.Children.Add(playAll); actions.Children.Add(shuffleAll); playlistRows.Children.Add(actions);
                 for (var i = 0; i < Math.Min(PageSize, tracks.Count); i++)
@@ -245,7 +247,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                     if (section != currentSection)
                     {
                         currentSection = section;
-                        var header = new TextBlock { Text = section, FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, sections.Children.Count == 0 ? 4 : 18, 0, 12) };
+                        var header = new TextBlock { Text = section, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, sections.Children.Count == 0 ? 4 : 18, 0, 8) };
                         header.SetResourceReference(ForegroundProperty, "TextPrimary");
                         System.Windows.Automation.AutomationProperties.SetHeadingLevel(header, System.Windows.Automation.AutomationHeadingLevel.Level2);
                         sections.Children.Add(header);
@@ -257,18 +259,19 @@ internal sealed class VisualAlbumsWindow : UserControl
                 placeholder.SetResourceReference(ForegroundProperty, "TextMuted");
                 var coverContent = new Grid(); coverContent.Children.Add(placeholder); coverContent.Children.Add(cover); cover.Tag = placeholder;
                 var panel = new StackPanel();
-                var frame = new Border { Width = 184, Height = 184, Child = coverContent, ClipToBounds = true, CornerRadius = new CornerRadius(4) };
+                // One static rounded clip per cover; nothing on the card redraws until it is hovered.
+                var frame = new Border { Width = 184, Height = 184, Child = coverContent, CornerRadius = new CornerRadius(8), Clip = CoverClip };
                 frame.SetResourceReference(BackgroundProperty, "TrackBackground");
                 panel.Children.Add(frame);
-                var title = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, Width = 184, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 12, 0, 0) };
+                var title = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, Width = 184, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 9, 0, 0) };
                 title.SetResourceReference(ForegroundProperty, "TextPrimary"); panel.Children.Add(title);
-                var artistName = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist, Width = 184, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 5, 0, 0) };
-                artistName.SetResourceReference(ForegroundProperty, "TextMuted"); panel.Children.Add(artistName);
+                var artistName = new TextBlock { Text = string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist, Width = 184, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+                artistName.SetResourceReference(ForegroundProperty, "TextSecondary"); panel.Children.Add(artistName);
                 var tip = $"{album.TrackCount:N0} tracks";
                 if (recentlyAddedMode && DateTimeOffset.TryParse(album.DateAdded, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var added))
                     tip += " · Added " + added.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
-                var button = new Button { Content = panel, Width = 212, Padding = new Thickness(14), Margin = new Thickness(0, 0, 12, 14), BorderThickness = new Thickness(0), ToolTip = tip };
-                button.SetResourceReference(BackgroundProperty, "SurfaceAltBackground");
+                var button = new Button { Content = panel, Width = 200, Padding = new Thickness(8), Margin = new Thickness(0, 0, 8, 10), ToolTip = tip };
+                button.SetResourceReference(StyleProperty, "DiscoverCard");
                 System.Windows.Automation.AutomationProperties.SetName(button, $"{album.Album}, {album.Artist}, {album.TrackCount} tracks");
                 button.Click += async (_, _) => await ShowAlbumAsync(album);
                 var cardAlbum = album;
@@ -478,14 +481,14 @@ internal sealed class VisualAlbumsWindow : UserControl
         heading.Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
         visibleArtwork.Clear(); root.Children.Clear(); SetPaging("", false, false);
         shownTrackList = null; shownTracks = Array.Empty<Track>();
-        var back = new Button { Content = new TextBlock { Text = selectedArtist == null ? "← All albums" : "← " + selectedArtist }, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6) };
+        var back = new Button { Content = new TextBlock { Text = selectedArtist == null ? "← All albums" : "← " + selectedArtist }, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) }; back.SetResourceReference(StyleProperty, "GhostButton");
         back.Click += async (_, _) => await ShowAlbumsAsync(); root.Children.Add(back);
         var albumHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 16) };
         var albumCover = new Image { Width = 160, Height = 160, Stretch = Stretch.UniformToFill };
         var albumPlaceholder = new TextBlock { Text = "♫", FontSize = 48, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         albumPlaceholder.SetResourceReference(ForegroundProperty, "TextMuted");
         var albumCoverContent = new Grid(); albumCoverContent.Children.Add(albumPlaceholder); albumCoverContent.Children.Add(albumCover); albumCover.Tag = albumPlaceholder;
-        var coverFrame = new Border { Width = 160, Height = 160, Child = albumCoverContent, ClipToBounds = true };
+        var coverFrame = new Border { Width = 160, Height = 160, Child = albumCoverContent, CornerRadius = new CornerRadius(8), Clip = CreateCoverClip(160) };
         coverFrame.SetResourceReference(BackgroundProperty, "TrackBackground"); albumHeader.Children.Add(coverFrame);
         coverFrame.ContextMenu = AlbumMenu(album, onAlbumPage: true);
         var albumInfo = new StackPanel { Margin = new Thickness(18, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -503,9 +506,9 @@ internal sealed class VisualAlbumsWindow : UserControl
             if (token.IsCancellationRequested || request != generation) return;
             root.Children.Remove(message);
             if (tracks.Count == 0) { var empty = new TextBlock { Text = "No matching tracks." }; empty.SetResourceReference(ForegroundProperty, "TextMuted"); root.Children.Add(empty); return; }
-            var playAll = new Button { Content = "▶ Play album", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 0, 12) };
+            var playAll = new Button { Content = "Play", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 8, 12) }; playAll.SetResourceReference(StyleProperty, "PrimaryButton");
             playAll.Click += async (_, _) => await play(query, new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), false);
-            var shuffleAlbum = new Button { Content = "⤨ Shuffle album", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 0, 12) };
+            var shuffleAlbum = new Button { Content = "Shuffle", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12) };
             shuffleAlbum.Click += async (_, _) => await play(query, new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), true);
             var albumActions = new StackPanel { Orientation = Orientation.Horizontal };
             albumActions.Children.Add(playAll); albumActions.Children.Add(shuffleAlbum); root.Children.Add(albumActions);

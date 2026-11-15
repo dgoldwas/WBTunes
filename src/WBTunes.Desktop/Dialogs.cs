@@ -6,18 +6,13 @@ internal static class Dialogs
 {
     public static bool? RemoveFromLibrary(Window owner, string question)
     {
-        var window = new Window { Owner = owner, Title = "Remove from library", Width = 520, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
-        var root = new StackPanel { Margin = new Thickness(22) }; window.Content = root;
-        root.Children.Add(new TextBlock { Text = question, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; root.Children.Add(buttons);
+        var card = new GlassCard(owner, question, 500) { Window = { Title = "Remove from library" } };
+        card.AddText("You can keep the audio files where they are, or move them to the Recycle Bin.");
         bool? result = null;
-        void Add(string label, bool? deleteFiles)
-        {
-            var button = new Button { Content = label, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0), IsCancel = deleteFiles == null };
-            button.Click += (_, _) => { result = deleteFiles; window.Close(); }; buttons.Children.Add(button);
-        }
-        Add("Delete and keep files", false); Add("Delete and remove files", true); Add("Cancel", null);
-        window.ShowDialog();
+        card.AddButton("Cancel", () => card.Window.Close(), cancel: true);
+        card.AddButton("Keep files", () => { result = false; card.Window.Close(); }, primary: true);
+        card.AddButton("Move to Recycle Bin", () => { result = true; card.Window.Close(); }, danger: true);
+        card.Window.ShowDialog();
         return result;
     }
     public static IReadOnlyList<string>? MultiSelect(Window owner, string title, string label, IEnumerable<(string Value, string Label)> options, IEnumerable<string> selected)
@@ -39,22 +34,20 @@ internal static class Dialogs
     public static WBTunes.Audio.SharedDuplicateAction? SharedDuplicates(Window owner, IReadOnlyList<string> titles, int total)
     {
         const int shown = 6;
-        var w = new Window { Owner = owner, Title = "Already in your library", Width = 520, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
-        var root = new StackPanel { Margin = new Thickness(22) }; w.Content = root;
-        var heading = titles.Count == 1 && total == 1 ? "This track is already in your library." : $"{titles.Count:N0} of the {total:N0} tracks you're copying are already in your library.";
-        root.Children.Add(new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        var list = string.Join("\n", titles.Take(shown)) + (titles.Count > shown ? $"\nand {titles.Count - shown:N0} more" : "");
-        root.Children.Add(new TextBlock { Text = list, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
-        root.Children.Add(new TextBlock { Text = "Overwrite replaces your file and song details with the shared version, keeping your rating, plays and playlists. Add as new copy keeps yours and adds a second track. Keep existing copies nothing for these tracks.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; root.Children.Add(buttons);
+        var heading = titles.Count == 1 && total == 1 ? "This track is already in your library" : $"{titles.Count:N0} of the {total:N0} tracks you're copying are already in your library";
+        var card = new GlassCard(owner, heading, 520) { Window = { Title = "Already in your library" } };
+        // The titles sit in a quiet block of their own, as a list rather than a sentence.
+        var list = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 10) };
+        list.SetResourceReference(Border.BackgroundProperty, "SubtleBackground");
+        var names = new StackPanel(); list.Child = names;
+        foreach (var title in titles.Take(shown)) { var line = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis }; line.SetResourceReference(TextBlock.ForegroundProperty, "TextBody"); names.Children.Add(line); }
+        if (titles.Count > shown) { var more = new TextBlock { Text = $"and {titles.Count - shown:N0} more" }; more.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); names.Children.Add(more); }
+        card.Body.Children.Add(list);
+        card.AddText("Overwrite replaces your file and song details with the shared version but keeps your rating, plays and playlists. Add as new copy keeps yours and adds a second track. Keep existing copies nothing for these tracks.");
         WBTunes.Audio.SharedDuplicateAction? result = null;
-        void Add(string label, WBTunes.Audio.SharedDuplicateAction? action, bool isDefault = false)
-        {
-            var button = new Button { Content = label, MinWidth = 90, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0), IsDefault = isDefault, IsCancel = action == null };
-            button.Click += (_, _) => { result = action; w.Close(); }; buttons.Children.Add(button);
-        }
-        Add("Overwrite", WBTunes.Audio.SharedDuplicateAction.Overwrite); Add("Add as new copy", WBTunes.Audio.SharedDuplicateAction.AddCopy); Add("Keep existing", WBTunes.Audio.SharedDuplicateAction.KeepExisting, isDefault: true); Add("Cancel", null);
-        w.ShowDialog();
+        void Add(string label, WBTunes.Audio.SharedDuplicateAction? action, bool isDefault = false) => card.AddButton(label, () => { result = action; card.Window.Close(); }, primary: isDefault, cancel: action == null);
+        Add("Cancel", null); Add("Overwrite", WBTunes.Audio.SharedDuplicateAction.Overwrite); Add("Add as new copy", WBTunes.Audio.SharedDuplicateAction.AddCopy); Add("Keep existing", WBTunes.Audio.SharedDuplicateAction.KeepExisting, isDefault: true);
+        card.Window.ShowDialog();
         return result;
     }
     public static string? Text(Window owner, string title, string label, string initial = "")
@@ -200,8 +193,8 @@ internal static class Dialogs
     {
         Func<int, TrackDetailsResult> collect = null!;
         var root = new DockPanel();
-        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 5) }; header.SetResourceReference(Panel.BackgroundProperty, "SurfaceAltBackground");
-        var cover = new System.Windows.Controls.Image { Width = 78, Height = 78, Margin = new Thickness(14, 12, 14, 12), Stretch = System.Windows.Media.Stretch.Uniform };
+        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(24, 20, 24, 14) };
+        var cover = new System.Windows.Controls.Image { Width = 64, Height = 64, Margin = new Thickness(0, 0, 16, 0), Stretch = System.Windows.Media.Stretch.UniformToFill, Clip = new System.Windows.Media.RectangleGeometry(new Rect(0, 0, 64, 64), 8, 8) };
         // Selections share one artwork when every file holds identical image bytes (or none); larger selections skip the comparison.
         const int SharedArtworkLimit = 200;
         byte[]? artwork = null; var artworkChanged = false; var artworkVaries = tracks.Count > 1;
@@ -221,46 +214,47 @@ internal static class Dialogs
         }
         DockPanel.SetDock(cover, Dock.Left); header.Children.Add(cover);
         var description = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        description.Children.Add(new TextBlock { Text = tracks.Count == 1 ? tracks[0].Title : $"{tracks.Count:N0} selected songs", FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        description.Children.Add(new TextBlock { Text = tracks.Count == 1 ? tracks[0].Title : $"{tracks.Count:N0} selected songs", FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         string? Shared(Func<Track, string?> value) => tracks.Select(value).Distinct(StringComparer.Ordinal).Count() == 1 ? value(tracks[0]) : null;
-        foreach (var line in new[] { Shared(track => track.Artist), Shared(track => track.Album) }.Where(line => !string.IsNullOrEmpty(line))) { var text = new TextBlock { Text = line, TextTrimming = TextTrimming.CharacterEllipsis }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); description.Children.Add(text); }
+        var byline = string.Join(" · ", new[] { Shared(track => track.Artist), Shared(track => track.Album) }.Where(line => !string.IsNullOrEmpty(line)));
+        if (byline.Length > 0) { var text = new TextBlock { Text = byline, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); description.Children.Add(text); }
         header.Children.Add(description); DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
-        var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 6, 20, 6) }; save.Click += (_, _) => { accept(collect(0)); window.DialogResult = true; };
-        buttons.Children.Add(save); buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16, 6, 16, 6) });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 14, 20, 20) };
+        var save = new Button { Content = "OK", IsDefault = true, MinWidth = 84 }; save.Click += (_, _) => { accept(collect(0)); window.DialogResult = true; };
+        buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, MinWidth = 84 }); buttons.Children.Add(save);
         // Previous and Next save this song, like OK, then show its neighbor in the song list.
         StackPanel navigation; var navigationButtons = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
         var footer = new DockPanel(); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
         if (tracks.Count == 1)
         {
-            navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 12, 0, 12) }; DockPanel.SetDock(navigation, Dock.Left); footer.Children.Add(navigation);
+            navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 14, 0, 20) }; DockPanel.SetDock(navigation, Dock.Left); footer.Children.Add(navigation);
             void AddStep(string label, string tip, int step, bool enabled)
             {
-                var button = new Button { Content = label, Width = 34, Margin = new Thickness(0, 0, 4, 0), ToolTip = tip, IsEnabled = enabled };
+                var button = new Button { Content = label == "‹" ? "E76B" : "E76C", Style = (Style)Application.Current.FindResource("IconButton"), FontSize = 11, Margin = new Thickness(0, 0, 4, 0), ToolTip = tip, IsEnabled = enabled };
                 System.Windows.Automation.AutomationProperties.SetName(button, tip);
                 button.Click += (_, _) => requestStep(collect(step)); navigation.Children.Add(button); navigationButtons[tip] = button;
             }
             AddStep("‹", "Previous song", -1, canPrevious); AddStep("›", "Next song", 1, canNext);
         }
         footer.Children.Add(buttons);
-        var tabs = new TabControl { Margin = new Thickness(12, 4, 12, 0) };
+        var tabs = new TabControl { Margin = new Thickness(24, 0, 24, 0) };
         var values = new Func<string>[fields.Length];
         var boxes = new Dictionary<string, FrameworkElement>(navigationButtons, StringComparer.Ordinal);
-        var details = new Grid { Margin = new Thickness(12) };
+        var details = new Grid { Margin = new Thickness(0, 4, 0, 4) };
         details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) }); details.ColumnDefinitions.Add(new ColumnDefinition());
         void AddLabel(Grid grid, int row, string label)
         {
-            var text = new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right, Margin = new Thickness(0, 4, 8, 4) };
+            var text = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 10, 4) }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
             Grid.SetRow(text, row); grid.Children.Add(text);
         }
         TextBox MakeBox(int index)
         {
-            var field = fields[index]; var box = new TextBox { Text = field.Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = field.Label == "Comments" ? 45 : 0, AcceptsReturn = field.Label == "Comments", TextWrapping = field.Label == "Comments" ? TextWrapping.Wrap : TextWrapping.NoWrap };
+            var field = fields[index]; var box = new TextBox { Text = field.Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = field.Label == "Comments" ? 60 : 32, AcceptsReturn = field.Label == "Comments", TextWrapping = field.Label == "Comments" ? TextWrapping.Wrap : TextWrapping.NoWrap };
             values[index] = () => box.Text; boxes[field.Label] = box; return box;
         }
         ComboBox MakeSuggestedBox(int index, string facet)
         {
-            var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 24 };
+            var box = new ComboBox { IsEditable = true, IsTextSearchEnabled = true, Text = fields[index].Value, Margin = new Thickness(0, 3, 0, 3), MinHeight = 32 };
             System.Windows.Automation.AutomationProperties.SetName(box, fields[index].Label);
             SuggestTypedValues(box, () => suggestions(facet));
             values[index] = () => box.Text;

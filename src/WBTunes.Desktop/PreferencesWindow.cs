@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Microsoft.Win32;
 using WBTunes.Audio;
@@ -22,8 +23,8 @@ internal sealed class PreferencesWindow : Window
     public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory)
     {
         Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory;
-        Title = "Preferences"; Width = 650; Height = 490; MinWidth = 610; MinHeight = 450; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        SetResourceReference(BackgroundProperty, "SurfaceBackground"); ResizeMode = ResizeMode.CanResize;
+        Title = "Preferences"; Width = 680; Height = 600; MinWidth = 640; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ResizeMode = ResizeMode.CanResize;
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;
         floatingSearch.IsChecked = settings.FloatingSearch;
@@ -33,13 +34,16 @@ internal sealed class PreferencesWindow : Window
         volume.Value = Math.Clamp(settings.Volume, 0, 1);
         manageImports.IsChecked = settings.ManageImports; mediaRoot.Text = settings.MediaRoot;
 
-        var root = new DockPanel { Margin = new Thickness(18) };
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(0, 0, 8, 0) };
-        var save = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(20, 7, 20, 7) };
+        darkTheme = settings.DarkMode; tintName = ThemePalette.FindTint(settings.Tint).Name; tintSelection.IsChecked = settings.TintSelection;
+
+        var root = new DockPanel { Margin = new Thickness(22, 18, 22, 20) };
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, -4, 0) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 84 };
+        var save = new Button { Content = "OK", IsDefault = true, MinWidth = 84 };
         save.Click += (_, _) =>
         {
             if (manageImports.IsChecked == true && string.IsNullOrWhiteSpace(mediaRoot.Text)) { MessageBox.Show(this, "Choose a managed music folder before enabling organized imports.", "Preferences"); return; }
+            settings.DarkMode = darkTheme; settings.Tint = tintName; settings.TintSelection = tintSelection.IsChecked == true;
             settings.LibraryName = string.IsNullOrWhiteSpace(libraryName.Text) ? "Dan's Library" : libraryName.Text.Trim();
             settings.UseAlbumArtists = useAlbumArtists.IsChecked == true;
             settings.FloatingSearch = floatingSearch.IsChecked == true;
@@ -47,34 +51,176 @@ internal sealed class PreferencesWindow : Window
         };
         footer.Children.Add(cancel); footer.Children.Add(save); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
 
+        var heading = new TextBlock { Text = "Preferences", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) };
+        DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
         var tabs = new TabControl();
-        tabs.Items.Add(Tab("General", GeneralTab())); tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Advanced", new ScrollViewer { Content = AdvancedTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
+        tabs.Items.Add(Tab("General", GeneralTab()));
+        tabs.Items.Add(Tab("Appearance", new ScrollViewer { Content = AppearanceTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
+        tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Advanced", new ScrollViewer { Content = AdvancedTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
         root.Children.Add(tabs); Content = root;
+        // Hints follow the theme, including while the Appearance page previews another one.
+        foreach (var hint in Hints(root)) { hint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); hint.TextWrapping = TextWrapping.Wrap; }
     }
 
-    static TabItem Tab(string title, UIElement content) => new() { Header = title, Content = content, Padding = new Thickness(8) };
-    static StackPanel Page() => new() { Margin = new Thickness(20), VerticalAlignment = VerticalAlignment.Top };
+    static readonly object MutedText = new();
+    static IEnumerable<TextBlock> Hints(DependencyObject parent)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+        {
+            if (child is TextBlock { Tag: var tag } text && ReferenceEquals(tag, MutedText)) yield return text;
+            foreach (var nested in Hints(child)) yield return nested;
+        }
+    }
+
+    // Appearance: the theme, the tint colour and whether selected songs take it. Each choice previews across the app at once;
+    // the main window puts the saved look back if the dialog is cancelled.
+    bool darkTheme; string tintName;
+    readonly CheckBox tintSelection = new() { Content = "Tint selected songs" };
+    readonly TextBlock tintLabel = new() { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly List<(ThemePalette.Tint Tint, Border Ring)> swatches = new();
+    void Preview()
+    {
+        ThemePalette.Apply(darkTheme, tintName, tintSelection.IsChecked == true);
+        ThemePalette.ApplyTitleBar(this);
+        if (Owner != null) ThemePalette.ApplyTitleBar(Owner);
+        ShowSwatches();
+    }
+    void ShowSwatches()
+    {
+        tintLabel.Text = tintName;
+        foreach (var (tint, ring) in swatches)
+        {
+            if (tint.Name == tintName) ring.SetResourceReference(Border.BorderBrushProperty, "TextPrimary"); else ring.BorderBrush = Brushes.Transparent;
+            // Each swatch shows the tint as this theme draws it.
+            ((Border)ring.Child).Background = new SolidColorBrush(ThemePalette.Parse(darkTheme ? tint.Dark : tint.LightFill));
+        }
+    }
+    UIElement AppearanceTab()
+    {
+        var page = Page();
+        var grid = new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) }); grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < 3; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        void Row(int row, string label, UIElement content)
+        {
+            var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 16) }; text.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            Grid.SetRow(text, row); grid.Children.Add(text);
+            if (content is FrameworkElement element) element.Margin = new Thickness(0, 0, 0, 16);
+            Grid.SetRow(content, row); Grid.SetColumn(content, 1); grid.Children.Add(content);
+        }
+        var themeBar = new Border { Style = (Style)FindResource("SegmentedBar"), Width = 180, HorizontalAlignment = HorizontalAlignment.Left };
+        var themeOptions = new UniformGrid { Rows = 1 };
+        foreach (var (label, dark) in new[] { ("Light", false), ("Dark", true) })
+        {
+            var option = new RadioButton { Content = label, GroupName = "PreferencesTheme", IsChecked = darkTheme == dark, Style = (Style)FindResource("SegmentButton") };
+            option.Checked += (_, _) => { darkTheme = dark; Preview(); };
+            themeOptions.Children.Add(option);
+        }
+        themeBar.Child = themeOptions; Row(0, "Theme", themeBar);
+        var swatchRow = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var tint in ThemePalette.Tints)
+        {
+            var colour = new Border { CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(ThemePalette.Parse(darkTheme ? tint.Dark : tint.LightFill)) };
+            var ring = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), Padding = new Thickness(3), Child = colour, BorderBrush = Brushes.Transparent };
+            var pick = new Button { Content = ring, Width = 30, Height = 30, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(0, 0, 8, 0), Background = Brushes.Transparent, ToolTip = tint.Name };
+            pick.Template = SwatchTemplate;
+            System.Windows.Automation.AutomationProperties.SetName(pick, tint.Name);
+            pick.Click += (_, _) => { tintName = tint.Name; Preview(); };
+            swatches.Add((tint, ring)); swatchRow.Children.Add(pick);
+        }
+        swatchRow.Children.Add(tintLabel);
+        Row(1, "Tint colour", swatchRow);
+        tintSelection.Checked += (_, _) => Preview(); tintSelection.Unchecked += (_, _) => Preview();
+        var selectionRow = new StackPanel { Orientation = Orientation.Horizontal };
+        selectionRow.Children.Add(tintSelection);
+        selectionRow.Children.Add(new TextBlock { Text = "Off uses a neutral grey highlight", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Tag = MutedText });
+        Row(2, "", selectionRow);
+        page.Children.Add(grid);
+        page.Children.Add(AppearancePreview());
+        ShowSwatches();
+        return page;
+    }
+    static readonly ControlTemplate SwatchTemplate = CreateSwatchTemplate();
+    static ControlTemplate CreateSwatchTemplate()
+    {
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = presenter };
+        template.Seal();
+        return template;
+    }
+    /// <summary>Everything the tint touches, drawn small: the play button, the player's progress line, a selected sidebar row and selected songs.</summary>
+    static UIElement AppearancePreview()
+    {
+        var frame = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(14), Margin = new Thickness(0, 4, 0, 0) };
+        frame.SetResourceReference(Border.BackgroundProperty, "WindowBackground"); frame.SetResourceReference(Border.BorderBrushProperty, "Divider");
+        var stack = new StackPanel(); frame.Child = stack;
+        var caption = new TextBlock { Text = "Preview", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) }; caption.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); stack.Children.Add(caption);
+        var player = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var play = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(19), Margin = new Thickness(0, 0, 12, 0), Child = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+        play.SetResourceReference(Border.BackgroundProperty, "AccentFill"); ((TextBlock)play.Child).SetResourceReference(TextBlock.ForegroundProperty, "AccentText");
+        DockPanel.SetDock(play, Dock.Left); player.Children.Add(play);
+        var button = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(16, 0, 16, 0), Height = 32, Margin = new Thickness(12, 0, 0, 0), Child = new TextBlock { Text = "Play", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center } };
+        button.SetResourceReference(Border.BackgroundProperty, "AccentFill"); ((TextBlock)button.Child).SetResourceReference(TextBlock.ForegroundProperty, "AccentText");
+        DockPanel.SetDock(button, Dock.Right); player.Children.Add(button);
+        var capsule = new Border { Height = 40, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };
+        capsule.SetResourceReference(Border.BackgroundProperty, "GlassFill"); capsule.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
+        var capsuleGrid = new Grid();
+        var nowLine = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        nowLine.Inlines.Add(new System.Windows.Documents.Run("The Raiders March") { FontWeight = FontWeights.SemiBold });
+        var by = new System.Windows.Documents.Run(" · Williams, John"); by.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextSecondary"); nowLine.Inlines.Add(by);
+        var progress = new Border { Height = 2, Width = 110, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(9, 0, 0, 0) }; progress.SetResourceReference(Border.BackgroundProperty, "AccentInk");
+        capsuleGrid.Children.Add(nowLine); capsuleGrid.Children.Add(progress); capsule.Child = capsuleGrid; player.Children.Add(capsule);
+        stack.Children.Add(player);
+        var lower = new Grid(); lower.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) }); lower.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) }); lower.ColumnDefinitions.Add(new ColumnDefinition());
+        var nav = new StackPanel();
+        foreach (var (label, chosen) in new[] { ("Songs", false), ("Albums", true), ("Discover", false) })
+        {
+            var row = new Grid { Height = 30, Margin = new Thickness(0, 1, 0, 1) };
+            var fill = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 0, 0, 0), Child = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal } };
+            if (chosen) fill.SetResourceReference(Border.BackgroundProperty, "SelectedBackground");
+            row.Children.Add(fill);
+            if (chosen) { var mark = new Border { Width = 3, Height = 14, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left }; mark.SetResourceReference(Border.BackgroundProperty, "SelectionMark"); row.Children.Add(mark); }
+            nav.Children.Add(row);
+        }
+        lower.Children.Add(nav);
+        var songs = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 4, 8, 4) }; songs.SetResourceReference(Border.BackgroundProperty, "SurfaceBackground");
+        var songRows = new StackPanel(); songs.Child = songRows;
+        foreach (var (title, time, selected, corners) in new[] { ("Main Title", "5:25", false, new CornerRadius(6)), ("Theme from Jurassic Park", "3:27", true, new CornerRadius(6, 6, 0, 0)), ("Journey to the Island", "8:53", true, new CornerRadius(0, 0, 6, 6)) })
+        {
+            var row = new DockPanel { Height = 30 };
+            var timeText = new TextBlock { Text = time, VerticalAlignment = VerticalAlignment.Center }; timeText.SetResourceReference(TextBlock.ForegroundProperty, "TextBody");
+            DockPanel.SetDock(timeText, Dock.Right); row.Children.Add(timeText); row.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+            var fill = new Border { CornerRadius = corners, Padding = new Thickness(8, 0, 8, 0), Child = row };
+            if (selected) fill.SetResourceReference(Border.BackgroundProperty, "RowSelectedBackground");
+            songRows.Children.Add(fill);
+        }
+        Grid.SetColumn(songs, 2); lower.Children.Add(songs);
+        stack.Children.Add(lower);
+        return frame;
+    }
+
+    static TabItem Tab(string title, UIElement content) => new() { Header = title, Content = content };
+    static StackPanel Page() => new() { Margin = new Thickness(2, 6, 2, 6), VerticalAlignment = VerticalAlignment.Top };
     static TextBlock Label(string text) => new() { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 5) };
     UIElement GeneralTab()
     {
-        var page = Page(); page.Children.Add(Label("Library")); page.Children.Add(new TextBlock { Text = "Name shown at the top of the sidebar for your music library.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
-        page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) }); page.Children.Add(Label("Search")); page.Children.Add(floatingSearch); page.Children.Add(new TextBlock { Text = "Start typing anywhere, or press Ctrl+K, to find an artist, album, song or playlist. Turning this off also frees the memory its search index uses.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }); return page;
+        var page = Page(); page.Children.Add(Label("Library")); page.Children.Add(new TextBlock { Text = "Name shown at the top of the sidebar for your music library.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) }); page.Children.Add(Label("Search")); page.Children.Add(floatingSearch); page.Children.Add(new TextBlock { Text = "Start typing anywhere, or press Ctrl+K, to find an artist, album, song or playlist. Turning this off also frees the memory its search index uses.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }); return page;
     }
     UIElement PlaybackTab()
     {
-        var page = Page(); page.Children.Add(Label("Audio output")); page.Children.Add(new TextBlock { Text = "Play music through this Windows audio device.", Foreground = Brushes.Gray }); page.Children.Add(outputDevice);
+        var page = Page(); page.Children.Add(Label("Audio output")); page.Children.Add(new TextBlock { Text = "Play music through this Windows audio device.", Tag = MutedText }); page.Children.Add(outputDevice);
         page.Children.Add(Label("Volume")); page.Children.Add(volume); return page;
     }
     UIElement FilesTab()
     {
-        var page = Page(); page.Children.Add(Label("Managed music folder")); page.Children.Add(new TextBlock { Text = "WBTunes can copy imported or converted tracks into organized folders while keeping source files safe.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
+        var page = Page(); page.Children.Add(Label("Managed music folder")); page.Children.Add(new TextBlock { Text = "WBTunes can copy imported or converted tracks into organized folders while keeping source files safe.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         var media = FolderRow(mediaRoot, "Choose managed folder…"); page.Children.Add(media); manageImports.Margin = new Thickness(0, 10, 0, 0); page.Children.Add(manageImports);
-        page.Children.Add(new TextBlock { Text = "Converted audio is placed in the managed music folder.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }); return page;
+        page.Children.Add(new TextBlock { Text = "Converted audio is placed in the managed music folder.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }); return page;
     }
     UIElement AdvancedTab()
     {
-        var page = Page(); page.Children.Add(Label("Library data")); page.Children.Add(new TextBlock { Text = $"Catalog, preferences, and backups are stored in:\n{dataDirectory}", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
-        page.Children.Add(Label("RadioStudio-compatible library XML")); page.Children.Add(new TextBlock { Text = $"WBTunes updates this file while it runs:\n{System.IO.Path.Combine(dataDirectory, "WBTunes Library.xml")}\nIn RadioStudio, select this file in Settings → iTunes XML library, then refresh the library.", Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap });
+        var page = Page(); page.Children.Add(Label("Library data")); page.Children.Add(new TextBlock { Text = $"Catalog, preferences, and backups are stored in:\n{dataDirectory}", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        page.Children.Add(Label("RadioStudio-compatible library XML")); page.Children.Add(new TextBlock { Text = $"WBTunes updates this file while it runs:\n{System.IO.Path.Combine(dataDirectory, "WBTunes Library.xml")}\nIn RadioStudio, select this file in Settings → iTunes XML library, then refresh the library.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         var backup = new Button { Content = "Back up library database now", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
         backup.Click += (_, _) => { try { var store = new WBTunes.Core.LibraryStore(System.IO.Path.Combine(dataDirectory, "library.db")); var path = System.IO.Path.Combine(dataDirectory, $"library-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db"); store.Backup(path); MessageBox.Show(this, $"Backup created:\n{path}", "Preferences"); } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Backup failed"); } };
         var open = new Button { Content = "Open data folder", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
