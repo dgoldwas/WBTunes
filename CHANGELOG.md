@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.15.06 — 2026-11-15
+
+- The player takes three quarters of its row and search the last quarter.
+
 ## 2026.11.15.05 — 2026-11-15
 
 - A new look, Glass. The window draws its own title bar with File, Edit and View in it, and on Windows 11 the Mica backdrop shows behind the title bar, player and sidebar. Songs and albums sit on one solid card, so lists keep sharp text and scroll as quickly as before. The sidebar runs the full height of the window.

@@ -158,8 +158,8 @@
  </Grid>
  <Grid Grid.Row="1"><Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="*"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition x:Name="SidebarColumn" Width="240" MinWidth="180" MaxWidth="420"/><ColumnDefinition x:Name="SidebarSplitterColumn" Width="8" MinWidth="0" MaxWidth="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
  <!-- Player row: transport, the now-playing capsule with its seek line, volume and search. -->
- <Grid x:Name="PlayerRow" Grid.Row="0" Grid.Column="2" Margin="0,0,8,0" SizeChanged="PlayerRow_SizeChanged"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition x:Name="SearchColumn" Width="*" MinWidth="254"/></Grid.ColumnDefinitions>
-  <!-- Transport, capsule and volume take two thirds of the row; search takes the other third. -->
+ <Grid x:Name="PlayerRow" Grid.Row="0" Grid.Column="2" Margin="0,0,8,0" SizeChanged="PlayerRow_SizeChanged"><Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition x:Name="SearchColumn" Width="*" MinWidth="254"/></Grid.ColumnDefinitions>
+  <!-- Transport, capsule and volume take three quarters of the row; search takes the last quarter. -->
   <Grid x:Name="PlayerGroup" Grid.Column="0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="240"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
   <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
    <Button Style="{StaticResource TransportButton}" Content="&#xE892;" Click="PreviousTrack_Click" ToolTip="Previous track" AutomationProperties.Name="Previous track"/>

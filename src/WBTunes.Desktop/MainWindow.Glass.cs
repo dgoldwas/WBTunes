@@ -138,7 +138,7 @@ public partial class MainWindow
         // Wide, search takes whatever the capsule leaves once it reaches its widest.
         SearchPill.Width = folded ? 34 : double.NaN;
         SearchPill.HorizontalAlignment = folded ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
-        // A third of the row, unless it's folded to its magnifier and the player can have the room.
+        // A quarter of the row, unless it's folded to its magnifier and the player can have the room.
         SearchColumn.Width = folded ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
         SearchColumn.MinWidth = folded ? 0 : 254;
         SearchTextArea.Visibility = SearchField.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
