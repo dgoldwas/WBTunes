@@ -4,6 +4,22 @@ using WBTunes.Core;
 namespace WBTunes.Desktop;
 internal static class Dialogs
 {
+    public static bool? RemoveFromLibrary(Window owner, string question)
+    {
+        var window = new Window { Owner = owner, Title = "Remove from library", Width = 520, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
+        var root = new StackPanel { Margin = new Thickness(22) }; window.Content = root;
+        root.Children.Add(new TextBlock { Text = question, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; root.Children.Add(buttons);
+        bool? result = null;
+        void Add(string label, bool? deleteFiles)
+        {
+            var button = new Button { Content = label, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0), IsCancel = deleteFiles == null };
+            button.Click += (_, _) => { result = deleteFiles; window.Close(); }; buttons.Children.Add(button);
+        }
+        Add("Delete and keep files", false); Add("Delete and remove files", true); Add("Cancel", null);
+        window.ShowDialog();
+        return result;
+    }
     public static IReadOnlyList<string>? MultiSelect(Window owner, string title, string label, IEnumerable<(string Value, string Label)> options, IEnumerable<string> selected)
     {
         var w = new Window { Owner = owner, Title = title, Width = 430, Height = 540, WindowStartupLocation = WindowStartupLocation.CenterOwner };

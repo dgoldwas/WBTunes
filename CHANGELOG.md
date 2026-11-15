@@ -7,6 +7,7 @@
 - FLAC compression level, from 0 (fastest) to 8 (smallest).
 - Ten built-in conversion presets, including MP3 V0, V2, 320 and 192 kbps, AAC 256 kbps, FLAC level 8 and CD quality, Apple Lossless and CD-quality WAV.
 - Conversion settings remember every option from the last conversion, including MP3 V0.
+- Removing songs from the library asks with three buttons: Delete and keep files, Delete and remove files, or Cancel.
 
 ## 2026.11.14.01 — 2026-11-14
 

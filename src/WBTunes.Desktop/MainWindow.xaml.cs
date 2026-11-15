@@ -1428,10 +1428,9 @@ public partial class MainWindow : Window
         if (selected.Length == 0) return;
         var count = selected.Length == 1 ? "1" : $"{selected.Length:N0}";
         var what = album == null ? $"{count} selected {(selected.Length == 1 ? "track" : "tracks")}" : $"{(selected.Length == 1 ? "the 1 track" : $"the {count} tracks")} of “{album}”";
-        var choices = new[] { "Remove from library; keep audio files", "Remove from library and delete audio files" };
-        var choice = Dialogs.Choose(this, "Remove from library", $"Remove {what} from the library and all playlists?", choices);
+        var choice = Dialogs.RemoveFromLibrary(this, $"Remove {what} from the library and all playlists?");
         if (choice == null) return;
-        var deleteFiles = choice == choices[1];
+        var deleteFiles = choice.Value;
         if (deleteFiles && MessageBox.Show(this, $"Remove {selected.Length:N0} tracks from the library AND delete their current audio files?\n\nFiles will be sent to the Recycle Bin when supported. Network files and files that cannot use the Recycle Bin may be permanently deleted. Historical source paths are never deleted.\n\nThis affects the actual audio files. Continue?", "Delete audio files", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
         var ids = selected.Select(t => t.Id).ToArray();
         if (current != null && ids.Contains(current.Id)) Stop_Click(this, new RoutedEventArgs());
