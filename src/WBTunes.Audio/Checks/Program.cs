@@ -58,7 +58,22 @@ try
         var selectedMetadata=await AudioMetadata.ReadAsync(selectedOutput);
         Check(selectedMetadata.SampleRate==settings.SampleRate && selectedMetadata.Channels==settings.Channels && (settings.PcmBits is null || selectedMetadata.BitsPerSample==settings.PcmBits),format+" obeys explicit encoding options");
     }
+    var mp3V0=await AudioMetadata.ReadAsync(await conversion.ConvertAsync(source,Path.Combine(root,"mp3-modes"),"mp3",new ConversionOptions{RateMode="vbr",VbrQuality=0,EncoderQuality=0}));
+    var mp3V9=await AudioMetadata.ReadAsync(await conversion.ConvertAsync(source,Path.Combine(root,"mp3-modes"),"mp3",new ConversionOptions{RateMode="vbr",VbrQuality=9,EncoderQuality=9}));
+    Check(mp3V0.Codec=="mp3" && mp3V9.Codec=="mp3" && mp3V0.BitRateKbps>mp3V9.BitRateKbps,"MP3 VBR level changes the encoded bitrate (V0 above V9)");
+    var mp3Abr=await AudioMetadata.ReadAsync(await conversion.ConvertAsync(source,Path.Combine(root,"mp3-modes"),"mp3",new ConversionOptions{RateMode="abr",BitRateKbps=160,Channels=2,JointStereo=false,LowpassHz=17000}));
+    Check(mp3Abr.Codec=="mp3" && mp3Abr.Channels==2 && mp3Abr.DurationMs>0,"MP3 ABR with simple stereo and lowpass creates playable MP3");
+    var flacFast=await conversion.ConvertAsync(source,Path.Combine(root,"flac-levels"),"flac",new ConversionOptions{CompressionLevel=0});
+    var flacSmall=await conversion.ConvertAsync(source,Path.Combine(root,"flac-levels"),"flac",new ConversionOptions{CompressionLevel=8});
+    Check(new FileInfo(flacSmall).Length<=new FileInfo(flacFast).Length && (await AudioMetadata.ReadAsync(flacSmall)).Codec=="flac","FLAC compression level 8 is no larger than level 0");
     foreach(var (format,settings) in new[]{
+        ("aac",new ConversionOptions{RateMode="abr",BitRateKbps=160}),
+        ("aac",new ConversionOptions{RateMode="vbr",VbrQuality=7}),
+        ("mp3",new ConversionOptions{RateMode="vbr",VbrQuality=10}),
+        ("mp3",new ConversionOptions{CompressionLevel=8}),
+        ("mp3",new ConversionOptions{Channels=1,JointStereo=true}),
+        ("flac",new ConversionOptions{EncoderQuality=2}),
+        ("flac",new ConversionOptions{CompressionLevel=9}),
         ("mp3",new ConversionOptions{SampleRate=96000}),
         ("aac",new ConversionOptions{SampleRate=192000}),
         ("flac",new ConversionOptions{BitRateKbps=320}),

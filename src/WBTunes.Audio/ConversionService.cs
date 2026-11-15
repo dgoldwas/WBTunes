@@ -4,10 +4,18 @@ public sealed record ConversionOutput(string Path, AudioMetadata Metadata);
 
 public sealed record ConversionOptions
 {
-    /// <summary>"bitrate" uses a target average rate; "vbr" uses the native AAC encoder's quality-based variable bitrate mode.</summary>
+    /// <summary>"bitrate" uses a constant target rate; "vbr" is quality-based variable bitrate (AAC and MP3); "abr" is MP3 average bitrate.</summary>
     public string RateMode { get; init; } = "bitrate";
-    /// <summary>AAC native encoder quality scale, from 1 (higher quality) to 5 (smaller files).</summary>
+    /// <summary>AAC: native encoder quality from 1 (higher quality) to 5 (smaller files). MP3: LAME V0 (higher quality) to V9 (smallest files).</summary>
     public int? VbrQuality { get; init; }
+    /// <summary>MP3 only: LAME algorithm quality from 0 (slowest, best) to 9 (fastest). Null keeps LAME's default of 3.</summary>
+    public int? EncoderQuality { get; init; }
+    /// <summary>MP3 stereo only: false forces simple left/right stereo. Null or true lets LAME use joint stereo.</summary>
+    public bool? JointStereo { get; init; }
+    /// <summary>MP3 only: lowpass cutoff in Hz. Null lets LAME choose one for the bitrate.</summary>
+    public int? LowpassHz { get; init; }
+    /// <summary>FLAC only: compression from 0 (fastest) to 8 (smallest). Null keeps the encoder default of 5.</summary>
+    public int? CompressionLevel { get; init; }
     public int? BitRateKbps
     {
         get; init;
@@ -36,6 +44,8 @@ public sealed class ConversionService
     public static IReadOnlyList<string> Formats { get; } = new[] { "mp3", "aac", "flac", "wav", "alac", "aiff" };
     public static IReadOnlyList<int> SampleRates { get; } = new[] { 44100, 48000, 88200, 96000, 192000 };
     public static IReadOnlyList<int> Mp3BitRates { get; } = new[] { 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 };
+    /// <summary>One encoder per physical core. Each FFmpeg audio encode is single-threaded, so batch speed comes from running files side by side.</summary>
+    public static int DefaultParallelism => Math.Max(1, Environment.ProcessorCount / 2);
 
     public Task<string> ConvertAsync(string input, string outputDirectory, string format, CancellationToken cancellationToken = default)
         => ConvertAsync(input, outputDirectory, format, new ConversionOptions(), cancellationToken);
@@ -76,11 +86,17 @@ public sealed class ConversionService
         if (!string.Equals(extension, format switch { "aac" or "alac" => ".m4a", _ => "." + format }, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Destination extension does not match the selected conversion format.", nameof(outputPath));
         var pcmBits = settings.PcmBits ?? 24;
+        static string Invariant(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var (codec, options) = format switch
         {
-            "mp3" => ("libmp3lame", new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }),
-            "aac" => ("aac", settings.RateMode == "vbr" ? new[] { "-q:a", (settings.VbrQuality ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture) } : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
-            "flac" => ("flac", Array.Empty<string>()),
+            "mp3" => ("libmp3lame", settings.RateMode switch
+            {
+                "vbr" => new[] { "-q:a", Invariant(settings.VbrQuality ?? 2) },
+                "abr" => new[] { "-abr", "1", "-b:a", $"{settings.BitRateKbps ?? 192}k" },
+                _ => new[] { "-b:a", $"{settings.BitRateKbps ?? 320}k" }
+            }),
+            "aac" => ("aac", settings.RateMode == "vbr" ? new[] { "-q:a", Invariant(settings.VbrQuality ?? 2) } : new[] { "-b:a", $"{settings.BitRateKbps ?? 256}k" }),
+            "flac" => ("flac", settings.CompressionLevel is { } level ? new[] { "-compression_level", Invariant(level) } : Array.Empty<string>()),
             "wav" => ($"pcm_s{pcmBits}le", Array.Empty<string>()),
             "alac" => ("alac", Array.Empty<string>()),
             "aiff" => ($"pcm_s{pcmBits}be", new[] { "-write_id3v2", "1" }),
@@ -91,6 +107,13 @@ public sealed class ConversionService
         {
             var arguments = new List<string> { "-hide_banner", "-nostdin", "-v", "error", "-n", "-i", input, "-map", "0:a:0", "-map_metadata", "0", "-vn", "-c:a", codec };
             arguments.AddRange(options);
+            // libmp3lame reads compression_level as LAME's -q algorithm quality and cutoff as its lowpass.
+            if (settings.EncoderQuality is { } encoderQuality)
+                arguments.AddRange(new[] { "-compression_level", Invariant(encoderQuality) });
+            if (settings.JointStereo is { } joint)
+                arguments.AddRange(new[] { "-joint_stereo", joint ? "1" : "0" });
+            if (settings.LowpassHz is { } lowpass)
+                arguments.AddRange(new[] { "-cutoff", Invariant(lowpass) });
             if (settings.SampleRate is { } sampleRate)
                 arguments.AddRange(new[] { "-ar", sampleRate.ToString(System.Globalization.CultureInfo.InvariantCulture) });
             if (settings.Channels is { } channels)
@@ -151,10 +174,20 @@ public sealed class ConversionService
             throw new ArgumentException("Choose source channels, mono (1) or stereo (2).", nameof(settings));
         if (settings.PcmBits is { } bits && (format is "mp3" or "aac" || bits is not (16 or 24 or 32) || bits == 32 && format is not ("wav" or "aiff")))
             throw new ArgumentException("Lossless bit depth must be 16 or 24 bits; WAV and AIFF also support 32 bits. Leave bit depth unset for MP3/AAC.", nameof(settings));
-        if (settings.RateMode is not ("bitrate" or "vbr") || settings.RateMode == "vbr" && format != "aac")
-            throw new ArgumentException("Variable bitrate mode is available for AAC.", nameof(settings));
-        if (settings.VbrQuality is < 1 or > 5)
-            throw new ArgumentException("Choose an AAC VBR quality level from 1 (higher quality) to 5 (lower file size).", nameof(settings));
+        if (settings.RateMode is not ("bitrate" or "vbr" or "abr") || settings.RateMode == "vbr" && format is not ("aac" or "mp3") || settings.RateMode == "abr" && format != "mp3")
+            throw new ArgumentException("Variable bitrate is available for AAC and MP3; average bitrate is available for MP3.", nameof(settings));
+        if (settings.VbrQuality is { } vbrQuality && (format == "mp3" ? vbrQuality is < 0 or > 9 : vbrQuality is < 1 or > 5))
+            throw new ArgumentException("Choose an AAC VBR quality from 1 (higher quality) to 5 (smaller files), or an MP3 VBR level from V0 to V9.", nameof(settings));
+        if ((settings.EncoderQuality is not null || settings.JointStereo is not null || settings.LowpassHz is not null) && format != "mp3")
+            throw new ArgumentException("Encoder quality, joint stereo and lowpass are MP3 settings.", nameof(settings));
+        if (settings.EncoderQuality is < 0 or > 9)
+            throw new ArgumentException("Choose an MP3 encoder quality from 0 (highest) to 9 (fastest).", nameof(settings));
+        if (settings.JointStereo is not null && settings.Channels == 1)
+            throw new ArgumentException("Joint stereo applies only to stereo MP3 output.", nameof(settings));
+        if (settings.LowpassHz is < 5000 or > 22000)
+            throw new ArgumentException("Choose an MP3 lowpass from 5000 to 22000 Hz, or leave it automatic.", nameof(settings));
+        if (settings.CompressionLevel is { } compression && (format != "flac" || compression is < 0 or > 8))
+            throw new ArgumentException("FLAC compression level must be 0 (fastest) to 8 (smallest).", nameof(settings));
         if (settings.BitRateKbps is { } rate && (format == "mp3" ? !Mp3BitRates.Contains(rate) : format != "aac" || rate is < 16 or > 512))
             throw new ArgumentException("Choose a standard MP3 bitrate from 32 to 320 kbps, or AAC from 16 to 512 kbps. Lossless formats do not use a target bitrate.", nameof(settings));
         if (settings.MetadataTags is { } tags)

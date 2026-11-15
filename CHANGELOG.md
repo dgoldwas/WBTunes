@@ -1,5 +1,13 @@
 # Update log
 
+## 2026.11.14.02 — 2026-11-14
+
+- Converting a batch of songs is about four times faster on a 12-core PC. WBTunes now converts one song per CPU core at the same time instead of two. Choose how many under Simultaneous conversions in Conversion settings.
+- More MP3 settings: constant, variable (V0–V9) or average bitrate, encoder quality from Highest to Very fast, joint or simple stereo, and a lowpass cutoff.
+- FLAC compression level, from 0 (fastest) to 8 (smallest).
+- Ten built-in conversion presets, including MP3 V0, V2, 320 and 192 kbps, AAC 256 kbps, FLAC level 8 and CD quality, Apple Lossless and CD-quality WAV.
+- Conversion settings remember every option from the last conversion, including MP3 V0.
+
 ## 2026.11.14.01 — 2026-11-14
 
 - Imported songs keep accented letters in their tags. A title such as "Cello Étude Suite" was read as "Cello Ã‰tude Suite". Songs imported with garbled tags keep them until they're removed and imported again.
