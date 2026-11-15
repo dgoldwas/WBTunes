@@ -1,24 +1,9 @@
 # Update log
 
-## 2026.11.15.04 — 2026-11-15
+## 2026.11.15.05 — 2026-11-15
 
-- In a wide or maximized window, the search box grows to fill the player row once the now-playing capsule is at its widest.
-- The minimize, maximize and close buttons no longer show twice. Windows was drawing its own set behind WBTunes's.
-
-## 2026.11.15.03 — 2026-11-15
-
-- The sidebar runs the full height of the window, and the player sits above the song list, beside the sidebar. The now-playing capsule and the search box are wider to fill the row.
-- Playlist folders open as you left them. Before, every folder was expanded each time WBTunes started.
-
-## 2026.11.15.02 — 2026-11-15
-
-- The player row is taller and tighter: previous, play and next, the now-playing capsule and volume sit together, and the capsule is wider, showing the title on one line with the artist and album beneath it.
-- The search box is wider.
-
-## 2026.11.15.01 — 2026-11-15
-
-- A new look, Glass. The window draws its own title bar with File, Edit and View in it, and on Windows 11 the Mica backdrop shows behind the title bar, player and sidebar. Songs and albums sit on one solid card, so lists keep sharp text and scroll as quickly as before.
-- The player has a row of its own: previous, play and next, then one capsule with the cover, times, title, shuffle, repeat and Now Playing, and a thin seek line along its bottom. Volume and search sit to the right; search shows Ctrl K when floating search is on. In a narrow window the times go and volume and search fold down to their icons. Right-click Play for Stop.
+- A new look, Glass. The window draws its own title bar with File, Edit and View in it, and on Windows 11 the Mica backdrop shows behind the title bar, player and sidebar. Songs and albums sit on one solid card, so lists keep sharp text and scroll as quickly as before. The sidebar runs the full height of the window.
+- The player sits above the song list: previous, play and next, then a capsule with the cover, times, the title over its artist and album, shuffle, repeat and Now Playing, with a thin seek line along its bottom, then volume. Together they take two thirds of the row and search the other third; search shows Ctrl K when floating search is on. In a narrow window the times go and volume and search fold down to their icons. Right-click Play for Stop.
 - Choose a tint colour in Preferences › Appearance: Butter, Graphite, Sky, Mint, Rose, Violet or Coral. It colours Play, the progress line, the playing song and focus rings, and with Tint selected songs on, the selection too. The theme (light or dark) is there as well, and both preview as you choose.
 - The view's header names it, says what a playlist holds, and shows each filter in force (the search and every column browser choice) as a chip you can clear with its ×. Play, Shuffle and Edit details sit beside it. Shuffle plays everything in the list in random order.
 - Song lists drop the stripes and gridlines; hover and selection carry the rows. A run of selected songs reads as one rounded shape, the playing song gets a speaker in front of its title, and the footer sums up a selection of more than one song.
@@ -29,6 +14,7 @@
 - The Albums grid has flat cards with rounded covers, and its Sort and Show choices sit in the header beside a List / Grid switch.
 - Now Playing follows the light or dark theme, takes its tint from the cover at a lightness that stays readable, and shows the queue in a panel with where you are in it. Its backdrop no longer drifts, so the window stops redrawing while the stage is open.
 - Dragging songs shows a small chip with the count, the playlist under the pointer gets a tinted ring, and reordering shows an accent line where the songs will land.
+- Playlist folders open as you left them. Before, every folder was expanded each time WBTunes started.
 - Faster: switching between Songs, Albums and Discover no longer restyles the whole window, and selecting songs no longer reads the whole selection unless more than one is selected.
 
 ## 2026.11.14.03 — 2026-11-14
