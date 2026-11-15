@@ -21,6 +21,8 @@ namespace WBTunes.Desktop;
 public partial class MainWindow : Window
 {
     void UpdateTitleBarTheme() => ThemePalette.ApplyTitleBar(this);
+    // Set before the window is shown when the saved position, size and maximized state were applied.
+    bool placementRestored;
     sealed record FacetChoice(string Label, string? Value, bool IsAll = false);
     // Segoe Fluent Icons / Segoe MDL2 Assets code points shared by the sidebar and player controls.
     static string Glyph(int codePoint) => char.ConvertFromUtf32(codePoint);
@@ -146,7 +148,7 @@ public partial class MainWindow : Window
             column.IsReadOnly = !InlineEditFields.Contains(column.SortMemberPath);
             if (!column.IsReadOnly && column is DataGridTextColumn text) text.EditingElementStyle = (Style)FindResource("InlineTrackEditor");
         }
-        SourceInitialized += (_, _) => UpdateTitleBarTheme();
+        SourceInitialized += (_, _) => { UpdateTitleBarTheme(); placementRestored = WindowPlacement.Apply(this, settings.WindowPlacement); };
         albumArt = new AlbumArtLoader(Dispatcher, () => VisualTreeHelper.GetDpi(TracksGrid).DpiScaleX, lifetime.Token);
         AlbumArtworkMenu.IsChecked = settings.AlbumArtworkInSongList;
         DarkModeMenu.IsChecked = settings.DarkMode;
@@ -218,9 +220,10 @@ public partial class MainWindow : Window
         centeredText.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
         foreach (var column in TracksGrid.Columns.OfType<DataGridTextColumn>()) column.ElementStyle = centeredText;
         UpdateSidebarArtworkSize();
-        if (settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth)
+        // Settings saved before window placement was remembered only have a size.
+        if (!placementRestored && settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth)
             Width = settings.WindowWidth;
-        if (settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight)
+        if (!placementRestored && settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight)
             Height = settings.WindowHeight;
         foreach (var layout in settings.Columns.OrderBy(c => c.Index))
         {
@@ -2301,6 +2304,7 @@ public partial class MainWindow : Window
         if (SidebarColumn.ActualWidth >= 180) settings.SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 420);
         settings.WindowWidth = WindowState == WindowState.Normal ? Width : RestoreBounds.Width;
         settings.WindowHeight = WindowState == WindowState.Normal ? Height : RestoreBounds.Height;
+        if (WindowPlacement.Read(this) is { } placement) settings.WindowPlacement = placement;
         settings.Columns = SongColumns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
         if (TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
         {
@@ -3223,6 +3227,7 @@ public partial class MainWindow : Window
         public int VisualAlbumOffset { get; set; }
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
+        public SavedWindowPlacement? WindowPlacement { get; set; }
         public double SidebarWidth { get; set; } = 248;
         public bool SidebarCollapsed { get; set; }
         public List<ColumnLayout> Columns { get; set; } = new();
