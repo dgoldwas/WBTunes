@@ -1,8 +1,9 @@
 # Update log
 
-## 2026.11.15.06 — 2026-11-15
+## 2026.11.15.07 — 2026-11-15
 
 - The player takes three quarters of its row and search the last quarter.
+- A small button after the View menu hides and shows the sidebar, as View › Show sidebar does.
 
 ## 2026.11.15.05 — 2026-11-15
 

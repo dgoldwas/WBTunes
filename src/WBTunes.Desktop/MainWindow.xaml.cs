@@ -2488,6 +2488,9 @@ public partial class MainWindow : Window
         SidebarSplitter.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarRoot.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         SidebarMenu.IsChecked = !collapsed;
+        SidebarToggleButton.Content = collapsed ? ShowPaneGlyph : HidePaneGlyph;
+        SidebarToggleButton.ToolTip = collapsed ? "Show sidebar" : "Hide sidebar";
+        System.Windows.Automation.AutomationProperties.SetName(SidebarToggleButton, collapsed ? "Show sidebar" : "Hide sidebar");
         ContentCard.Margin = collapsed ? new Thickness(8, 0, 8, 8) : new Thickness(0, 0, 8, 8);
         if (save) SaveSettings();
     }
