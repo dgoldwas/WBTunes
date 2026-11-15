@@ -142,11 +142,17 @@ internal static class Dialogs
         box.DropDownClosed += (_, _) => { typing = false; typed = null; List(""); };
     }
     /// <summary>The song Song Info moves on to, and where that leaves it in the list.</summary>
+    /// <summary>Where Song Info was last left. The main window loads it from settings and saves it again through <see cref="SongInfoPlacementSaved"/>.</summary>
+    internal static SavedWindowPlacement? SongInfoPlacement;
+    internal static Action<SavedWindowPlacement>? SongInfoPlacementSaved;
     internal sealed record SongInfoStep(IReadOnlyList<Track> Tracks, (string Label, string Value)[] Fields, bool CanPrevious, bool CanNext);
     /// <summary>Opens Song Info. Previous and Next call step, which saves and returns the neighbor (or null to stay), and the same window then shows that song.</summary>
     public static TrackDetailsResult? TrackDetails(Window owner, IReadOnlyList<Track> tracks, (string Label, string Value)[] fields, Func<string, IReadOnlyList<string>> suggestions, bool openArtwork = false, bool canPrevious = false, bool canNext = false, Func<TrackDetailsResult, Task<SongInfoStep?>>? step = null)
     {
-        var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var window = new Window { Owner = owner, Title = tracks.Count == 1 ? "Song Info" : $"Edit {tracks.Count:N0} Songs", Width = 540, Height = 760, MinWidth = 500, MinHeight = 590, WindowStartupLocation = SongInfoPlacement == null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.Manual };
+        // Song Info opens where it was last left, at the size it was left.
+        window.SourceInitialized += (_, _) => { if (!WindowPlacement.Apply(window, SongInfoPlacement)) window.WindowStartupLocation = WindowStartupLocation.CenterOwner; };
+        window.Closing += (_, _) => { if (WindowPlacement.Read(window) is { } placement) { SongInfoPlacement = placement; SongInfoPlacementSaved?.Invoke(placement); } };
         // As in iTunes, moving into a field by tabbing or clicking selects its text so typing replaces it; a second click places the caret. The editable boxes set
         // their own selection as they take focus, so this waits for that.
         window.AddHandler(UIElement.GotKeyboardFocusEvent, new System.Windows.Input.KeyboardFocusChangedEventHandler((_, e) =>

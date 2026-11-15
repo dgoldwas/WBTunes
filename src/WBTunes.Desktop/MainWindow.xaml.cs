@@ -167,6 +167,8 @@ public partial class MainWindow : Window
         ThemePalette.Apply(settings.DarkMode, settings.Tint, settings.TintSelection);
         InitializeComponent();
         statusTimer.Tick += (_, _) => { statusTimer.Stop(); StatusToast.Visibility = Visibility.Collapsed; };
+        Dialogs.SongInfoPlacement = settings.SongInfoPlacement;
+        Dialogs.SongInfoPlacementSaved = placement => { settings.SongInfoPlacement = placement; SaveSettings(); };
         PlaylistsTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
         PlaylistsTree.AddHandler(TreeViewItem.CollapsedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
         InitializeGlassChrome();
@@ -3425,6 +3427,7 @@ public partial class MainWindow : Window
         public double WindowWidth { get; set; } = 1460;
         public double WindowHeight { get; set; } = 940;
         public SavedWindowPlacement? WindowPlacement { get; set; }
+        public SavedWindowPlacement? SongInfoPlacement { get; set; }
         public double SidebarWidth { get; set; } = 240;
         /// <summary>The ids of the playlist folders the sidebar shows collapsed.</summary>
         public List<long> CollapsedPlaylistFolders { get; set; } = new();

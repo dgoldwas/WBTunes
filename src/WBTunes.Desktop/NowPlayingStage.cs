@@ -123,7 +123,7 @@ public sealed class NowPlayingStage : Grid
         // Cover on the left, words on the right.
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.Margin = new Thickness(0, 30, 0, 0); body.SizeChanged += (_, _) => FitToSize();
+        body.Margin = new Thickness(0, 30, 0, 26); body.SizeChanged += (_, _) => FitToSize();
         SetRow(body, 1); layout.Children.Add(body);
 
         coverPlaceholder = new Border { Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), Child = new TextBlock { Text = "\uEC4F", FontFamily = (FontFamily)owner.FindResource("IconFont"), FontSize = 96, Foreground = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };

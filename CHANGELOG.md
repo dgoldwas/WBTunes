@@ -1,9 +1,11 @@
 # Update log
 
-## 2026.11.15.09 — 2026-11-15
+## 2026.11.15.10 — 2026-11-15
 
 - Rename a playlist or folder in place: double-click its name, select it and press F2, or choose Rename from its right-click menu. Enter or clicking away saves the new name, and Escape keeps the old one. There's no longer a separate rename window.
 - A playlist's right-click menu shows Edit smart playlist rules only for smart playlists.
+- Song Info and Edit Songs open where you last left them, at the size you left them.
+- Now Playing leaves more room between the cover and song list and the waveform below them.
 
 ## 2026.11.15.08 — 2026-11-15
 
