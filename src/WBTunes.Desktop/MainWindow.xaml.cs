@@ -167,6 +167,8 @@ public partial class MainWindow : Window
         ThemePalette.Apply(settings.DarkMode, settings.Tint, settings.TintSelection);
         InitializeComponent();
         statusTimer.Tick += (_, _) => { statusTimer.Stop(); StatusToast.Visibility = Visibility.Collapsed; };
+        PlaylistsTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
+        PlaylistsTree.AddHandler(TreeViewItem.CollapsedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
         InitializeGlassChrome();
         foreach (var column in TracksGrid.Columns)
         {
@@ -589,6 +591,8 @@ public partial class MainWindow : Window
             {
                 Header = SidebarLabel(p.IsFolder ? FolderGlyph : p.IsSmart ? SmartPlaylistGlyph : PlaylistGlyph, p.Name),
                 Tag = p,
+                // Folders open as they were left.
+                IsExpanded = !(p.IsFolder && settings.CollapsedPlaylistFolders?.Contains(p.Id) == true),
                 ToolTip = p.Name + "\n" + (p.IsSmart
                     ? string.IsNullOrEmpty(p.SmartQueryJson)
                         ? "Imported iTunes smart playlist — shows its saved membership; original rules are preserved but not evaluated."
@@ -621,6 +625,15 @@ public partial class MainWindow : Window
             }
         }
         finally { changing = false; }
+    }
+    /// <summary>Remembers which playlist folders are collapsed, so the sidebar reopens as it was left.</summary>
+    void PlaylistFolder_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (changing || e.OriginalSource is not TreeViewItem { Tag: Playlist { IsFolder: true } folder } node) return;
+        settings.CollapsedPlaylistFolders ??= new();
+        var changed = node.IsExpanded ? settings.CollapsedPlaylistFolders.Remove(folder.Id) : !settings.CollapsedPlaylistFolders.Contains(folder.Id);
+        if (!node.IsExpanded && changed) settings.CollapsedPlaylistFolders.Add(folder.Id);
+        if (changed) SaveSettings();
     }
     async void AllAudio_Click(object sender, RoutedEventArgs e)
     {
@@ -3367,6 +3380,8 @@ public partial class MainWindow : Window
         public double WindowHeight { get; set; } = 940;
         public SavedWindowPlacement? WindowPlacement { get; set; }
         public double SidebarWidth { get; set; } = 240;
+        /// <summary>The ids of the playlist folders the sidebar shows collapsed.</summary>
+        public List<long> CollapsedPlaylistFolders { get; set; } = new();
         public bool SidebarCollapsed { get; set; }
         public List<ColumnLayout> Columns { get; set; } = new();
         public List<string> VisibleFacetFields { get; set; } = new() { "Genre", "Artist", "Album", "Composer", "Grouping" };

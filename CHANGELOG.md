@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.15.03 — 2026-11-15
+
+- The sidebar runs the full height of the window, and the player sits above the song list, beside the sidebar. The now-playing capsule and the search box are wider to fill the row.
+- Playlist folders open as you left them. Before, every folder was expanded each time WBTunes started.
+
 ## 2026.11.15.02 — 2026-11-15
 
 - The player row is taller and tighter: previous, play and next, the now-playing capsule and volume sit together, and the capsule is wider, showing the title on one line with the artist and album beneath it.

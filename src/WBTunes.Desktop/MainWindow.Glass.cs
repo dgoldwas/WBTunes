@@ -17,7 +17,7 @@ public partial class MainWindow
     const int WmNcHitTest = 0x84, WmNcMouseMove = 0xA0, WmNcLButtonDown = 0xA1, WmNcLButtonUp = 0xA2, WmNcMouseLeave = 0x2A2, HtMaxButton = 9;
     bool maximizeHovered, maximizePressed, narrowPlayerRow;
     /// <summary>Below this width the player row folds the times, volume slider and search field down to icons.</summary>
-    const double NarrowWidth = 1120;
+    const double NarrowWidth = 860;
 
     void InitializeGlassChrome()
     {
@@ -117,7 +117,7 @@ public partial class MainWindow
     void UpdatePlayerRowLayout()
     {
         if (!IsInitialized || SearchPill == null) return;
-        var narrow = ActualWidth > 0 && ActualWidth < NarrowWidth;
+        var narrow = PlayerRow.ActualWidth > 0 && PlayerRow.ActualWidth < NarrowWidth;
         if (narrow != narrowPlayerRow)
         {
             narrowPlayerRow = narrow;
@@ -125,7 +125,7 @@ public partial class MainWindow
             MuteButton.ToolTip = narrow ? "Mute (scroll to change the volume)" : settings.Muted ? "Unmute" : "Mute";
         }
         var folded = narrow && !SearchBox.IsKeyboardFocusWithin && SearchBox.Text.Length == 0 && !SearchField.IsDropDownOpen;
-        SearchPill.Width = folded ? 34 : narrow ? 240 : 300;
+        SearchPill.Width = folded ? 34 : narrow ? 240 : 340;
         SearchTextArea.Visibility = SearchField.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
         SearchIcon.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;
         SearchPill.Margin = new Thickness(narrow ? 8 : 14, 0, 0, 0);
@@ -140,6 +140,7 @@ public partial class MainWindow
         e.Handled = true;
     }
     void SearchBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) => UpdatePlayerRowLayout();
+    void PlayerRow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePlayerRowLayout();
 
     async void ShuffleView_Click(object sender, RoutedEventArgs e)
     {
