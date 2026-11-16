@@ -280,7 +280,7 @@ internal static class Dialogs
             navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 14, 0, 20) }; DockPanel.SetDock(navigation, Dock.Left); footer.Children.Add(navigation);
             void AddStep(string label, string tip, int step, bool enabled)
             {
-                var button = new Button { Content = label == "‹" ? "E76B" : "E76C", Style = (Style)Application.Current.FindResource("IconButton"), FontSize = 11, Margin = new Thickness(0, 0, 4, 0), ToolTip = tip, IsEnabled = enabled };
+                var button = new Button { Content = label == "‹" ? "\uE76B" : "\uE76C", Style = (Style)Application.Current.FindResource("IconButton"), FontSize = 11, Margin = new Thickness(0, 0, 4, 0), ToolTip = tip, IsEnabled = enabled };
                 System.Windows.Automation.AutomationProperties.SetName(button, tip);
                 button.Click += (_, _) => requestStep(collect(step)); navigation.Children.Add(button); navigationButtons[tip] = button;
             }

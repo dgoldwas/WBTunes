@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.16.01 — 2026-11-16
+
+- Song Info's Previous song and Next song buttons show their arrows again. They had shown empty boxes since the Glass redesign.
+
 ## 2026.11.15.12 — 2026-11-15
 
 - Find and replace in the songs you've selected, or a whole album: press Ctrl+H, or choose Find and replace… from the song list's or an album's right-click menu, or Edit › Find and Replace…. Pick the one field to search (title, artist, album, genre, comments and so on), what to find and what to put in its place; Match case is optional. As you type it says how many songs would change and shows an example. Changing artist or album moves managed files to match, and changing a title renames them, as Song Info does.
