@@ -86,7 +86,9 @@ public partial class MainWindow : Window
     readonly CancellationTokenSource lifetime = new();
     CancellationTokenSource? refreshCancellation;
     readonly Dictionary<string, IReadOnlyList<string>> facetCache = new();
+    readonly Dictionary<string, bool> compilationFacetCache = new();
     string facetCacheVersion = "";
+    bool tracksNeedRefresh, facetsNeedRefresh, restoringSavedFacets;
     CancellationTokenSource? jobCancellation;
     string jobMediaRoot = ""; bool jobManageImports;
     CancellationToken JobToken => jobCancellation?.Token ?? lifetime.Token;
@@ -278,7 +280,12 @@ public partial class MainWindow : Window
         if (playlistId.HasValue && playlists.All(p => p.Id != playlistId || p.IsFolder)) playlistId = null;
         if (playlistId.HasValue) ViewTitle.Text = playlists.First(p => p.Id == playlistId).Name;
         RestoreViewSort();
-        await RefreshAsync();
+        if (settings.VisualLibraryView) TracksView.Visibility = Visibility.Collapsed;
+        if (!(settings.VisualLibraryView ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs))
+            FacetScroller.Visibility = Visibility.Collapsed;
+        restoringSavedFacets = settings.BrowserSelections?.Values.Any(values => values.Count > 0) == true;
+        try { await RefreshAsync(); }
+        finally { restoringSavedFacets = false; }
         changing = true;
         SearchBox.Text = settings.SearchText ?? "";
         // With no search, selection or grouping to restore, the list just loaded is already the one to show.
@@ -352,12 +359,16 @@ public partial class MainWindow : Window
         var databaseVersion = xmlMonitor?.Version ?? -1;
         var restorePendingSelections = false;
         var q = Query();
-        if (visualLibrary != null && settings.VisualLibraryView && !RemoteView)
+        if (visualLibrary != null && VisualLibraryHost.Visibility == Visibility.Visible && !RemoteView)
             visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
+        var loadTracks = TracksView.Visibility == Visibility.Visible;
+        var loadFacets = FacetScroller.Visibility == Visibility.Visible || restoringSavedFacets || pendingFacetSelections.Count > 0;
+        tracksNeedRefresh |= !loadTracks;
+        facetsNeedRefresh |= !loadFacets;
         var useAlbumArtists = UseAlbumArtists.IsChecked == true;
         var groupCompilations = GroupCompilations.IsChecked == true;
         var groupField = SelectedGroupField();
-        var facetFields = facetLists.Keys.ToArray();
+        var facetFields = loadFacets ? facetLists.Keys.ToArray() : Array.Empty<string>();
         if (!busy)
             Status.Text = "Loading library view…";
         await refreshGate.WaitAsync();
@@ -371,24 +382,31 @@ public partial class MainWindow : Window
             var playDependent = facetFields.Any(field => field is "PlayCount" or "SkipCount" or "LastPlayed")
                 || !string.IsNullOrWhiteSpace(q.Search) && q.SearchField is "All" or "Play count" or "Skip count" or "Last played"
                 || playlists.Any(p => p.Id == q.PlaylistId && p.IsSmart);
-        var data = await Task.Run(async () =>
+            var data = await Task.Run(async () =>
             {
-                if (selectedClient == null && databaseVersion >= 0)
+                if (selectedClient == null && databaseVersion >= 0 && loadFacets)
                 {
                     var cacheVersion = playDependent ? $"data:{databaseVersion}" : $"catalog:{store.GetCatalogVersion()}";
-                    if (cacheVersion != facetCacheVersion) { facetCache.Clear(); facetCacheVersion = cacheVersion; }
+                    if (cacheVersion != facetCacheVersion)
+                    {
+                        facetCache.Clear();
+                        compilationFacetCache.Clear();
+                        facetCacheVersion = cacheVersion;
+                    }
                 }
-                var remotePage = selectedClient == null ? default : await selectedClient.BrowseAsync(q, lifetime.Token);
+                var remotePage = selectedClient == null ? default : await selectedClient.BrowseAsync(q, token);
                 // Local queries use separate connections and run side by side; WAL lets them read together.
                 var summaryTask = selectedClient == null ? Task.Run(() => store.GetSummary(q, token), token) : Task.FromResult(remotePage.Summary);
-                var tracksTask = selectedClient == null ? Task.Run(() => store.QueryTracks(q, token).ToList(), token) : Task.FromResult(remotePage.Tracks.Select(x => x.Metadata).ToList());
+                var tracksTask = !loadTracks ? Task.FromResult(new List<Track>()) : selectedClient == null
+                    ? Task.Run(() => store.QueryTracks(q, token).ToList(), token) : Task.FromResult(remotePage.Tracks.Select(x => x.Metadata).ToList());
                 var sharedTracks = selectedClient == null ? Array.Empty<SharedTrack>() : remotePage.Tracks.ToArray();
                 var groupColumn = groupField == "Artist" && useAlbumArtists ? "AlbumArtist" : groupField;
-                var groupsTask = groupColumn == "None" ? Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>())
-                    : selectedClient == null ? Task.Run(() => store.GetGroupCounts(groupColumn, q, token), token) : selectedClient.GetGroupsAsync(groupColumn, q, lifetime.Token);
+                var groupsTask = !loadTracks || groupColumn == "None" ? Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>())
+                    : selectedClient == null ? Task.Run(() => store.GetGroupCounts(groupColumn, q, token), token) : selectedClient.GetGroupsAsync(groupColumn, q, token);
                 var facets = new Dictionary<string, IReadOnlyList<string>>();
                 var facetTasks = new List<(string Field, string CacheKey, Task<IReadOnlyList<string>> Values)>();
                 var compilationTask = Task.FromResult(false);
+                string? newCompilationKey = null;
                 foreach (var f in facetFields)
                 {
                     var fq = CopyQuery(q);
@@ -396,23 +414,40 @@ public partial class MainWindow : Window
                     typeof(TrackQuery).GetProperty(filterName)?.SetValue(fq, null);
                     var listName = filterName switch { "Artist" => "Artists", "AlbumArtist" => "AlbumArtists", "Album" => "Albums", "Genre" => "Genres", "Composer" => "Composers", "Grouping" => "Groupings", "Year" => "Years", "TrackNumber" => "TrackNumbers", "DiscNumber" => "DiscNumbers", "Rating" => "Ratings", "PlayCount" => "PlayCounts", "SkipCount" => "SkipCounts", "Compilation" => "CompilationStates", "Enabled" => "EnabledStates", "Kind" => "Kinds", "DateAdded" => "DateAddedDays", "LastPlayed" => "LastPlayedDays", _ => "" };
                     if (listName != "") { object emptyList = filterName switch { "Year" or "TrackNumber" or "DiscNumber" or "Rating" or "Compilation" or "Enabled" => new List<int>(), "PlayCount" or "SkipCount" => new List<long>(), _ => new List<string>() }; typeof(TrackQuery).GetProperty(listName)!.SetValue(fq, emptyList); }
+                    token.ThrowIfCancellationRequested();
+                    // Sorting and pagination do not affect facet membership.
+                    fq.Offset = 0; fq.Limit = 1; fq.SortBy = "Title"; fq.Desc = false; fq.Sorts.Clear();
                     if (f == "Artist" && groupCompilations)
                     {
                         fq.Artist = null; fq.Artists.Clear(); fq.AlbumArtist = null; fq.AlbumArtists.Clear(); fq.CompilationArtistGroup = false;
                         fq.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 0 };
                         var compilationQuery = CopyQuery(fq);
                         compilationQuery.CompilationStates = q.CompilationStates.Count > 0 ? q.CompilationStates.ToList() : new List<int> { 1 };
-                        compilationTask = selectedClient == null ? Task.Run(() => store.GetSummary(compilationQuery, token).Tracks > 0, token) : Task.FromResult((await selectedClient.BrowseAsync(compilationQuery, lifetime.Token)).Summary.Tracks > 0);
+                        if (selectedClient != null)
+                            compilationTask = Task.FromResult((await selectedClient.BrowseAsync(compilationQuery, token)).Summary.Tracks > 0);
+                        else
+                        {
+                            var compilationKey = JsonSerializer.Serialize(compilationQuery);
+                            if (databaseVersion >= 0 && compilationFacetCache.TryGetValue(compilationKey, out var available))
+                                compilationTask = Task.FromResult(available);
+                            else
+                            {
+                                compilationTask = Task.Run(() => store.HasMatchingTracks(compilationQuery, token), token);
+                                if (databaseVersion >= 0) newCompilationKey = compilationKey;
+                            }
+                        }
                     }
-                    token.ThrowIfCancellationRequested();
-                    // Sorting and pagination do not affect facet membership.
-                    fq.Offset = 0; fq.Limit = 1; fq.SortBy = "Title"; fq.Desc = false; fq.Sorts.Clear();
                     var cacheKey = filterName + JsonSerializer.Serialize(fq);
                     if (selectedClient == null && databaseVersion >= 0 && facetCache.TryGetValue(cacheKey, out var cached)) facets[f] = cached;
                     else if (selectedClient == null) facetTasks.Add((f, cacheKey, Task.Run(() => store.GetFacets(filterName, fq, token), token)));
                     else facets[f] = await selectedClient.GetFacetsAsync(filterName, fq, token);
                 }
                 await Task.WhenAll(facetTasks.Select(task => (Task)task.Values).Append(summaryTask).Append(tracksTask).Append(groupsTask).Append(compilationTask));
+                if (newCompilationKey != null)
+                {
+                    if (compilationFacetCache.Count >= 128) compilationFacetCache.Clear();
+                    compilationFacetCache[newCompilationKey] = compilationTask.Result;
+                }
                 foreach (var (field, cacheKey, values) in facetTasks)
                 {
                     facets[field] = values.Result;
@@ -422,14 +457,16 @@ public partial class MainWindow : Window
             });
             if (version != refreshVersion || closing)
                 return;
+            token.ThrowIfCancellationRequested();
             total = data.summary.Tracks;
-            page = data.tracks;
-            remoteRows.Clear(); foreach (var shared in data.sharedTracks) remoteRows[shared.Id] = shared;
+            var applyFacets = loadFacets && (FacetScroller.Visibility == Visibility.Visible || restoringSavedFacets || pendingFacetSelections.Count > 0);
+            facetsNeedRefresh = !applyFacets;
             changing = true;
             try
             {
-                foreach (var (field, list) in facetLists)
+                foreach (var field in applyFacets ? facetFields : Array.Empty<string>())
                 {
+                    var list = facetLists[field];
                     var old = SelectedValues(list);
                     if (old.Count == 0 && pendingFacetSelections.TryGetValue(field, out var pending)) old = pending;
                     var values = data.facets.GetValueOrDefault(field) ?? Array.Empty<string>();
@@ -450,27 +487,33 @@ public partial class MainWindow : Window
                     var found = old.Select(value => choices.FirstOrDefault(choice => !choice.IsAll && choice.Value == value)).Where(choice => choice != null).Cast<FacetChoice>().ToArray();
                     if (found.Length == 0) list.SelectedIndex = 0; else { foreach (var choice in found) list.SelectedItems.Add(choice); restorePendingSelections |= pendingFacetSelections.ContainsKey(field); }
                 }
-                pendingFacetSelections.Clear();
+                if (applyFacets) pendingFacetSelections.Clear();
             }
             finally { changing = false; }
-            var selectedKeys = TracksGrid.SelectedItems.Cast<TrackRow>().Select(row => (row.Track.Id, row.Track.PlaylistPosition)).ToHashSet();
-            var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
-            if (selectedClient == null) AssignAlbumBlocks(rows);
             // Changing the selection would end an edit that started while this refresh was running, so leave the list alone until it ends.
             if (inlineEditing) { inlineEditsPending = true; return; }
-            // A reorder renumbers the playlist, so the moved tracks are found again by their new positions.
-            var movedPositions = reselectPlaylistPositions; reselectPlaylistPositions = null;
-            TracksGrid.SelectedItems.Clear();
-            TracksGrid.ItemsSource = rows;
-            UpdateSortControls();
-            foreach (var row in rows)
-                if (movedPositions != null ? row.Track.PlaylistPosition is long moved && movedPositions.Contains(moved) : selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
-            ApplyGrouping();
-            UpdatePlayingMarkers(force: true);
-            if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
+            tracksNeedRefresh = !loadTracks || TracksView.Visibility != Visibility.Visible;
+            if (!tracksNeedRefresh)
+            {
+                page = data.tracks;
+                remoteRows.Clear(); foreach (var shared in data.sharedTracks) remoteRows[shared.Id] = shared;
+                var selectedKeys = TracksGrid.SelectedItems.Cast<TrackRow>().Select(row => (row.Track.Id, row.Track.PlaylistPosition)).ToHashSet();
+                var rows = page.Select(t => new TrackRow(t, data.groupColumn, data.groups)).ToList();
+                if (selectedClient == null) AssignAlbumBlocks(rows);
+                // A reorder renumbers the playlist, so the moved tracks are found again by their new positions.
+                var movedPositions = reselectPlaylistPositions; reselectPlaylistPositions = null;
+                TracksGrid.SelectedItems.Clear();
+                TracksGrid.ItemsSource = rows;
+                UpdateSortControls();
+                foreach (var row in rows)
+                    if (movedPositions != null ? row.Track.PlaylistPosition is long moved && movedPositions.Contains(moved) : selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
+                ApplyGrouping();
+                UpdatePlayingMarkers(force: true);
+                if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
+                trackPageText = total == 0 ? "" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
+            }
             viewSummary = $"{total:N0} {(total == 1 ? "song" : "songs")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)}";
             UpdateSummary();
-            trackPageText = total == 0 ? "" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             UpdatePageFooter();
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
             // A playlist says what it is and what it holds under its name; a shared library says it can't be changed.
@@ -541,7 +584,7 @@ public partial class MainWindow : Window
     /// <summary>The footer says what the view holds; while more than one song is selected it sums up the selection instead.</summary>
     void UpdateSummary()
     {
-        var selected = TracksGrid.SelectedItems.Count > 1 ? Selection() : (IReadOnlyCollection<Track>)Array.Empty<Track>();
+        var selected = TracksView.Visibility == Visibility.Visible && TracksGrid.SelectedItems.Count > 1 ? Selection() : (IReadOnlyCollection<Track>)Array.Empty<Track>();
         if (selected.Count <= 1) { SummaryStrong.Text = ""; Summary.Text = viewSummary; return; }
         var count = selected.Count;
         long bytes = 0, duration = 0;
@@ -2853,6 +2896,19 @@ public partial class MainWindow : Window
         BrowserRow.Height = visible ? new GridLength(Math.Clamp(settings.ColumnBrowserHeight, 80, 800)) : new GridLength(0);
         if (settings.VisualLibraryView) settings.ColumnBrowserVisibleAlbums = visible;
         else settings.ColumnBrowserVisibleSongs = visible;
+        if (visible) RefreshReopenedPanes();
+    }
+    void RefreshReopenedPanes()
+    {
+        bool NeedsRefresh() => tracksNeedRefresh && TracksView.Visibility == Visibility.Visible
+            || facetsNeedRefresh && FacetScroller.Visibility == Visibility.Visible;
+        if (!IsLoaded || !NeedsRefresh()) return;
+        var version = refreshVersion;
+        // Navigation can change the playlist and start its own refresh before this runs.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+        {
+            if (version == refreshVersion && NeedsRefresh()) await RefreshAsync();
+        });
     }
     void BrowserSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
@@ -2955,6 +3011,8 @@ public partial class MainWindow : Window
         UpdateSearchPlaceholder();
         SelectLibrarySection(playlistId == null && mediaView != MediaCategories.Music ? SectionTag(mediaView) : visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
         UpdatePageFooter();
+        UpdateSummary();
+        RefreshReopenedPanes();
         if (save) SaveSettings();
     }
     async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectionAsync();

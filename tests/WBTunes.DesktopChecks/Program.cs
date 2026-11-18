@@ -738,6 +738,32 @@ internal static class Program
                 if (!droppedTitles.SequenceEqual(new[] { "One A", "One B", "Two A" })) throw new Exception("Album selection added the wrong tracks: " + string.Join(", ", droppedTitles));
                 albumList.SelectedItems.Clear(); albumList.SelectedIndex = 0;
                 Console.WriteLine("PASS A multi-album selection adds every track from those albums to a playlist");
+                var refreshLibrary = windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var browserMenu = (MenuItem)window.FindName("ColumnBrowserMenu");
+                albumList.SelectedIndex = -1;
+                albumList.SelectedItem = AlbumChoice("Drag One");
+                await (Task)refreshLibrary.Invoke(window, null)!;
+                grid.SelectedItem = grid.Items.OfType<MainWindow.TrackRow>().Single(row => row.Track.Title == "One A");
+                var shownRows = grid.ItemsSource;
+                var shownAlbums = albumList.ItemsSource;
+                albumsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dragStore.AddTrack(new WBTunes.Core.Track { Title = "One C", Album = "Drag One", Location = System.IO.Path.Combine(App.DataDirectory, "one-c.mp3") });
+                dragStore.AddTrack(new WBTunes.Core.Track { Title = "New facet", Album = "New album facet", Location = System.IO.Path.Combine(App.DataDirectory, "new-facet.mp3") });
+                await (Task)refreshLibrary.Invoke(window, null)!;
+                if (!ReferenceEquals(shownRows, grid.ItemsSource) || !ReferenceEquals(shownAlbums, albumList.ItemsSource))
+                    throw new Exception("Refreshing Albums rebuilt a hidden song grid or Column Browser");
+                if (albumList.SelectedItem?.GetType().GetProperty("Value")!.GetValue(albumList.SelectedItem) as string != "Drag One")
+                    throw new Exception("The hidden Column Browser lost its active album filter");
+                songsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (var attempt = 0; attempt < 100 && ReferenceEquals(shownRows, grid.ItemsSource); attempt++) await Task.Delay(20);
+                if (!grid.Items.OfType<MainWindow.TrackRow>().Select(row => row.Track.Title).OrderBy(title => title).SequenceEqual(new[] { "One A", "One B", "One C" })
+                    || !albumList.Items.Cast<object>().Any(choice => choice.GetType().GetProperty("Value")!.GetValue(choice) as string == "New album facet")
+                    || grid.SelectedItem is not MainWindow.TrackRow { Track.Title: "One A" }
+                    || !browserMenu.IsChecked)
+                    throw new Exception("Returning to Songs did not refresh the grid and browser with the active album filter");
+                albumList.SelectedItems.Clear(); albumList.SelectedIndex = 0;
+                await (Task)refreshLibrary.Invoke(window, null)!;
+                Console.WriteLine("PASS Hidden panes defer refresh and catch up with filters intact when Songs is shown");
                 var preferencesType = windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!;
                 var currentSettings = (MainWindow.Settings)windowType.GetField("settings", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
                 var preferences = (Window)Activator.CreateInstance(preferencesType, window, currentSettings, Array.Empty<AudioOutputDevice>(), App.DataDirectory)!;

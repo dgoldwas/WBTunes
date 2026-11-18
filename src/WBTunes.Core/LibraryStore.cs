@@ -1052,6 +1052,18 @@ public sealed partial class LibraryStore
         cmd.CommandText = $"SELECT count(*) FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where}";
         return (long)cmd.ExecuteScalar()!;
     }
+    public bool HasMatchingTracks(TrackQuery query, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var c = Open();
+        using var cancellation = cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        var q = ExpandSmart(query, c);
+        using var cmd = c.CreateCommand();
+        var where = Filter(q, cmd);
+        cmd.CommandText = $"SELECT EXISTS(SELECT 1 FROM tracks t {(q.PlaylistId.HasValue ? Join : "")} WHERE {where})";
+        cancellationToken.ThrowIfCancellationRequested();
+        return (long)cmd.ExecuteScalar()! != 0;
+    }
     public LibrarySummary GetSummary(TrackQuery? query = null, CancellationToken cancellationToken = default)
     {
         using var c = Open();

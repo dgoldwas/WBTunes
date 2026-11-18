@@ -74,6 +74,15 @@ try
     {
         Artist = "Other"
     }).SequenceEqual(new[] { "Other Album" }), "Cascading browser facets respect filters");
+    Check(store.HasMatchingTracks(new() { Artist = "Other", Offset = 500 })
+        && !store.HasMatchingTracks(new() { Artist = "Unknown Artist" }),
+        "Track existence respects filters and ignores pagination");
+    using (var cancelled = new CancellationTokenSource())
+    {
+        cancelled.Cancel();
+        try { store.HasMatchingTracks(new(), cancelled.Token); throw new Exception("The existence query ignored cancellation."); }
+        catch (OperationCanceledException) { }
+    }
     var visualArtistPage = store.QueryVisualArtists(new(), 0, 1);
     var visualArtistNextPage = store.QueryVisualArtists(new(), 1, 1);
     Check(visualArtistPage.SequenceEqual(new[] { "Album Artist" }) && visualArtistNextPage.SequenceEqual(new[] { "Other" }), "Visual artist paging uses album artist with track artist fallback");
@@ -81,15 +90,19 @@ try
     Check(fallbackArtistAlbum.Count == 1 && fallbackArtistAlbum[0].Album == "Other Album" && fallbackArtistAlbum[0].Artist == "Other" && fallbackArtistAlbum[0].TrackCount == 1, "Visual album queries preserve effective artist identity and filtered track counts");
     var playlists = store.GetPlaylists();
     var p = playlists.Single(x => x.PersistentId == "P");
+    var smartSnapshot = playlists.Single(x => x.PersistentId == "S");
+    Check(store.HasMatchingTracks(new() { PlaylistId = p.Id, Artist = "Other" })
+        && !store.HasMatchingTracks(new() { PlaylistId = smartSnapshot.Id, Artist = "Other" }),
+        "Track existence honors playlist membership");
     var items = store.QueryTracks(new()
     {
         PlaylistId = p.Id,
         SortBy = "PlaylistOrder"
     });
     Check(items.Select(x => x.PersistentId).SequenceEqual(new[] { "B", "A", "B" }) && p.ParentPersistentId == "F", "Playlist hierarchy, original order and duplicate occurrences retained");
-    Check(playlists.Single(x => x.PersistentId == "S").IsSmart && store.CountTracks(new()
+    Check(smartSnapshot.IsSmart && store.CountTracks(new()
     {
-        PlaylistId = playlists.Single(x => x.PersistentId == "S").Id
+        PlaylistId = smartSnapshot.Id
     }) == 1, "Imported Apple smart playlist retains snapshot");
     using (var c = new SqliteConnection($"Data Source={db}"))
     {

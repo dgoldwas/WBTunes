@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.17.01 — 2026-11-17
+
+- Faster on a large library while you're looking at Albums, or while the column browser is hidden. WBTunes no longer rebuilds the song list and browser columns you can't see, and it keeps the filters you had set. On a 320,000-song library, a refresh with both hidden takes about 60 ms instead of 240 ms, and refreshing the song list after a song plays takes about 120 ms instead of 250 ms.
+- The artist column decides whether to show Compilations with a quick lookup instead of adding up every matching song.
+
 ## 2026.11.16.01 — 2026-11-16
 
 - Song Info's Previous song and Next song buttons show their arrows again. They had shown empty boxes since the Glass redesign.
