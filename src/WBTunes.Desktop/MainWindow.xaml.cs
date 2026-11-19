@@ -205,7 +205,7 @@ public partial class MainWindow : Window
         playerTimer.Tick += (_, _) => { NoteBookPosition(); if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; if (NowPlayingOpen) nowPlayingStage!.UpdatePlayback(position, duration, player.WantsPlayback); };
         playerTimer.Start();
         jobTimer.Tick += (_, _) => UpdateJobTiming();
-        try { xmlMonitor = new LibraryChangeMonitor(store.DatabasePath); xmlTimer.Tick += (_, _) => CheckXmlExport(); xmlTimer.Start(); CheckXmlExport(); }
+        try { xmlMonitor = new LibraryChangeMonitor(store.DatabasePath); xmlTimer.Tick += (_, _) => CheckXmlExport(); xmlTimer.Start(); Dispatcher.BeginInvoke(CheckXmlExport); }
         catch (Exception ex) { xmlError = $"Library XML monitoring failed: {ex.Message}"; Status.Text = xmlError; }
         player.PlaybackCompleted += (_, completion) => Dispatcher.BeginInvoke(async () =>
         {
@@ -3392,6 +3392,8 @@ public partial class MainWindow : Window
             // A missing file is published right away; otherwise wait until the version stops changing.
             if (File.Exists(XmlLibraryPath))
             {
+                // The first export after launch waits too, and RadioStudio can't sync until it's done, so say so meanwhile.
+                if (xmlVersion < 0) ShowXmlProgress("Preparing library XML for RadioStudio…");
                 if (version != xmlPendingVersion) { xmlPendingVersion = version; xmlPendingSince = DateTime.UtcNow; return; }
                 if (DateTime.UtcNow - xmlPendingSince < XmlQuietPeriod) return;
             }
@@ -3413,7 +3415,12 @@ public partial class MainWindow : Window
         try
         {
             var started = DateTime.UtcNow;
-            await Task.Run(() => store.ExportXml(XmlLibraryPath));
+            var export = Task.Run(() => store.ExportXml(XmlLibraryPath));
+            // Quick exports finish unseen; a long one (minutes on a large library) shows a toast, since RadioStudio can't sync until it's done.
+            var shown = XmlProgressPanel.Visibility == Visibility.Visible || await Task.WhenAny(export, Task.Delay(1500)) != export;
+            if (shown && !closing) ShowXmlProgress("Updating library XML for RadioStudio…");
+            try { await export; }
+            finally { XmlProgressPanel.Visibility = Visibility.Collapsed; }
             var published = new FileInfo(XmlLibraryPath);
             xmlSnapshotStartedUtc = started; xmlFileWriteUtc = published.LastWriteTimeUtc; xmlFileLength = published.Length;
             xmlRelativeCheckAfter = DateTime.UtcNow.AddMinutes(1);
@@ -3424,8 +3431,14 @@ public partial class MainWindow : Window
                 Status.Text = "Ready";
                 if (Notice.Text.StartsWith("Library XML update failed:", StringComparison.Ordinal)) NoticeBox.Visibility = Visibility.Collapsed;
             }
+            if (shown && !busy && !closing) Status.Text = "Library XML updated. RadioStudio can sync now.";
         }
         catch (Exception ex) { RecordXmlExportFailure(ex); }
+    }
+    void ShowXmlProgress(string title)
+    {
+        XmlProgressTitle.Text = title;
+        XmlProgressPanel.Visibility = Visibility.Visible;
     }
     void RecordXmlExportFailure(Exception ex)
     {

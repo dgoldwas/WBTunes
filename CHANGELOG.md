@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.19.01 — 2026-11-19
+
+- While WBTunes is writing the library XML that RadioStudio reads, a notification at the bottom right says so, with a progress bar, so you know to wait before syncing RadioStudio. It appears right after launch, while WBTunes prepares the first update, and whenever an update takes more than a moment. When it finishes, a short message says RadioStudio can sync now.
+
 ## 2026.11.17.01 — 2026-11-17
 
 - Faster on a large library while you're looking at Albums, or while the column browser is hidden. WBTunes no longer rebuilds the song list and browser columns you can't see, and it keeps the filters you had set. On a 320,000-song library, a refresh with both hidden takes about 60 ms instead of 240 ms, and refreshing the song list after a song plays takes about 120 ms instead of 250 ms.
