@@ -65,10 +65,19 @@ internal static class Program
                     var shareButtons = Descendants(sharesWindow).OfType<Button>().ToArray();
                     if (!shareButtons.Any(button => button.Content as string == "Copy link and password" && button.IsEnabled) || !shareButtons.Any(button => button.Content as string == "Stop sharing…" && button.IsEnabled))
                         throw new Exception("Active Shares doesn't offer the link and password, or stopping, for a protected share");
+                    // The system ListView is white in either theme; in dark mode its rows and headings must be light on dark.
+                    var applyTheme = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.ThemePalette", throwOnError: true)!.GetMethod("Apply", new[] { typeof(bool), typeof(string), typeof(bool) })!;
+                    applyTheme.Invoke(null, new object[] { true, "Butter", true }); sharesWindow.UpdateLayout();
+                    static double Lightness(Brush brush) => brush is SolidColorBrush { Color: var c } ? (.2126 * c.R + .7152 * c.G + .0722 * c.B) / 255 : -1;
+                    var heading = Descendants(shareList).OfType<GridViewColumnHeader>().First(header => header.Content as string == "Name");
+                    var shareRow = Descendants(shareList).OfType<ListViewItem>().First();
+                    var darkReadable = Lightness(shareList.Background) is >= 0 and < .3 && Lightness(heading.Foreground) > .5 && Lightness(shareRow.Foreground) > .5;
+                    applyTheme.Invoke(null, new object[] { false, "Butter", true });
+                    if (!darkReadable) throw new Exception("Active Shares isn't light text on a dark list in dark mode");
                     sharesWindow.Close(); shares.Dispose();
                 }
                 finally { System.IO.Directory.Delete(sharedFolder, recursive: true); }
-                Console.WriteLine("PASS Active Shares lists each share and offers its link, password and Stop sharing");
+                Console.WriteLine("PASS Active Shares lists each share, offers its link, password and Stop sharing, and is readable in dark mode");
                 var originalWindowWidth = window.Width;
                 var originalWindowHeight = window.Height;
                 window.Width = 860; window.Height = 700; window.UpdateLayout();

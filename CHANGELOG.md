@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.20.03 — 2026-11-20
+
+- Active Shares and the Home Sharing song list follow dark mode. Their lists were white with dark text whatever the theme, so they were hard to read in dark mode.
+
 ## 2026.11.20.02 — 2026-11-20
 
 - Sharing no longer closes WBTunes the first time, when Tailscale asks you in the browser to allow Funnel. WBTunes now opens that page and waits for you to allow it.
