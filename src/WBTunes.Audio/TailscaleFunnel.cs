@@ -21,9 +21,13 @@ public static class TailscaleFunnel
         return null;
     }
 
-    /// <summary>Makes sure Funnel serves WBTunes and returns the computer's public host name. The first time, Tailscale may ask (through <paramref name="openUrl"/>) for Funnel to be allowed on the tailnet.</summary>
+    /// <summary>Makes sure Funnel serves WBTunes and returns the computer's public host name. The first time, Tailscale may ask (through <paramref name="openUrl"/>) for Funnel to be allowed on the tailnet.
+    /// <paramref name="openUrl"/> and <paramref name="status"/> run on the caller's thread, so a window can use them directly.</summary>
     public static async Task<string> EnsureAsync(Action<string> openUrl, Action<string> status, CancellationToken cancellationToken)
     {
+        // Tailscale's output arrives on thread-pool threads.
+        var context = SynchronizationContext.Current;
+        void OnCaller(Action act) { if (context == null) act(); else context.Post(_ => act(), null); }
         var exe = Executable() ?? throw new InvalidOperationException("Sharing uses Tailscale Funnel, but Tailscale isn't installed on this computer.");
         using var state = JsonDocument.Parse((await RunAsync(exe, new[] { "status", "--json" }, null, cancellationToken)).Output);
         var backend = state.RootElement.TryGetProperty("BackendState", out var b) ? b.GetString() : null;
@@ -37,11 +41,9 @@ public static class TailscaleFunnel
         var opened = new HashSet<string>(StringComparer.Ordinal);
         var result = await RunAsync(exe, new[] { "funnel", "--bg", "--yes", "--set-path=" + ShareServer.MountPath, Target }, line =>
         {
-            if (Regex.Match(line, @"https://login\.tailscale\.com/\S+") is { Success: true } link && opened.Add(link.Value))
-            {
-                status("Allow Tailscale Funnel in your browser, then come back here.");
-                openUrl(link.Value);
-            }
+            if (Regex.Match(line, @"https://login\.tailscale\.com/\S+") is not { Success: true } link) return;
+            lock (opened) if (!opened.Add(link.Value)) return;
+            OnCaller(() => { status("Allow Tailscale Funnel in your browser, then come back here."); openUrl(link.Value); });
         }, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException("Tailscale couldn't turn on Funnel: " + result.Output.Trim());
         if (!await ConfiguredAsync(exe, host, cancellationToken)) throw new InvalidOperationException("Tailscale Funnel still isn't serving WBTunes. Check `tailscale funnel status`, then share again.");

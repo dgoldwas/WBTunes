@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.20.02 — 2026-11-20
+
+- Sharing no longer closes WBTunes the first time, when Tailscale asks you in the browser to allow Funnel. WBTunes now opens that page and waits for you to allow it.
+
 ## 2026.11.20.01 — 2026-11-20
 
 - **Share** an album or a selection of songs with anyone: right-click and choose **Share…**, or choose **File → Share…** (Ctrl+Shift+S). WBTunes zips the audio files and copies a download link to the clipboard. The link reaches your computer through Tailscale Funnel, so it works while your computer is on and WBTunes is open. The first time, Tailscale may ask you in the browser to allow Funnel.
