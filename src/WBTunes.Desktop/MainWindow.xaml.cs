@@ -245,6 +245,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowNotice($"Home Sharing could not start: {ex.Message}", warning: true); }
         shareTimer.Start();
         _ = CheckSharedLibrariesAsync();
+        StartShareServer();
         StartUpdateChecks();
         var centeredText = new Style(typeof(TextBlock));
         centeredText.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
@@ -3368,6 +3369,11 @@ public partial class MainWindow : Window
             e.Handled = true;
             FindReplace_Click(sender, new RoutedEventArgs());
         }
+        else if (e.Key == Key.S && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            e.Handled = true;
+            Share_Click(sender, new RoutedEventArgs());
+        }
         else if (e.Key == Key.OemComma && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {
             e.Handled = true;
@@ -3510,12 +3516,12 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); shareServer?.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     static string FormatLibraryDuration(long durationMs) { var t = TimeSpan.FromMilliseconds(Math.Max(0, durationMs)); return $"{(long)t.TotalHours:N0}:{t.Minutes:00}:{t.Seconds:00}"; }
-    static string FormatBytes(long bytes) { string[] units = { "B", "KB", "MB", "GB", "TB", "PB" }; double size = Math.Max(0, bytes); var unit = 0; while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; } return $"{size:N1} {units[unit]}"; }
+    internal static string FormatBytes(long bytes) { string[] units = { "B", "KB", "MB", "GB", "TB", "PB" }; double size = Math.Max(0, bytes); var unit = 0; while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; } return $"{size:N1} {units[unit]}"; }
     public class Settings
     {
         public string LibraryName { get; set; } = "Dan's Library";

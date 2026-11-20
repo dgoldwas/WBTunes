@@ -49,6 +49,26 @@ internal static class Program
                     updateDialog.Close();
                 }
                 Console.WriteLine("PASS Update dialogs show release notes and the appropriate download or close actions");
+                var sharedFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes-shares-check-" + Guid.NewGuid().ToString("N"));
+                System.IO.Directory.CreateDirectory(sharedFolder);
+                try
+                {
+                    var shares = new ShareServer(sharedFolder);
+                    foreach (var name in new[] { "Band - Album.zip", "WBTunes share 2026-11-20 1015.zip" }) { System.IO.File.WriteAllBytes(System.IO.Path.Combine(sharedFolder, name), new byte[2048]); shares.Add(System.IO.Path.Combine(sharedFolder, name), "pc.tail.ts.net"); }
+                    var locked = shares.Shares().Single(share => share.Name == "Band - Album.zip"); shares.SetPassword(locked.Token, "open sesame");
+                    var sharesType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.SharesWindow", throwOnError: true)!;
+                    var sharesWindow = (Window)Activator.CreateInstance(sharesType, window, shares)!;
+                    sharesWindow.ShowActivated = false; sharesWindow.Opacity = 0; sharesWindow.ShowInTaskbar = false; sharesWindow.Show(); sharesWindow.UpdateLayout();
+                    var shareList = Descendants(sharesWindow).OfType<ListView>().Single();
+                    if (shareList.Items.Count != 2) throw new Exception($"Active Shares listed {shareList.Items.Count} shares instead of 2");
+                    shareList.SelectedItem = shareList.Items.Cast<object>().Single(row => row.ToString()!.Contains("Band - Album.zip")); sharesWindow.UpdateLayout();
+                    var shareButtons = Descendants(sharesWindow).OfType<Button>().ToArray();
+                    if (!shareButtons.Any(button => button.Content as string == "Copy link and password" && button.IsEnabled) || !shareButtons.Any(button => button.Content as string == "Stop sharing…" && button.IsEnabled))
+                        throw new Exception("Active Shares doesn't offer the link and password, or stopping, for a protected share");
+                    sharesWindow.Close(); shares.Dispose();
+                }
+                finally { System.IO.Directory.Delete(sharedFolder, recursive: true); }
+                Console.WriteLine("PASS Active Shares lists each share and offers its link, password and Stop sharing");
                 var originalWindowWidth = window.Width;
                 var originalWindowHeight = window.Height;
                 window.Width = 860; window.Height = 700; window.UpdateLayout();

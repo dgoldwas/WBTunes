@@ -8,6 +8,80 @@ var checks = 0;
 void Check(bool condition, string text) { if (!condition) throw new Exception(text); checks++; Console.WriteLine("PASS " + text); }
 try
 {
+    {
+        // Share zips: names, album order and / between folders; then the server that offers them through Funnel.
+        WBTunes.Core.Track Song(string title, int disc, int number, string file) => new() { Title = title, Artist = "Artist", AlbumArtist = "Band", Album = "Album: Live", DiscNumber = disc, TrackNumber = number, Location = Path.Combine(root, file) };
+        var album = new[] { Song("Second", 1, 2, "b.wav"), Song("First", 1, 1, "a.mp3"), Song("Encore?", 2, 1, "c.flac") };
+        foreach (var song in album) File.WriteAllBytes(song.Location, RandomNumberGenerator.GetBytes(1000));
+        var shareName = ShareZip.Name(album, DateTime.Now);
+        Check(shareName == "Band - Album_ Live", "Share zip is named after the album");
+        var entries = ShareZip.Entries(album, shareName);
+        Check(entries.Select(entry => entry.Name).SequenceEqual(new[] { "Band - Album_ Live/1-01 First.mp3", "Band - Album_ Live/1-02 Second.wav", "Band - Album_ Live/2-01 Encore_.flac" }), "Share zip lists an album in disc and track order");
+        var mixed = ShareZip.Entries(new[] { album[2], album[0] }.Select((song, i) => new WBTunes.Core.Track { Title = song.Title, Artist = "Artist " + i, Album = "Album " + i, Location = song.Location }).ToArray(), "Mix");
+        Check(mixed.Select(entry => entry.Name).SequenceEqual(new[] { "Mix/01 Artist 0 - Encore_.flac", "Mix/02 Artist 1 - Second.wav" }), "Share zip keeps a mixed selection's order");
+        var zipPath = Path.Combine(root, "share.zip");
+        ShareZip.Write(zipPath, entries, null, CancellationToken.None);
+        using (var zip = System.IO.Compression.ZipFile.OpenRead(zipPath))
+            Check(zip.Entries.Count == 3 && zip.Entries.All(entry => !entry.FullName.Contains('\\') && entry.FullName.StartsWith("Band - Album_ Live/")) && zip.Entries.Select(entry => entry.Length).All(length => length == 1000), "Share zip uses / and holds every file whole");
+        var shared = Path.Combine(root, "Shared"); Directory.CreateDirectory(shared);
+        var sharedZip = Path.Combine(shared, "Band - Album_ Live.zip"); File.Copy(zipPath, sharedZip);
+        using (var server = new ShareServer(shared))
+        using (var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ShareServer.Port}") })
+        {
+            server.Start();
+            var link = server.Add(sharedZip, "pc.tail.ts.net");
+            Check(link.StartsWith("https://pc.tail.ts.net/wbtunes/s/"), "Share link is the computer's Funnel address");
+            var linkPath = new Uri(link).AbsolutePath;
+            Check(linkPath.StartsWith("/wbtunes/s/") && linkPath.EndsWith("/Band%20-%20Album_%20Live.zip"), "Share link sits under /wbtunes with the zip's name");
+            var whole = await http.GetAsync(linkPath);
+            Check(whole.IsSuccessStatusCode && (await whole.Content.ReadAsByteArrayAsync()).SequenceEqual(File.ReadAllBytes(sharedZip)) && whole.Content.Headers.ContentDisposition?.FileNameStar == "Band - Album_ Live.zip", "Share server sends the whole zip as a download");
+            var unmounted = await http.GetAsync(linkPath["/wbtunes".Length..]);
+            Check(unmounted.IsSuccessStatusCode, "Share server also answers when Funnel strips /wbtunes");
+            var ranged = new HttpRequestMessage(HttpMethod.Get, linkPath); ranged.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(10, 19);
+            var part = await http.SendAsync(ranged);
+            Check(part.StatusCode == System.Net.HttpStatusCode.PartialContent && (await part.Content.ReadAsByteArrayAsync()).SequenceEqual(File.ReadAllBytes(sharedZip).Skip(10).Take(10)), "Share server resumes a download from a byte range");
+            Check((await http.GetAsync("/wbtunes/s/guessed/Band%20-%20Album_%20Live.zip")).StatusCode == System.Net.HttpStatusCode.NotFound, "Share server refuses links it didn't make");
+            Check((await http.GetAsync("/wbtunes/s/../shares.json")).StatusCode == System.Net.HttpStatusCode.NotFound, "Share server serves nothing but shared zips");
+            var listed = server.Shares().Single();
+            Check(listed.Downloads == 2 && listed.Link == link && !listed.HasPassword && listed.Size == new FileInfo(sharedZip).Length, "Active Shares counts downloads from the start, not resumed ones");
+
+            // A password: the link opens a sign-in page, the right password sets a cookie, and the cookie lets downloads resume.
+            server.SetPassword(listed.Token, "open sesame");
+            Check(server.Password(listed.Token) == "open sesame" && server.Shares().Single().HasPassword, "A share's password is kept and can be copied again");
+            var locked = await http.GetAsync(linkPath);
+            Check(locked.StatusCode == System.Net.HttpStatusCode.Unauthorized && (await locked.Content.ReadAsStringAsync()).Contains("name=\"password\""), "A password-protected link shows a sign-in page instead of the zip");
+            HttpResponseMessage Post(string password) => http.PostAsync(linkPath, new FormUrlEncodedContent(new Dictionary<string, string> { ["password"] = password })).Result;
+            var wrong = Post("open says me");
+            Check(wrong.StatusCode == System.Net.HttpStatusCode.Unauthorized && (await wrong.Content.ReadAsStringAsync()).Contains("That password isn") && !wrong.Headers.Contains("Set-Cookie"), "A wrong password gets no cookie");
+            using (var browser = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = http.BaseAddress })
+            {
+                var right = await browser.PostAsync(linkPath, new FormUrlEncodedContent(new Dictionary<string, string> { ["password"] = "open sesame" }));
+                var cookie = right.Headers.GetValues("Set-Cookie").Single();
+                Check(right.StatusCode == System.Net.HttpStatusCode.SeeOther && right.Headers.Location?.OriginalString == linkPath && cookie.Contains("HttpOnly") && cookie.Contains("Secure"), "The right password sends the browser back to the link with a cookie");
+                var signedIn = new HttpRequestMessage(HttpMethod.Get, linkPath); signedIn.Headers.Add("Cookie", cookie.Split(';')[0]); signedIn.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(5, 9);
+                var resumed = await browser.SendAsync(signedIn);
+                Check(resumed.StatusCode == System.Net.HttpStatusCode.PartialContent && (await resumed.Content.ReadAsByteArrayAsync()).SequenceEqual(File.ReadAllBytes(sharedZip).Skip(5).Take(5)), "With the cookie, the zip downloads and resumes");
+                server.SetPassword(listed.Token, "new one");
+                var stale = new HttpRequestMessage(HttpMethod.Get, linkPath); stale.Headers.Add("Cookie", cookie.Split(';')[0]);
+                Check((await browser.SendAsync(stale)).StatusCode == System.Net.HttpStatusCode.Unauthorized, "Changing the password signs out the old cookie");
+                for (var i = 0; i < 5; i++) Post("guess " + i);
+                Check((await Post("new one").Content.ReadAsStringAsync()).Contains("Too many"), "Five wrong passwords lock the share for a minute");
+            }
+            server.SetPassword(listed.Token, null);
+            Check((await http.GetAsync(linkPath)).IsSuccessStatusCode, "Removing the password opens the link again");
+
+            server.Remove(listed.Token);
+            Check((await http.GetAsync(linkPath)).StatusCode == System.Net.HttpStatusCode.NotFound && server.Shares().Count == 0 && File.Exists(sharedZip), "Stopping a share ends its link");
+            var again = new Uri(server.Add(sharedZip, "pc.tail.ts.net")).AbsolutePath;
+            File.Delete(sharedZip);
+            Check((await http.GetAsync(again)).StatusCode == System.Net.HttpStatusCode.NotFound && server.Shares().Count == 0, "Deleting a shared zip ends its link");
+        }
+        using (var reopened = new ShareServer(shared)) Check(reopened.Shares().Count == 0 && File.Exists(Path.Combine(shared, "shares.json")), "Shares are kept in the shared files folder");
+        Check(ShareServer.ParseRange("bytes=0-", 100) == (0, 99) && ShareServer.ParseRange("bytes=-10", 100) == (90, 99) && ShareServer.ParseRange("bytes=200-", 100) == (-1, -1) && ShareServer.ParseRange("bytes=0-1,5-6", 100) == null, "Share server reads byte ranges");
+        const string funnelOn = """{"TCP":{"443":{"HTTPS":true}},"Web":{"pc.tail.ts.net:443":{"Handlers":{"/wbtunes":{"Proxy":"http://127.0.0.1:47824"}}}},"AllowFunnel":{"pc.tail.ts.net:443":true}}""";
+        Check(TailscaleFunnel.IsConfigured(funnelOn, "pc.tail.ts.net", "http://127.0.0.1:47824") && !TailscaleFunnel.IsConfigured(funnelOn.Replace("\"AllowFunnel\":{\"pc.tail.ts.net:443\":true}", "\"AllowFunnel\":{}"), "pc.tail.ts.net", "http://127.0.0.1:47824")
+            && !TailscaleFunnel.IsConfigured("""{"Web":{"pc.tail.ts.net:8766":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8765"}}}}}""", "pc.tail.ts.net", "http://127.0.0.1:47824"), "Funnel counts as on only when it serves /wbtunes publicly");
+    }
     var source = Path.Combine(root, "source.wav");
     var info = new ProcessStartInfo(MediaTools.Resolve("ffmpeg")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
     foreach (var arg in new[] { "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.2", "-metadata", "title=Check Title", "-metadata", "artist=Check Artist", "-metadata", "album=Check Album", "-metadata", "track=3", source }) info.ArgumentList.Add(arg);

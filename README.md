@@ -100,6 +100,14 @@ Select a shared library to browse, filter, sort, and play its tracks without cha
 
 Connections use TLS with a certificate fingerprint contained in the connection code, so treat the whole code as a password and share it only through a trusted channel. WBTunes must be open on both computers, which must be reachable on the local network (firewall access may be needed). There is no internet relay and no router configuration; hostname resolution helps when local IPs change. Pairing credentials are protected for the current Windows user. Tested on one computer over a local network; separate-computer and firewall behavior still need verification.
 
+## Share links
+
+Right-click an album or selected songs and choose **Share…**, or choose **File → Share…** (Ctrl+Shift+S). WBTunes zips the audio files (an album as `01 Title`, `02 Title`… in disc and track order) into `Music/WBTunes/Shared`, and copies a public download link to the clipboard. The link works while this computer is on and WBTunes is open.
+
+Links reach the computer through [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), at its `https://<computer>.<tailnet>.ts.net/wbtunes/…` address, so Tailscale must be installed and signed in. The first share turns Funnel on for WBTunes; if the tailnet doesn't allow Funnel or HTTPS certificates yet, Tailscale opens a page in the browser to allow them. Only zips given a link can be downloaded, each at an address that can't be guessed, and interrupted downloads resume.
+
+**File → Active Shares…** lists each share with its size, date and download count. From there, copy a link again, give a share a password (people opening the link type it before the download starts; changing it signs out anyone who used the old one), show the zip in Explorer, or **Stop sharing**, which ends the link and moves the zip to the Recycle Bin.
+
 ## Updates
 
 WBTunes checks GitHub for a newer release shortly after it opens and every six hours. When there is one, **Update Available** appears at the bottom of the sidebar. **Edit → Check for Updates…** checks immediately and opens a dialog with the version, installer size, and a **Release notes** button; if you're current it says so. **Download and install** downloads in the background while you keep working, verifies the installer's SHA-256 against the release, then asks before closing WBTunes (saving the library as usual), runs the installer silently after a UAC prompt, and reopens WBTunes. If an install fails, WBTunes says so the next time it opens and keeps offering the update. Because the repository is private, the check needs a GitHub token: `WBTUNES_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` if set, otherwise the GitHub CLI's sign-in (`gh auth token`). Without one, no update is shown.

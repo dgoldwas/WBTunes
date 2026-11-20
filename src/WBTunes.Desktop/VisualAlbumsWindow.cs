@@ -473,6 +473,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         }
         menu.Items.Add(new Separator());
         menu.Items.Add(Command("Show in Explorer", songs => { Actions!.Reveal(songs); return Task.CompletedTask; }));
+        menu.Items.Add(Command("Share…", songs => Actions!.ShareAsync(songs)));
         menu.Items.Add(new Separator());
         menu.Items.Add(Command("Remove from library…", songs => Actions!.RemoveAsync(songs, albumName)));
     }

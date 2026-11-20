@@ -16,6 +16,8 @@ internal interface IAlbumActions
     Task FindReplaceAsync(IReadOnlyList<Track> tracks);
     Task ShowAlbumInSongsAsync(string album, string owner, bool compilation);
     void Reveal(IReadOnlyList<Track> tracks);
+    /// <summary>Zips the songs and copies a public link to the zip.</summary>
+    Task ShareAsync(IReadOnlyList<Track> tracks);
     /// <summary>With an <paramref name="album"/> name the question names the album; without one it speaks of the selected songs.</summary>
     Task RemoveAsync(IReadOnlyList<Track> tracks, string? album);
 }
@@ -56,5 +58,6 @@ public partial class MainWindow : IAlbumActions
         catch (Exception ex) { Report(ex); }
     }
     void IAlbumActions.Reveal(IReadOnlyList<Track> tracks) => RevealTracks(tracks);
+    Task IAlbumActions.ShareAsync(IReadOnlyList<Track> tracks) => ShareTracksAsync(tracks);
     Task IAlbumActions.RemoveAsync(IReadOnlyList<Track> tracks, string? album) => RemoveTracksAsync(tracks, album);
 }

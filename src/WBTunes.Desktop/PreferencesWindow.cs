@@ -56,7 +56,7 @@ internal sealed class PreferencesWindow : Window
         var tabs = new TabControl();
         tabs.Items.Add(Tab("General", GeneralTab()));
         tabs.Items.Add(Tab("Appearance", new ScrollViewer { Content = AppearanceTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
-        tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Advanced", new ScrollViewer { Content = AdvancedTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
+        tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Sharing", new ScrollViewer { Content = SharingTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto })); tabs.Items.Add(Tab("Advanced", new ScrollViewer { Content = AdvancedTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
         root.Children.Add(tabs); Content = root;
         // Hints follow the theme, including while the Appearance page previews another one.
         foreach (var hint in Hints(root)) { hint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); hint.TextWrapping = TextWrapping.Wrap; }
@@ -216,6 +216,21 @@ internal sealed class PreferencesWindow : Window
         var page = Page(); page.Children.Add(Label("Managed music folder")); page.Children.Add(new TextBlock { Text = "WBTunes can copy imported or converted tracks into organized folders while keeping source files safe.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         var media = FolderRow(mediaRoot, "Choose managed folder…"); page.Children.Add(media); manageImports.Margin = new Thickness(0, 10, 0, 0); page.Children.Add(manageImports);
         page.Children.Add(new TextBlock { Text = "Converted audio is placed in the managed music folder.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }); return page;
+    }
+    UIElement SharingTab()
+    {
+        var page = Page(); page.Children.Add(Label("Share links"));
+        page.Children.Add(new TextBlock { Text = "Share (in the File menu, or on the right-click menu of songs and albums) zips the audio and copies a link anyone can download it from. The link works while this computer is on and WBTunes is open.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        page.Children.Add(Label("Tailscale Funnel"));
+        page.Children.Add(new TextBlock { Tag = MutedText, TextWrapping = TextWrapping.Wrap, Text =
+            $"Links reach this computer through Tailscale Funnel, at its https://….ts.net address under {WBTunes.Audio.ShareServer.MountPath}. Tailscale must be installed and signed in. " +
+            "The first time you share, WBTunes turns Funnel on; if your tailnet doesn't allow Funnel yet, Tailscale opens a page in your browser to allow it." });
+        page.Children.Add(Label("Shared files"));
+        page.Children.Add(new TextBlock { Tag = MutedText, TextWrapping = TextWrapping.Wrap, Text = $"Shared zips are kept in:\n{MainWindow.SharedFilesFolder}\nTo copy a link again, set a password or stop sharing, choose File → Active Shares." });
+        var open = new Button { Content = "Open shared files folder", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
+        open.Click += (_, _) => { System.IO.Directory.CreateDirectory(MainWindow.SharedFilesFolder); Process.Start(new ProcessStartInfo("explorer.exe", MainWindow.SharedFilesFolder) { UseShellExecute = true }); };
+        page.Children.Add(open);
+        return page;
     }
     UIElement AdvancedTab()
     {

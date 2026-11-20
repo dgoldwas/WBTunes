@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.20.01 — 2026-11-20
+
+- **Share** an album or a selection of songs with anyone: right-click and choose **Share…**, or choose **File → Share…** (Ctrl+Shift+S). WBTunes zips the audio files and copies a download link to the clipboard. The link reaches your computer through Tailscale Funnel, so it works while your computer is on and WBTunes is open. The first time, Tailscale may ask you in the browser to allow Funnel.
+- **File → Active Shares…** lists what you've shared and how often each has been downloaded. Copy a link again, add a password that people type before downloading, or stop sharing, which ends the link and moves the zip to the Recycle Bin.
+
 ## 2026.11.19.01 — 2026-11-19
 
 - While WBTunes is writing the library XML that RadioStudio reads, a notification at the bottom right says so, with a progress bar, so you know to wait before syncing RadioStudio. It appears right after launch, while WBTunes prepares the first update, and whenever an update takes more than a moment. When it finishes, a short message says RadioStudio can sync now.
