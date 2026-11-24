@@ -34,6 +34,7 @@ public partial class MainWindow
         StateChanged += (_, _) => UpdateMaximizedLayout();
         SizeChanged += (_, _) => UpdatePlayerRowLayout();
         DpiChanged += (_, _) => UpdateMaximizedLayout();
+        InitializeWheelScrolling();
         VolumeArea.PreviewMouseWheel += (_, e) => { VolumeBar.Value = Math.Clamp(VolumeBar.Value + (e.Delta > 0 ? .05 : -.05), 0, 1); e.Handled = true; };
     }
 

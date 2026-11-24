@@ -3565,6 +3565,8 @@ public partial class MainWindow : Window
         public Dictionary<string, double> FacetWidths { get; set; } = new(StringComparer.Ordinal);
         public string SearchField { get; set; } = "All";
         public string? SearchText { get; set; }
+        /// <summary>Song-list rows moved by one mouse-wheel notch.</summary>
+        public int ScrollRows { get; set; } = DefaultScrollRows;
         public Dictionary<string, List<string>> BrowserSelections { get; set; } = new();
         public string SortBy { get; set; } = "Album";
         public Dictionary<string, List<SortTerm>> ViewSorts { get; set; } = new();

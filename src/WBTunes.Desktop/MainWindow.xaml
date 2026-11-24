@@ -195,6 +195,9 @@
      <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding Text, ElementName=SearchBox}" Value=""/><Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=SearchPill}" Value="False"/><Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="On"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></Border.Style>
      <TextBlock Text="Ctrl K" FontSize="11" Foreground="{DynamicResource TextMuted}"/>
     </Border>
+    <Button x:Name="ClearSearchButton" DockPanel.Dock="Right" Width="24" Height="24" Margin="0,0,5,0" FontSize="9" Content="&#xE711;" ToolTip="Clear search" AutomationProperties.Name="Clear search" Cursor="Arrow" Focusable="False" Click="ClearSearch_Click">
+     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource IconButton}"><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Button.Style>
+    </Button>
     <Grid x:Name="SearchTextArea" Margin="2,0,10,0">
      <TextBlock x:Name="SearchPlaceholder" Text="Search" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}" IsHitTestVisible="False" TextTrimming="CharacterEllipsis">
       <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>

@@ -19,6 +19,8 @@ internal sealed class PreferencesWindow : Window
     readonly Slider volume = new() { Minimum = 0, Maximum = 1, TickFrequency = .05, IsSnapToTickEnabled = false, Width = 260 };
     readonly CheckBox manageImports = new() { Content = "Copy imported audio into the managed music folder" };
     readonly TextBox mediaRoot = new();
+    readonly Slider scrollRows = new() { Minimum = 1, Maximum = 12, TickFrequency = 1, IsSnapToTickEnabled = true, Width = 220, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock scrollRowsLabel = new() { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
 
     public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory)
     {
@@ -28,6 +30,8 @@ internal sealed class PreferencesWindow : Window
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;
         floatingSearch.IsChecked = settings.FloatingSearch;
+        void ShowScrollRows() => scrollRowsLabel.Text = $"{(int)scrollRows.Value} {((int)scrollRows.Value == 1 ? "row" : "rows")} per notch";
+        scrollRows.Value = Math.Clamp(settings.ScrollRows, 1, 12); ShowScrollRows(); scrollRows.ValueChanged += (_, _) => ShowScrollRows();
         outputDevice.ItemsSource = new[] { new DeviceOption(-1, "System default") }.Concat(outputs.Select(d => new DeviceOption(d.Number, d.Name))).ToList();
         outputDevice.DisplayMemberPath = "Name"; outputDevice.SelectedValuePath = "Number"; outputDevice.SelectedValue = settings.OutputDeviceNumber;
         if (outputDevice.SelectedIndex < 0 && outputDevice.Items.Count > 0) outputDevice.SelectedIndex = 0;
@@ -47,6 +51,7 @@ internal sealed class PreferencesWindow : Window
             settings.LibraryName = string.IsNullOrWhiteSpace(libraryName.Text) ? "Dan's Library" : libraryName.Text.Trim();
             settings.UseAlbumArtists = useAlbumArtists.IsChecked == true;
             settings.FloatingSearch = floatingSearch.IsChecked == true;
+            settings.ScrollRows = (int)scrollRows.Value;
             settings.OutputDeviceNumber = (int?)outputDevice.SelectedValue ?? -1; settings.Volume = (float)volume.Value; settings.ManageImports = manageImports.IsChecked == true; settings.MediaRoot = mediaRoot.Text.Trim(); DialogResult = true;
         };
         footer.Children.Add(cancel); footer.Children.Add(save); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
@@ -204,7 +209,10 @@ internal sealed class PreferencesWindow : Window
     UIElement GeneralTab()
     {
         var page = Page(); page.Children.Add(Label("Library")); page.Children.Add(new TextBlock { Text = "Name shown at the top of the sidebar for your music library.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
-        page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) }); page.Children.Add(Label("Search")); page.Children.Add(floatingSearch); page.Children.Add(new TextBlock { Text = "Start typing anywhere, or press Ctrl+K, to find an artist, album, song or playlist. Turning this off also frees the memory its search index uses.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }); return page;
+        page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
+        page.Children.Add(Label("Scroll speed")); page.Children.Add(new TextBlock { Text = "How far the song list moves for each click of the mouse wheel.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        var scrollRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) }; scrollRow.Children.Add(scrollRows); scrollRow.Children.Add(scrollRowsLabel); page.Children.Add(scrollRow);
+        page.Children.Add(Label("Search")); page.Children.Add(floatingSearch); page.Children.Add(new TextBlock { Text = "Start typing anywhere, or press Ctrl+K, to find an artist, album, song or playlist. Turning this off also frees the memory its search index uses.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }); return page;
     }
     UIElement PlaybackTab()
     {
