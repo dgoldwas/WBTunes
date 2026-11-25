@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.25.06 — 2026-11-25
+
+- On DLNA players, a genre lists its albums alphabetically by title; they were ordered by artist. A genre, artist or composer with more than 500 albums, such as Soundtrack, is split into # and A–Z folders, like the main Albums list.
+
 ## 2026.11.25.05 — 2026-11-25
 
 - In the column browser, columns now filter left to right, as in iTunes. Each column is narrowed only by the columns to its left, so picking an album after an album artist keeps that artist selected. If a choice further right is no longer offered after you change a column on its left, it is cleared.

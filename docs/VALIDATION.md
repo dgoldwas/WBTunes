@@ -59,7 +59,9 @@ Version `2026.11.25.03`, Release build, 0 warnings.
 
 **First Shield session (2026.11.25.03).** VLC on the Shield found WBTunes, browsed it (about 150 Browse calls in 20 seconds) and played a track with its cover. VLC asked for that cover about 120 times in a second, once per listed item; 120 simultaneous requests for one uncached cover all succeed here. When changing tracks, VLC sent one more Browse 30 seconds into playback and then nothing more, while the server went on answering here in milliseconds. The log then recorded requests but not their outcome, so 2026.11.25.04 logs each request's status, the Browse asked for and returned, timing, and how much of a song was sent before the player hung up. The same version announces only on real adapters: with the Hyper-V and WSL switches included, Windows read the description about every 10 seconds on each of three addresses; on the Ethernet adapter alone it still reads it every 10 seconds, apparently its own behaviour while something on this PC searches every 3 seconds.
 
-**Not yet checked.** Changing tracks from VLC on the Shield, discovery and playback from Kodi on the Shield and from another Windows PC, cover display on those players, and browse times measured from a player. The installer's firewall rules haven't been run through an install.
+**2026.11.25.06.** After .04, changing tracks from VLC on the Shield worked. A genre's albums were ordered by artist, which looked unsorted on the Shield; they are now by title, and five of the library's 57 genres have over 500 albums (Soundtrack 5,855; Soundtrack (Rare Score) 2,432; Television 1,177; Game 756; Soundtrack (Songs) 624) and are split into # and A–Z folders.
+
+**Not yet checked.** Discovery and playback from Kodi on the Shield and from another Windows PC, cover display on those players, and browse times measured from a player. The installer's firewall rules haven't been run through an install.
 
 ## Issue #9 - track metadata migration (2026-11-24)
 

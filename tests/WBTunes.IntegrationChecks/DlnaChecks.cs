@@ -43,6 +43,16 @@ static class DlnaChecks
             Title = $"Song {i}", Artist = $"{(char)('A' + i % 26)}rtist {i:000}", Album = $"{(char)('A' + i % 26)}lbum {i:000}", Genre = $"Genre {i:000}",
             Location = Path.Combine(folder, "many", $"{i}.mp3")
         }));
+        // A genre (and its one artist) with 520 albums, some titled with a number; and a small genre whose album titles and artists sort differently.
+        store.UpsertLocalTracks(Enumerable.Range(0, 520).Select(i => new Track
+        {
+            Title = $"Swing {i}", Artist = "Bandleader", Genre = "Big Band", Album = i % 40 == 0 ? $"{i} Big Band Hits" : $"{(char)('A' + i % 26)}ig Band Album {i:000}",
+            Location = Path.Combine(folder, "band", $"{i}.mp3")
+        }));
+        store.UpsertLocalTracks(new[] { ("Zed", "Apple Album"), ("Abe", "Mango Album"), ("Moe", "Banana Album") }.Select(x => new Track
+        {
+            Title = x.Item2 + " song", Artist = x.Item1, Album = x.Item2, Genre = "Folk", Location = Path.Combine(folder, "folk", x.Item2 + ".mp3")
+        }));
         var mix = store.CreatePlaylist("Mix");
         store.AddToPlaylist(mix, new[] { firstId, bareId, firstId, protectedId });
         var smart = store.CreateSmartPlaylist("Alpha songs", new TrackQuery { Artist = "Alpha" });
@@ -130,6 +140,28 @@ static class DlnaChecks
         check(genresInJ.Count == 1 && genresInJ[0].Title == "Jazz" && Objects((await Browse(genresInJ[0].Id)).Didl).Single().Id == firstAlbumId, "A genre holds its albums");
         var composers = Objects((await Browse("composers")).Didl).ToList();
         check(composers.Count == 1 && composers[0].Title == "Writer" && Objects((await Browse(composers[0].Id)).Didl).Single().Id == firstAlbumId, "A composer holds the albums with their work");
+        // A genre lists its albums by title; one with over 500 albums is split into letter folders, as is an artist with that many.
+        var folk = Objects((await Browse("genres.F")).Didl).Single(o => o.Title == "Folk");
+        check(Objects((await Browse(folk.Id)).Didl).Select(o => o.Title).SequenceEqual(new[] { "Apple Album", "Banana Album", "Mango Album" }), "A genre lists its albums by title, not by artist");
+        var bigBand = Objects((await Browse("genres.B")).Didl).Single(o => o.Title == "Big Band");
+        var bigBandMeta = (await Browse(bigBand.Id, "BrowseMetadata")).Didl.Elements().Single();
+        var bigBandFolders = await Browse(bigBand.Id);
+        var folderIds = Objects(bigBandFolders.Didl).Select(o => o.Id).ToList();
+        check(folderIds.First() == bigBand.Id + ".#" && folderIds.Skip(1).SequenceEqual(Enumerable.Range(0, 26).Select(i => $"{bigBand.Id}.{(char)('A' + i)}"))
+            && Objects(bigBandFolders.Didl).All(o => o.Class == "object.container.storageFolder") && (string)bigBandMeta.Attribute("childCount")! == "27",
+            "A genre with over 500 albums is split into # and A–Z folders");
+        var bigBandC = await Browse(bigBand.Id + ".C");
+        var cTitles = Objects(bigBandC.Didl).Select(o => o.Title).ToList();
+        check(cTitles.Count > 0 && cTitles.All(t => t.StartsWith('C')) && cTitles.SequenceEqual(cTitles.OrderBy(t => t, StringComparer.InvariantCultureIgnoreCase))
+            && bigBandC.Didl.Elements().All(e => (string)e.Attribute("parentID")! == bigBand.Id + ".C"), "A genre's letter folder lists that letter's albums by title");
+        check(Objects((await Browse(bigBand.Id + ".#")).Didl).Select(o => o.Title).SequenceEqual(Enumerable.Range(0, 13).Select(i => $"{i * 40} Big Band Hits").OrderBy(t => t, StringComparer.InvariantCultureIgnoreCase)), "Album titles starting with a number are filed under #");
+        var letterMeta = (await Browse(bigBand.Id + ".C", "BrowseMetadata")).Didl.Elements().Single();
+        check((string)letterMeta.Attribute("parentID")! == bigBand.Id && letterMeta.Element(Dc + "title")!.Value == "C" && (string)letterMeta.Attribute("childCount")! == cTitles.Count.ToString(), "A genre's letter folder describes itself under its genre");
+        var bandleader = Objects((await Browse("artists.B")).Didl).Single(o => o.Title == "Bandleader");
+        check(Objects((await Browse(bandleader.Id)).Didl).Select(o => o.Id).Contains(bandleader.Id + ".S"), "An artist with over 500 albums is split into letter folders too");
+        check((await Browse(bigBand.Id + ".c")).Error == "701" && (await Browse(folk.Id + ".A")).Error == "701" && (await Browse(alpha.Id + ".F", "BrowseMetadata")).Error == "701",
+            "Letter folders exist only for long lists, in capitals");
+
         var recent = await Browse("recent");
         check(recent.Total == DlnaCatalog.RecentAlbums && Objects(recent.Didl).All(o => o.Class == "object.container.album.musicAlbum"), "Recently Added lists the newest albums");
         check(Objects((await Browse("audiobooks")).Didl).Single().Title == "A Book" && Objects((await Browse("voicememos")).Didl).Single().Id == "t" + memoId, "Audiobooks hold books and Voice Memos hold memos");

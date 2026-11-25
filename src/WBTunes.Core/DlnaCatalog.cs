@@ -131,6 +131,12 @@ public sealed class DlnaCatalog
             case AudiobooksId when s.Books.Count > 0: return Folder(AudiobooksId, RootId, "Audiobooks", ChildCount(s.Books, a => a.Title));
             case VoiceMemosId when s.VoiceMemos.Count > 0: return Folder(VoiceMemosId, RootId, "Voice Memos", s.VoiceMemos.Count);
         }
+        if (GroupBucket(s, id) is { } inGroup)
+        {
+            var count = InBucket(inGroup.Group.Albums, a => a.Title, inGroup.Letter).Count;
+            if (count > 0 && inGroup.Group.Albums.Count > BucketThreshold) return Folder(id, GroupId(inGroup.Group), inGroup.Letter, count);
+            throw new DlnaNoSuchObjectException(id);
+        }
         if (SplitBucket(id) is { } bucket)
         {
             var (list, letter) = bucket;
@@ -177,6 +183,12 @@ public sealed class DlnaCatalog
             case PlaylistsId: return ChildList.Of(s.TopPlaylists.Select(n => (DlnaObject)PlaylistContainer(n)).ToList());
             case VoiceMemosId when s.VoiceMemos.Count > 0: return Tracks(s, VoiceMemosId, s.VoiceMemos);
         }
+        if (GroupBucket(s, id) is { } inGroup)
+        {
+            var albums = InBucket(inGroup.Group.Albums, a => a.Title, inGroup.Letter);
+            if (albums.Count > 0 && inGroup.Group.Albums.Count > BucketThreshold) return ChildList.Of(albums.Select(a => (DlnaObject)AlbumContainer(s, a, id)).ToList());
+            throw new DlnaNoSuchObjectException(id);
+        }
         if (SplitBucket(id) is { } bucket && BucketsUsed(s, bucket.List))
         {
             var (list, letter) = bucket;
@@ -196,7 +208,8 @@ public sealed class DlnaCatalog
         if (Number(id, "ar") is { } artist) s.ArtistById.TryGetValue(artist, out group);
         else if (Number(id, "ge") is { } genre) s.GenreById.TryGetValue(genre, out group);
         else if (Number(id, "co") is { } composer) s.ComposerById.TryGetValue(composer, out group);
-        if (group != null) return ChildList.Of(group.Albums.Select(a => (DlnaObject)AlbumContainer(s, a, id)).ToList());
+        if (group != null)
+            return group.Albums.Count > BucketThreshold ? Buckets(id, group.Albums, a => a.Title) : ChildList.Of(group.Albums.Select(a => (DlnaObject)AlbumContainer(s, a, id)).ToList());
         if (Number(id, "al") is { } albumId && s.Albums.TryGetValue(albumId, out var album)) return Tracks(s, id, album.Tracks);
         if (Number(id, "pl") is { } playlistId && s.Playlists.TryGetValue(playlistId, out var node))
         {
@@ -231,10 +244,10 @@ public sealed class DlnaCatalog
 
     DlnaContainer GroupContainer(Snapshot s, Group group)
     {
-        var (list, prefix, cls) = group.Kind switch { GroupKind.Artist => (s.Artists, "ar", ArtistClass), GroupKind.Genre => (s.Genres, "ge", GenreClass), _ => (s.Composers, "co", StorageFolder) };
+        var (list, cls) = group.Kind switch { GroupKind.Artist => (s.Artists, ArtistClass), GroupKind.Genre => (s.Genres, GenreClass), _ => (s.Composers, StorageFolder) };
         var listId = group.Kind switch { GroupKind.Artist => ArtistsId, GroupKind.Genre => GenresId, _ => ComposersId };
         var parent = list.Count > BucketThreshold ? listId + "." + Letter(group.Name) : listId;
-        return new DlnaContainer(prefix + group.Id.ToString(CultureInfo.InvariantCulture), parent, group.Display, cls, group.Albums.Count)
+        return new DlnaContainer(GroupId(group), parent, group.Display, cls, ChildCount(group.Albums, a => a.Title))
         { ArtTrackId = group.Albums.Count > 0 ? group.Albums[0].ArtTrackId : null };
     }
 
@@ -302,6 +315,24 @@ public sealed class DlnaCatalog
         ArtistsId => s.Artists.Count > BucketThreshold, AlbumsId => s.MusicAlbums.Count > BucketThreshold, GenresId => s.Genres.Count > BucketThreshold,
         ComposersId => s.Composers.Count > BucketThreshold, AudiobooksId => s.Books.Count > BucketThreshold, _ => false
     };
+
+    static string GroupId(Group group) =>
+        (group.Kind switch { GroupKind.Artist => "ar", GroupKind.Genre => "ge", _ => "co" }) + group.Id.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The artist, genre or composer and letter a <c>ge&lt;id&gt;.&lt;letter&gt;</c> folder id names: one with over 500 albums is split by album title.</summary>
+    static (Group Group, string Letter)? GroupBucket(Snapshot s, string id)
+    {
+        var dot = id.IndexOf('.');
+        if (dot < 3) return null;
+        var letter = id[(dot + 1)..];
+        if (letter != "#" && !(letter.Length == 1 && letter[0] is >= 'A' and <= 'Z')) return null;
+        var owner = id[..dot];
+        Group? group = null;
+        if (Number(owner, "ar") is { } artist) s.ArtistById.TryGetValue(artist, out group);
+        else if (Number(owner, "ge") is { } genre) s.GenreById.TryGetValue(genre, out group);
+        else if (Number(owner, "co") is { } composer) s.ComposerById.TryGetValue(composer, out group);
+        return group == null ? null : (group, letter);
+    }
 
     static (string List, string Letter)? SplitBucket(string id)
     {
@@ -453,8 +484,6 @@ public sealed class DlnaCatalog
                 .ThenBy(g => g.Name, Text).ThenBy(g => g.Id).ToList();
             s.Artists = Ordered(artists.Values); s.Genres = Ordered(genres.Values); s.Composers = Ordered(composers.Values);
             foreach (var group in s.Artists.Concat(s.Genres).Concat(s.Composers)) group.Albums.Sort(ByTitle);
-            // Within a genre, albums run by artist as the Albums view sorts them.
-            foreach (var group in s.Genres) group.Albums.Sort((a, b) => Text.Compare(a.Artist, b.Artist) is var o and not 0 ? o : ByTitle(a, b));
             s.ArtistById = s.Artists.ToDictionary(g => g.Id); s.GenreById = s.Genres.ToDictionary(g => g.Id); s.ComposerById = s.Composers.ToDictionary(g => g.Id);
             foreach (var memo in memos.OrderByDescending(m => m.DateAdded, StringComparer.Ordinal).ThenByDescending(m => m.Id)) { s.VoiceMemos.Add(memo.Id); s.TrackAlbum[memo.Id] = 0; }
 
