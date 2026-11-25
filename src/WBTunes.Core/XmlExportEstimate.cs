@@ -35,7 +35,7 @@ public sealed class XmlExportEstimate
         {
             var p = Progress;
             if (p.Stage == XmlExportStage.Starting) return null;
-            if (p.Stage == XmlExportStage.Finished) return TimeSpan.Zero;
+            if (p.Stage is XmlExportStage.Saving or XmlExportStage.Finished) return TimeSpan.Zero;
             double seconds = 0;
             foreach (var (kind, done, total, time) in new[] { (0, p.TracksWritten, p.TrackCount, p.TrackTime), (1, (long)p.SmartPlaylistsWritten, (long)p.SmartPlaylistCount, p.SmartPlaylistTime), (2, (long)p.PlainPlaylistsWritten, (long)p.PlainPlaylistCount, p.PlainPlaylistTime) })
             {
@@ -80,10 +80,11 @@ public sealed class XmlExportEstimate
         {
             XmlExportStage.Tracks => $"Songs {p.TracksWritten:N0} of {p.TrackCount:N0}",
             XmlExportStage.Playlists => $"Playlists {p.PlaylistsWritten:N0} of {p.PlaylistCount:N0}",
+            XmlExportStage.Saving => "Saving file",
             XmlExportStage.Finished => "Finishing",
             _ => "Starting",
         };
-        return Remaining is { } left && p.Stage != XmlExportStage.Finished ? $"{step} · {DescribeRemaining(left)}" : step + "…";
+        return Remaining is { } left && p.Stage is not (XmlExportStage.Saving or XmlExportStage.Finished) ? $"{step} · {DescribeRemaining(left)}" : step + "…";
     }
 
     public static string DescribeRemaining(TimeSpan left)

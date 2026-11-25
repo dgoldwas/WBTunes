@@ -16,7 +16,8 @@ public readonly record struct XmlExportProgress(XmlExportStage Stage, long Track
     public int PlaylistCount => SmartPlaylistCount + PlainPlaylistCount;
 }
 
-public enum XmlExportStage { Starting, Tracks, Playlists, Finished }
+/// <summary>Saving covers ending the file, forcing it to disk and swapping it in for the last export.</summary>
+public enum XmlExportStage { Starting, Tracks, Playlists, Saving, Finished }
 
 /// <summary>What a published library XML was made from: the export generation it lists and when its snapshot of the library was taken.</summary>
 public sealed record XmlExportStamp(long Generation, DateTime SnapshotStartedUtc);
@@ -38,6 +39,22 @@ public sealed partial class LibraryStore
             ExportXmlLocked(path, cancellationToken, progress);
         }
         finally { if (acquired) mutex.ReleaseMutex(); }
+    }
+
+    /// <summary>Appends one line per export to xml-export.log beside the database, keeping the last 200. Never throws.</summary>
+    private void WriteExportLog(TimeSpan total, List<(string Name, TimeSpan Time)> steps, string slowestPlaylist, TimeSpan slowestPlaylistTime, XmlExportProgress state, string outcome)
+    {
+        try
+        {
+            static string Seconds(TimeSpan time) => time.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture) + "s";
+            var parts = steps.Select(step => step.Name == "playlists" && slowestPlaylist.Length > 0 ? $"{step.Name} {Seconds(step.Time)} (slowest: {slowestPlaylist} {Seconds(slowestPlaylistTime)})" : $"{step.Name} {Seconds(step.Time)}");
+            var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  total {Seconds(total)} · {string.Join(" · ", parts)} · {state.TracksWritten:N0} songs, {state.PlaylistsWritten:N0} playlists · {outcome}";
+            var log = Path.Combine(Path.GetDirectoryName(DatabasePath)!, "xml-export.log");
+            var lines = File.Exists(log) ? File.ReadAllLines(log).ToList() : new List<string>();
+            lines.Add(line);
+            File.WriteAllLines(log, lines.Skip(Math.Max(0, lines.Count - 200)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Raised whenever what the export writes changes, so a file written by an older WBTunes is never taken as current.</summary>
@@ -133,6 +150,10 @@ public sealed partial class LibraryStore
             if (!force && now - lastReport < 100) return;
             lastReport = now; progress.Report(state);
         }
+        // How long each step took, appended to xml-export.log beside the library so a slow export can be traced to its step.
+        var steps = new List<(string Name, TimeSpan Time)>(); var stepClock = System.Diagnostics.Stopwatch.StartNew(); var totalClock = System.Diagnostics.Stopwatch.StartNew();
+        void Step(string name) { steps.Add((name, stepClock.Elapsed)); stepClock.Restart(); }
+        var slowestPlaylist = ""; var slowestPlaylistTime = TimeSpan.Zero; var outcome = "ok";
         Report(true);
         RemoveAbandonedExports(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -169,6 +190,7 @@ public sealed partial class LibraryStore
             }
             // Taken before the snapshot begins, so date-based smart rules are checked from no later than the moment the file shows.
             var snapshotStarted = DateTime.UtcNow;
+            Step("prepare");
             using var transaction = connection.BeginTransaction(deferred: true);
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072))
             using (var writer = XmlWriter.Create(file, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false, CloseOutput = false }))
@@ -218,6 +240,7 @@ public sealed partial class LibraryStore
                         if ((++written & 255) == 0) { state = state with { TracksWritten = written, TrackTime = trackClock.Elapsed }; Report(); }
                     }
                 }
+                Step("tracks");
                 writer.WriteEndElement(); Key("Playlists"); writer.WriteStartElement("array");
                 var playlists = new List<(long Id, string Pid, string Parent, string Name, bool Folder, string Rules)>();
                 var playlistIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -261,18 +284,30 @@ public sealed partial class LibraryStore
                         writer.WriteEndElement();
                     }
                     writer.WriteEndElement();
+                    if (playlistClock.Elapsed > slowestPlaylistTime) { slowestPlaylistTime = playlistClock.Elapsed; slowestPlaylist = playlist.Name; }
                     state = smart ? state with { SmartPlaylistsWritten = state.SmartPlaylistsWritten + 1, SmartPlaylistTime = state.SmartPlaylistTime + playlistClock.Elapsed }
                         : state with { PlainPlaylistsWritten = state.PlainPlaylistsWritten + 1, PlainPlaylistTime = state.PlainPlaylistTime + playlistClock.Elapsed };
                     Report();
                 }
-                writer.WriteEndElement(); writer.WriteEndElement(); writer.WriteEndElement(); writer.WriteEndDocument(); writer.Flush(); file.Flush(true);
+                Step("playlists");
+                state = state with { Stage = XmlExportStage.Saving }; Report(true);
+                writer.WriteEndElement(); writer.WriteEndElement(); writer.WriteEndElement(); writer.WriteEndDocument(); writer.Flush(); Step("end file");
+                file.Flush(true); Step("flush to disk");
             }
-            transaction.Commit(); cancellationToken.ThrowIfCancellationRequested();
+            Step("close file");
+            transaction.Commit(); cancellationToken.ThrowIfCancellationRequested(); Step("commit");
             if (File.Exists(path)) File.Replace(temporary, path, null);
             else File.Move(temporary, path);
+            Step("replace");
             state = state with { Stage = XmlExportStage.Finished }; Report(true);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        catch (OperationCanceledException) { outcome = "cancelled"; throw; }
+        catch (Exception ex) { outcome = "failed: " + ex.Message; throw; }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+            WriteExportLog(totalClock.Elapsed, steps, slowestPlaylist, slowestPlaylistTime, state, outcome);
+        }
     }
 
     /// <summary>Conservatively detects time-based smart-rule membership changes since a snapshot began.</summary>

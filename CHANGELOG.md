@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.11.25.05 — 2026-11-25
+
+- In the column browser, columns now filter left to right, as in iTunes. Each column is narrowed only by the columns to its left, so picking an album after an album artist keeps that artist selected. If a choice further right is no longer offered after you change a column on its left, it is cleared.
+- The library XML notification shows **Saving file…** once the playlists are written, instead of staying on the last playlist count while the file is saved.
+- Each library XML update adds a line to `Music/WBTunes/xml-export.log` with how long each step took, including the slowest playlist, so a slow update can be traced to the step responsible. The log keeps the last 200 updates.
+
 ## 2026.11.25.04 — 2026-11-25
 
 - The DLNA log (`Music/WBTunes/dlna.log`) now records how each request ended: what a player browsed and what it got back, any error, how long it took, and how much of a song was sent before the player stopped. This is to find out why VLC on the Shield stalled when changing tracks.
