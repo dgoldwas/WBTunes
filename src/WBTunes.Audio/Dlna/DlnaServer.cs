@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -87,7 +88,7 @@ public sealed class DlnaServer : IDisposable
         get
         {
             var problem = string.Join(" ", new[] { httpProblem, ssdpProblem }.Where(p => p != null));
-            var addresses = Running ? subnets.Select(s => $"http://{s.Address}:{Port.ToString(CultureInfo.InvariantCulture)}/").ToArray() : Array.Empty<string>();
+            var addresses = Running ? LocalNetwork.ForDiscovery(subnets).Select(s => $"http://{s.Address}:{Port.ToString(CultureInfo.InvariantCulture)}/").ToArray() : Array.Empty<string>();
             return new DlnaStatus(Running, Port, addresses, problem.Length > 0 ? problem : null, clients.Values.OrderByDescending(c => c.LastSeen).ToArray());
         }
     }
@@ -107,7 +108,7 @@ public sealed class DlnaServer : IDisposable
         }
         if (listener == null) { httpProblem = $"WBTunes couldn't open a network port for the media server, so devices can't connect."; Changed?.Invoke(); return; }
         httpProblem = null;
-        Log($"Started on port {Port} for {string.Join(", ", subnets.Select(s => s.Address))}");
+        Log($"Started on port {Port}; answering {Describe(subnets)}");
         _ = AcceptAsync(listener, stopping.Token);
         // Grouping a large library takes a moment; doing it now means the first device to browse doesn't wait for it.
         _ = Task.Run(() => { try { catalog.Refresh(); } catch (Exception ex) { Log("Reading the library failed: " + ex.Message); } });
@@ -125,8 +126,14 @@ public sealed class DlnaServer : IDisposable
         {
             ssdp?.Dispose(); ssdp = null;
             if (disposed) return;
-            var responder = new SsdpResponder(options.DeviceId, subnets, DescriptionUrl, server, options.Log);
-            try { responder.Start(); ssdp = responder; ssdpProblem = subnets.Count == 0 ? "This computer isn't connected to a local network." : null; }
+            var announced = LocalNetwork.ForDiscovery(subnets);
+            var responder = new SsdpResponder(options.DeviceId, announced, DescriptionUrl, server, options.Log);
+            try
+            {
+                responder.Start(); ssdp = responder;
+                ssdpProblem = announced.Count == 0 ? "This computer isn't connected to a local network." : null;
+                Log($"Discovery on {Describe(announced)}");
+            }
             catch (SocketException ex)
             {
                 responder.Dispose();
@@ -150,7 +157,7 @@ public sealed class DlnaServer : IDisposable
                 var now = LocalNetwork.PrivateSubnets();
                 if (now.Select(s => (s.Address, s.Mask, s.InterfaceIndex)).SequenceEqual(subnets.Select(s => (s.Address, s.Mask, s.InterfaceIndex)))) return;
                 subnets = now;
-                Log($"Network addresses changed: now {string.Join(", ", now.Select(s => s.Address))}");
+                Log($"Network addresses changed: now {Describe(now)}");
                 StartDiscovery();
                 Changed?.Invoke();
             }, null, TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan);
@@ -174,6 +181,7 @@ public sealed class DlnaServer : IDisposable
     }
 
     void Log(string line) => options.Log?.Invoke(line);
+    static string Describe(IEnumerable<LocalSubnet> subnets) => string.Join(", ", subnets.Select(s => $"{s.Address} ({s.InterfaceName}{(s.Virtual ? ", virtual" : "")})"));
 
     // ---- HTTP ----
 
@@ -198,19 +206,44 @@ public sealed class DlnaServer : IDisposable
         }
     }
 
+    long requests;
+
+    /// <summary>What the log says about a request when it ends.</summary>
+    sealed class RequestTrace { public string Note = ""; }
+
     async Task ServeAsync(TcpClient client, CancellationToken cancellationToken)
     {
         if (client.Client.RemoteEndPoint is not IPEndPoint remote || client.Client.LocalEndPoint is not IPEndPoint local) return;
         var from = LocalNetwork.Normalize(remote.Address);
         if (!LocalNetwork.IsAllowed(from, subnets)) { Log($"Refused {from}: not on a local network"); return; }
-        var stream = client.GetStream();
+        var stream = new CountingStream(client.GetStream());
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         if (await HttpWire.ReadHeadAsync(stream, timeout.Token) is not { } head) return;
         if (HttpRequestHead.Parse(head) is not { } request) { await RespondAsync(stream, 400, "Bad Request", cancellationToken); return; }
         var userAgent = request.Header("User-Agent") ?? request.Header("X-AV-Client-Info") ?? "";
         NoteClient(from, userAgent);
-        Log($"{from} {request.Method} {request.Target}{(request.Header("SOAPACTION") is { } action ? " " + action : "")}{(request.Header("Range") is { } range ? " Range: " + range : "")} [{userAgent}]");
+        var number = Interlocked.Increment(ref requests);
+        // Windows on this computer reads the description every few seconds while anything on it searches for devices. Those requests are
+        // logged only when they fail, so the log stays about the players on the network.
+        var quiet = !IPAddress.IsLoopback(from) && subnets.Any(s => s.Address.Equals(from));
+        if (!quiet) Log($"#{number} {from} {request.Method} {request.Target}{(request.Header("SOAPACTION") is { } action ? " " + action : "")}{(request.Header("Range") is { } range ? " Range: " + range : "")} [{userAgent}]");
+        var trace = new RequestTrace();
+        var watch = Stopwatch.StartNew();
+        var ending = "";
+        try { await RouteAsync(stream, request, from, local, trace, timeout, cancellationToken); }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { ending = " (server stopped)"; }
+        catch (OperationCanceledException) { ending = " (timed out waiting for the request)"; }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException) { ending = $" (connection closed by {from}: {(ex.InnerException ?? ex).Message})"; }
+        finally
+        {
+            if (!quiet || ending.Length > 0 || stream.Status is not { } answered || !answered.StartsWith('2'))
+                Log($"#{number} -> {stream.Status ?? "no response"}, {stream.BodyBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes in {watch.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms{(trace.Note.Length > 0 ? "; " + trace.Note : "")}{ending}");
+        }
+    }
+
+    async Task RouteAsync(CountingStream stream, HttpRequestHead request, IPAddress from, IPEndPoint local, RequestTrace trace, CancellationTokenSource timeout, CancellationToken cancellationToken)
+    {
         var baseUrl = $"http://{LocalNetwork.Normalize(local.Address)}:{Port.ToString(CultureInfo.InvariantCulture)}";
         var path = request.Target;
         var get = request.Method is "GET" or "HEAD";
@@ -223,7 +256,7 @@ public sealed class DlnaServer : IDisposable
         if (path.StartsWith(DlnaDescriptions.ControlPrefix, StringComparison.Ordinal))
         {
             if (request.Method != "POST") { await RespondAsync(stream, 405, "Method Not Allowed", cancellationToken, "Allow: POST\r\n"); return; }
-            await ControlAsync(stream, request, path[DlnaDescriptions.ControlPrefix.Length..], baseUrl, timeout.Token);
+            await ControlAsync(stream, request, path[DlnaDescriptions.ControlPrefix.Length..], baseUrl, trace, timeout.Token);
             return;
         }
         if (path.StartsWith(DlnaDescriptions.EventPrefix, StringComparison.Ordinal) && request.Method is "SUBSCRIBE" or "UNSUBSCRIBE")
@@ -231,7 +264,7 @@ public sealed class DlnaServer : IDisposable
             await EventAsync(stream, request, path[DlnaDescriptions.EventPrefix.Length..], from, cancellationToken);
             return;
         }
-        if (get && MediaPath.Match(path) is { Success: true } media) { await MediaAsync(stream, request, long.Parse(media.Groups[1].Value, CultureInfo.InvariantCulture), cancellationToken); return; }
+        if (get && MediaPath.Match(path) is { Success: true } media) { await MediaAsync(stream, request, long.Parse(media.Groups[1].Value, CultureInfo.InvariantCulture), trace, cancellationToken); return; }
         if (get && ArtPath.Match(path) is { Success: true } art) { await ArtAsync(stream, request, long.Parse(art.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(art.Groups[2].Value, CultureInfo.InvariantCulture), cancellationToken); return; }
         if (get && options.Icons.FirstOrDefault(icon => icon.Path == path) is { } found)
         {
@@ -255,7 +288,7 @@ public sealed class DlnaServer : IDisposable
         if (isNew) Changed?.Invoke();
     }
 
-    async Task ControlAsync(NetworkStream stream, HttpRequestHead request, string service, string baseUrl, CancellationToken cancellationToken)
+    async Task ControlAsync(Stream stream, HttpRequestHead request, string service, string baseUrl, RequestTrace trace, CancellationToken cancellationToken)
     {
         if (service is not ("cd" or "cm" or "msrr")) { await RespondAsync(stream, 404, "Not Found", cancellationToken); return; }
         if (!long.TryParse(request.Header("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length) || length > 1 << 20)
@@ -270,6 +303,10 @@ public sealed class DlnaServer : IDisposable
         try
         {
             var (action, arguments) = DlnaControl.Parse(Encoding.UTF8.GetString(body), request.Header("SOAPACTION"));
+            string Argument(string name) => arguments.TryGetValue(name, out var value) ? value : "?";
+            trace.Note = action == "Browse"
+                ? $"Browse {Argument("ObjectID")} {Argument("BrowseFlag")} from {Argument("StartingIndex")} count {Argument("RequestedCount")}" + (Argument("SortCriteria") is { Length: > 0 } sort and not "?" ? $" sort {sort}" : "")
+                : action;
             // Reading the library is synchronous; it runs off the connection's thread so slow reads don't hold up other requests.
             var results = await Task.Run(() => service switch
             {
@@ -278,14 +315,15 @@ public sealed class DlnaServer : IDisposable
                 _ => DlnaControl.Registrar(action, arguments)
             }, cancellationToken);
             reply = DlnaControl.Envelope(type, action, results);
+            if (action == "Browse") trace.Note += $" returned {results.FirstOrDefault(r => r.Item1 == "NumberReturned").Item2} of {results.FirstOrDefault(r => r.Item1 == "TotalMatches").Item2}";
         }
-        catch (UpnpException ex) { status = 500; reply = DlnaControl.Fault(ex.Code, ex.Message); Log($"UPnP error {ex.Code}: {ex.Message}"); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { status = 500; reply = DlnaControl.Fault(UpnpException.ActionFailed, "Action failed"); Log("Action failed: " + ex); }
+        catch (UpnpException ex) { status = 500; reply = DlnaControl.Fault(ex.Code, ex.Message); trace.Note += $" UPnP error {ex.Code}: {ex.Message}"; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { status = 500; reply = DlnaControl.Fault(UpnpException.ActionFailed, "Action failed"); trace.Note += " failed"; Log("Action failed: " + ex); }
         var bytes = Encoding.UTF8.GetBytes(reply);
         await SendAsync(stream, status, status == 200 ? "OK" : "Internal Server Error", $"Content-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: {bytes.Length}\r\nEXT:\r\n", bytes, cancellationToken);
     }
 
-    async Task MediaAsync(NetworkStream stream, HttpRequestHead request, long trackId, CancellationToken cancellationToken)
+    async Task MediaAsync(Stream stream, HttpRequestHead request, long trackId, RequestTrace trace, CancellationToken cancellationToken)
     {
         var track = await Task.Run(() => catalog.Contains(trackId) ? store.GetTrack(trackId) : null, cancellationToken);
         FileStream? source = null;
@@ -306,6 +344,7 @@ public sealed class DlnaServer : IDisposable
                 start = from; end = to; partial = true;
             }
             var count = length == 0 ? 0 : end - start + 1;
+            trace.Note = $"bytes {start}-{end} of {length} ({count.ToString("N0", CultureInfo.InvariantCulture)} to send)";
             var headers = $"Content-Type: {DlnaFormats.MimeType(track.Location)}\r\nContent-Length: {count}\r\nAccept-Ranges: bytes\r\n" +
                 (partial ? $"Content-Range: bytes {start}-{end}/{length}\r\n" : "") + features +
                 $"Last-Modified: {File.GetLastWriteTimeUtc(track.Location).ToString("R", CultureInfo.InvariantCulture)}\r\n";
@@ -315,7 +354,7 @@ public sealed class DlnaServer : IDisposable
         }
     }
 
-    async Task ArtAsync(NetworkStream stream, HttpRequestHead request, long trackId, int size, CancellationToken cancellationToken)
+    async Task ArtAsync(Stream stream, HttpRequestHead request, long trackId, int size, CancellationToken cancellationToken)
     {
         var track = size is DidlWriter.ThumbnailSize or DidlWriter.LargeSize ? await Task.Run(() => catalog.Contains(trackId) ? store.GetTrack(trackId) : null, cancellationToken) : null;
         var data = track == null ? null : await artwork.GetAsync(trackId, track.Location, size, cancellationToken);
@@ -323,6 +362,34 @@ public sealed class DlnaServer : IDisposable
         var profile = size == DidlWriter.ThumbnailSize ? "JPEG_TN" : "JPEG_MED";
         await SendAsync(stream, 200, "OK", $"Content-Type: image/jpeg\r\nContent-Length: {data.Length}\r\ncontentFeatures.dlna.org: DLNA.ORG_PN={profile};DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00D00000000000000000000000000000\r\ntransferMode.dlna.org: Interactive\r\nCache-Control: max-age=86400\r\n",
             request.Method == "HEAD" ? null : data, cancellationToken);
+    }
+
+    /// <summary>The connection's stream, noting the status line of the response and how much body followed it, for the log.</summary>
+    sealed class CountingStream(NetworkStream inner) : Stream
+    {
+        public string? Status { get; private set; }
+        public long BodyBytes { get; private set; }
+        void Count(ReadOnlySpan<byte> data)
+        {
+            if (Status != null) { BodyBytes += data.Length; return; }
+            // The status line and headers are always written in one piece, before any body.
+            var head = Encoding.ASCII.GetString(data);
+            var line = head.Split("\r\n", 2)[0];
+            Status = line.StartsWith("HTTP/1.1 ", StringComparison.Ordinal) ? line[9..] : line;
+        }
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) { await inner.WriteAsync(buffer, cancellationToken); Count(buffer.Span); }
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); Count(buffer.AsSpan(offset, count)); }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => inner.ReadAsync(buffer, cancellationToken);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+        public override void Flush() => inner.Flush();
+        public override bool CanRead => true; public override bool CanWrite => true; public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     // ---- Events ----
@@ -336,7 +403,7 @@ public sealed class DlnaServer : IDisposable
     /// <summary>The number of event subscriptions that haven't expired.</summary>
     public int SubscriptionCount => subscriptions.Values.Count(s => s.Expires > DateTime.UtcNow);
 
-    async Task EventAsync(NetworkStream stream, HttpRequestHead request, string service, IPAddress from, CancellationToken cancellationToken)
+    async Task EventAsync(Stream stream, HttpRequestHead request, string service, IPAddress from, CancellationToken cancellationToken)
     {
         if (service is not ("cd" or "cm" or "msrr")) { await RespondAsync(stream, 404, "Not Found", cancellationToken); return; }
         foreach (var expired in subscriptions.Values.Where(s => s.Expires <= DateTime.UtcNow).ToList()) subscriptions.TryRemove(expired.Id, out _);
@@ -394,20 +461,20 @@ public sealed class DlnaServer : IDisposable
 
     // ---- Responses ----
 
-    Task XmlAsync(NetworkStream stream, string xml, bool headOnly, CancellationToken cancellationToken)
+    Task XmlAsync(Stream stream, string xml, bool headOnly, CancellationToken cancellationToken)
     {
         var bytes = Encoding.UTF8.GetBytes(xml);
         return SendAsync(stream, 200, "OK", $"Content-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: {bytes.Length}\r\n", headOnly ? null : bytes, cancellationToken);
     }
 
-    Task RespondAsync(NetworkStream stream, int status, string reason, CancellationToken cancellationToken, string extraHeaders = "")
+    Task RespondAsync(Stream stream, int status, string reason, CancellationToken cancellationToken, string extraHeaders = "")
     {
         var body = Encoding.UTF8.GetBytes(reason + "\n");
         return SendAsync(stream, status, reason, $"Content-Type: text/plain; charset=utf-8\r\nContent-Length: {body.Length}\r\n{extraHeaders}", body, cancellationToken);
     }
 
     /// <param name="headers">Each header line ends in CRLF; Content-Length is the caller's.</param>
-    async Task SendAsync(NetworkStream stream, int status, string reason, string headers, byte[]? body, CancellationToken cancellationToken)
+    async Task SendAsync(Stream stream, int status, string reason, string headers, byte[]? body, CancellationToken cancellationToken)
     {
         var head = $"HTTP/1.1 {status.ToString(CultureInfo.InvariantCulture)} {reason}\r\nServer: {server}\r\nDate: {DateTime.UtcNow.ToString("R", CultureInfo.InvariantCulture)}\r\n{headers}Connection: close\r\n\r\n";
         await stream.WriteAsync(Encoding.UTF8.GetBytes(head), cancellationToken);

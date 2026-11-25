@@ -54,7 +54,7 @@ public partial class MainWindow
         dlnaServer?.Dispose(); dlnaServer = null; dlnaRunningName = null;
     }
 
-    /// <summary>A request log for checking what a player asks for; it starts again once it reaches 2 MB, keeping one older copy.</summary>
+    /// <summary>A request log for checking what a player asks for; it starts again once it reaches 10 MB, keeping one older copy.</summary>
     static void WriteDlnaLog(string line)
     {
         try
@@ -62,7 +62,7 @@ public partial class MainWindow
             lock (DlnaLogGate)
             {
                 var file = new FileInfo(DlnaLogPath);
-                if (file.Exists && file.Length > 2 * 1024 * 1024) File.Move(DlnaLogPath, Path.Combine(App.DataDirectory, "dlna.old.log"), overwrite: true);
+                if (file.Exists && file.Length > 10 * 1024 * 1024) File.Move(DlnaLogPath, Path.Combine(App.DataDirectory, "dlna.old.log"), overwrite: true);
                 File.AppendAllText(DlnaLogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {line}{Environment.NewLine}");
             }
         }

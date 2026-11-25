@@ -35,6 +35,9 @@ static class DlnaChecks
         var protectedId = store.AddTrack(new Track { Title = "Protected", Artist = "Alpha", Album = "First Album", Location = Fake("protected.m4p") });
         var bookId = store.AddTrack(new Track { Title = "Chapter 1", Artist = "Author", Album = "A Book", MediaCategory = MediaCategories.Audiobook, Location = Fake("book.m4b") });
         var memoId = store.AddTrack(new Track { Title = "Memo", Artist = "Me", MediaCategory = MediaCategories.VoiceMemo, Genre = "Voice Memo", Location = Fake("memo.m4a") });
+        var bigPath = Path.Combine(folder, "big.flac");
+        using (var big = File.Create(bigPath)) big.SetLength(64L * 1024 * 1024);
+        var bigId = store.AddTrack(new Track { Title = "Long one", Artist = "Longplayer", Album = "Long Album", Location = bigPath });
         var many = store.UpsertLocalTracks(Enumerable.Range(0, 600).Select(i => new Track
         {
             Title = $"Song {i}", Artist = $"{(char)('A' + i % 26)}rtist {i:000}", Album = $"{(char)('A' + i % 26)}lbum {i:000}", Genre = $"Genre {i:000}",
@@ -47,10 +50,13 @@ static class DlnaChecks
         var inside = store.CreatePlaylist("Inside", store.GetPlaylists().Single(p => p.Id == folderId).PersistentId);
 
         var artworkFolder = Path.Combine(folder, "art");
+        var logLines = new List<string>();
+        string[] Logged() { lock (logLines) return logLines.ToArray(); }
         using var server = new DlnaServer(store, new DlnaServerOptions
         {
             FriendlyName = "WBTunes: Test & <Library>", DeviceId = Guid.Parse("4d696e69-444c-4e41-9d00-000000000011"), Version = "test", Port = 0, Discovery = false,
             ArtworkFolder = artworkFolder, ResizeArtwork = (data, size) => Encoding.ASCII.GetBytes($"JPEG {size} from {data.Length}"),
+            Log = line => { lock (logLines) logLines.Add(line); },
             Icons = new[] { new DlnaIcon(48, "image/png", new byte[] { 1, 2, 3 }) }
         });
         server.Start();
@@ -251,6 +257,37 @@ static class DlnaChecks
         var ungrouped = Objects((await Browse("artists.S")).Didl).Select(o => o.Title).ToList();
         check(ungrouped.Contains("Singer A") && ungrouped.Contains("Singer B") && !Objects((await Browse("artists.#")).Didl).Any(o => o.Title == "Compilations"), "Turning off Group compilations lists compilation artists by name");
         check(server.Status.Clients.Any(c => IPAddress.IsLoopback(c.Address)), "Connected devices are listed");
+
+        // The request log: a numbered line when each request ends, with its status, size and time; a Browse names what was asked for and what was
+        // returned; a player hanging up part way through a song is recorded with how much it got.
+        await Browse("artists.B", start: 3, count: 5);
+        await Task.Delay(200);
+        check(Logged().Any(l => l.Contains("-> 200 OK") && l.Contains("Browse artists.B BrowseDirectChildren from 3 count 5 returned 5 of ")), "The log records what each Browse asked for and returned");
+        await Browse("nope");
+        await Task.Delay(200);
+        check(Logged().Any(l => l.Contains("-> 500 Internal Server Error") && l.Contains("Browse nope") && l.Contains("UPnP error 701")), "The log records a failed Browse and its UPnP error");
+        using (var hangUp = new TcpClient())
+        {
+            await hangUp.ConnectAsync(IPAddress.Loopback, server.Port);
+            var wire = hangUp.GetStream();
+            await wire.WriteAsync(Encoding.ASCII.GetBytes($"GET /dlna/media/{bigId}.flac HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: HangUp/1.0\r\n\r\n"));
+            var some = new byte[65536]; var got = 0;
+            while (got < 1 << 20) { var n = await wire.ReadAsync(some); if (n == 0) break; got += n; }
+            hangUp.Client.LingerState = new LingerOption(true, 0);
+        }
+        string? ended = null;
+        for (var wait = 0; wait < 50 && ended == null; wait++) { await Task.Delay(100); ended = Logged().FirstOrDefault(l => l.Contains("-> 200 OK") && l.Contains("of 67108864") && l.Contains("connection closed by 127.0.0.1")); }
+        var sent = ended == null ? -1 : long.Parse(System.Text.RegularExpressions.Regex.Match(ended, @"OK, ([\d,]+) bytes").Groups[1].Value.Replace(",", ""));
+        check(sent is > 0 and < 64L * 1024 * 1024, $"A player hanging up part way through a song is logged with how much it was sent ({sent:N0} bytes)");
+        var numbered = Logged().Where(l => l.StartsWith('#')).ToList();
+        check(numbered.Count > 0 && numbered.Where(l => !l.Contains(" -> ")).All(start => numbered.Any(end => end.StartsWith(start.Split(' ')[0] + " -> "))), "Every logged request has a matching line when it ends");
+
+        // Discovery leaves out virtual switches
+        check(LocalNetwork.IsVirtualAdapter("vEthernet (Default Switch)", "Hyper-V Virtual Ethernet Adapter") && LocalNetwork.IsVirtualAdapter("Ethernet 3", "VirtualBox Host-Only Ethernet Adapter")
+            && !LocalNetwork.IsVirtualAdapter("Ethernet 2", "Intel(R) Ethernet Controller I225-V") && !LocalNetwork.IsVirtualAdapter("Wi-Fi", "Intel(R) Wi-Fi 6E AX211 160MHz"), "Hyper-V, WSL and VirtualBox adapters are recognised as virtual");
+        var mixed = new[] { new LocalSubnet(IPAddress.Parse("192.168.0.2"), IPAddress.Parse("255.255.255.0"), 5, "Ethernet 2"), new LocalSubnet(IPAddress.Parse("172.21.208.1"), IPAddress.Parse("255.255.240.0"), 9, "vEthernet (Default Switch)", Virtual: true) };
+        check(LocalNetwork.ForDiscovery(mixed).Single().InterfaceName == "Ethernet 2" && LocalNetwork.ForDiscovery(mixed.Skip(1).ToArray()).Count == 1 && LocalNetwork.IsAllowed(IPAddress.Parse("172.21.208.9"), mixed),
+            "Discovery uses only real adapters when there are any, while virtual ones may still connect");
 
         // SSDP messages, without the network
         var search = Ssdp.ParseSearch("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 3\r\nST: urn:schemas-upnp-org:device:MediaServer:1\r\n\r\n");

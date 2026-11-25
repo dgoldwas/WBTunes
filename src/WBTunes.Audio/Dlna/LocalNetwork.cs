@@ -4,8 +4,8 @@ using System.Net.Sockets;
 
 namespace WBTunes.Audio.Dlna;
 
-/// <summary>An IPv4 address of this computer and the subnet it is on.</summary>
-public sealed record LocalSubnet(IPAddress Address, IPAddress Mask, int InterfaceIndex, string InterfaceName)
+/// <summary>An IPv4 address of this computer and the subnet it is on. <see cref="Virtual"/> marks an adapter for virtual machines or WSL.</summary>
+public sealed record LocalSubnet(IPAddress Address, IPAddress Mask, int InterfaceIndex, string InterfaceName, bool Virtual = false)
 {
     public bool Contains(IPAddress address) => LocalNetwork.SameSubnet(Address, address, Mask);
 }
@@ -30,10 +30,20 @@ public static class LocalNetwork
             if (index < 0) continue;
             foreach (var unicast in properties.UnicastAddresses)
                 if (unicast.Address.AddressFamily == AddressFamily.InterNetwork && IsPrivate(unicast.Address) && unicast.IPv4Mask is { } mask && !mask.Equals(IPAddress.Any))
-                    subnets.Add(new LocalSubnet(unicast.Address, mask, index, adapter.Name));
+                    subnets.Add(new LocalSubnet(unicast.Address, mask, index, adapter.Name, IsVirtualAdapter(adapter.Name, adapter.Description)));
         }
         return subnets;
     }
+
+    /// <summary>Hyper-V and WSL switches, and VirtualBox and VMware host adapters: networks inside this computer, not the home network.</summary>
+    public static bool IsVirtualAdapter(string name, string description) =>
+        name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase)
+        || new[] { "Hyper-V", "VirtualBox", "VMware", "Virtual Ethernet" }.Any(word => description.Contains(word, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The subnets to announce on and answer searches from: the real adapters, or every one when there are no others. Announcing on
+    /// virtual switches too made Windows see the server at several addresses and read its description again every few seconds.</summary>
+    public static IReadOnlyList<LocalSubnet> ForDiscovery(IReadOnlyList<LocalSubnet> subnets) =>
+        subnets.Any(s => !s.Virtual) ? subnets.Where(s => !s.Virtual).ToList() : subnets;
 
     /// <summary>10/8, 172.16/12 and 192.168/16.</summary>
     public static bool IsPrivate(IPAddress address)

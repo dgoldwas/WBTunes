@@ -141,7 +141,8 @@ sealed class SsdpResponder : IDisposable
             if (Ssdp.ParseSearch(Encoding.UTF8.GetString(buffer, 0, received.ReceivedBytes)) is not { } search) continue;
             var matches = Ssdp.Matches(search.Target, deviceId);
             if (matches.Count == 0 || LocalNetwork.AddressFacing(from.Address, subnets) is not { } local) continue;
-            log?.Invoke($"SSDP search from {from}: {search.Target}");
+            // Windows searches from this computer every few seconds; only other devices' searches are worth logging.
+            if (!subnets.Any(s => s.Address.Equals(from.Address))) log?.Invoke($"SSDP search from {from}: {search.Target}");
             _ = RespondAsync(socket, from, matches, location(local), search.Mx, cancellationToken);
         }
     }

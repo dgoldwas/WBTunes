@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.25.04 — 2026-11-25
+
+- The DLNA log (`Music/WBTunes/dlna.log`) now records how each request ended: what a player browsed and what it got back, any error, how long it took, and how much of a song was sent before the player stopped. This is to find out why VLC on the Shield stalled when changing tracks.
+- The DLNA media server announces itself only on real network adapters, no longer on Hyper-V or WSL virtual switches. Windows' own background checks of the server are left out of the log unless they fail, and the log keeps up to 10 MB before starting again.
+
 ## 2026.11.25.03 — 2026-11-25
 
 - **DLNA media server.** Players on your home network, such as Kodi or VLC on an NVIDIA Shield, VLC or Windows Media Player on a PC, or a networked receiver, can browse WBTunes and play your music with album covers while WBTunes is open. Turn it on in **Preferences → Sharing → DLNA media server**; it's off until you do. Players see Music (Artists, Albums, Genres, Composers, Recently Added), Playlists, Audiobooks and Voice Memos, with long lists split into A–Z folders. Only devices on this computer's own private networks are answered. The installer allows WBTunes through Windows Firewall on private networks for this.
