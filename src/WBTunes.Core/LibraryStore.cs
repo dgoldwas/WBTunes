@@ -52,6 +52,7 @@ public sealed partial class LibraryStore
         Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
         connectionString = new SqliteConnectionStringBuilder { DataSource = DatabasePath, Mode = SqliteOpenMode.ReadWriteCreate, DefaultTimeout = 60 }.ToString();
         using var c = Open();
+        BackUpLegacyTrackMetadata(c);
         using var cmd = c.CreateCommand();
         cmd.CommandText = """
             PRAGMA journal_mode=WAL;
@@ -65,7 +66,7 @@ public sealed partial class LibraryStore
               imported_plays INTEGER NOT NULL DEFAULT 0,local_plays INTEGER NOT NULL DEFAULT 0,skip_count INTEGER NOT NULL DEFAULT 0,
               duration_ms INTEGER NOT NULL DEFAULT 0,file_size_bytes INTEGER NOT NULL DEFAULT 0,location TEXT NOT NULL DEFAULT '',source_location TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT '',comments TEXT NOT NULL DEFAULT '',
               date_added TEXT,last_played TEXT,local_last_played TEXT,compilation INTEGER NOT NULL DEFAULT 0,enabled INTEGER NOT NULL DEFAULT 1,
-              locally_edited INTEGER NOT NULL DEFAULT 0,edited_fields_json TEXT NOT NULL DEFAULT '[]',raw_metadata TEXT NOT NULL DEFAULT '{}',UNIQUE(library_id,persistent_id));
+              locally_edited INTEGER NOT NULL DEFAULT 0,edited_fields_json TEXT NOT NULL DEFAULT '[]',is_protected INTEGER NOT NULL DEFAULT 0,is_remote INTEGER NOT NULL DEFAULT 0,bpm INTEGER NOT NULL DEFAULT 0,UNIQUE(library_id,persistent_id));
             CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_album_artist ON tracks(album_artist COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album COLLATE NOCASE);
@@ -101,8 +102,6 @@ public sealed partial class LibraryStore
             CREATE TABLE IF NOT EXISTS radiostudio_generation(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL);
             INSERT OR IGNORE INTO radiostudio_generation VALUES(1,0);
             CREATE TRIGGER IF NOT EXISTS rs_track_insert AFTER INSERT ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
-            -- Replaced by rs_track_catalog_update, created below once the columns it watches exist.
-            DROP TRIGGER IF EXISTS rs_track_update;
             CREATE TRIGGER IF NOT EXISTS rs_track_delete AFTER DELETE ON tracks BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS rs_playlist_insert AFTER INSERT ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS rs_playlist_update AFTER UPDATE ON playlists BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
@@ -114,9 +113,6 @@ public sealed partial class LibraryStore
             INSERT OR IGNORE INTO catalog_generation VALUES(1,0);
             CREATE TRIGGER IF NOT EXISTS catalog_track_insert AFTER INSERT ON tracks BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS catalog_track_delete AFTER DELETE ON tracks BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
-            CREATE TRIGGER IF NOT EXISTS catalog_track_update AFTER UPDATE OF title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-              track_number,track_count,disc_number,disc_count,year,rating,duration_ms,file_size_bytes,location,kind,comments,date_added,compilation,enabled,raw_metadata ON tracks
-              BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS catalog_playlist_insert AFTER INSERT ON playlists BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS catalog_playlist_update AFTER UPDATE ON playlists BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS catalog_playlist_delete AFTER DELETE ON playlists BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
@@ -125,23 +121,12 @@ public sealed partial class LibraryStore
             CREATE TRIGGER IF NOT EXISTS catalog_item_delete AFTER DELETE ON playlist_items BEGIN UPDATE catalog_generation SET value=value+1 WHERE id=1; END;
             """;
         cmd.ExecuteNonQuery();
+        InitializeTrackMetadata(c);
         MigrateTrackCounts(c);
         MigrateTrackSorting(c);
         MigrateEditedFields(c);
         MigrateMediaCategory(c, DatabasePath);
         MigrateAudioRates(c);
-        using (var generation = c.CreateCommand())
-        {
-            // Play counts, skips and play dates don't change the generation: RadioStudio reads them when it syncs plays, which exports anyway,
-            // so the library XML isn't rewritten after every song. Created after the rate columns are filled in, which changes nothing the XML lists.
-            generation.CommandText = """
-                CREATE TRIGGER IF NOT EXISTS rs_track_catalog_update AFTER UPDATE OF library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,
-                  sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,track_number,track_count,disc_number,disc_count,year,rating,duration_ms,file_size_bytes,
-                  location,source_location,kind,comments,date_added,compilation,enabled,locally_edited,edited_fields_json,raw_metadata,media_category,bit_rate,sample_rate ON tracks
-                  BEGIN UPDATE radiostudio_generation SET value=value+1 WHERE id=1; END;
-                """;
-            generation.ExecuteNonQuery();
-        }
         // Only rows this would actually change: update triggers fire even for no-op updates, which marked the library changed on every launch.
         // The kind index lets both checks read Kind alone instead of scanning the whole table at every launch.
         using (var kindMigration = c.CreateCommand())
@@ -149,8 +134,8 @@ public sealed partial class LibraryStore
             kindMigration.CommandText = """
                 CREATE INDEX IF NOT EXISTS tracks_kind ON tracks(kind);
                 UPDATE tracks SET kind = CASE
-                  WHEN kind LIKE '% Â· %' AND json_valid(raw_metadata) AND coalesce(json_extract(raw_metadata, '$.Kind'), '') <> '' THEN CAST(json_extract(raw_metadata, '$.Kind') AS TEXT)
-                  WHEN kind LIKE '% Â· %' THEN substr(kind, 1, instr(kind, ' Â· ') - 1)
+                  WHEN kind LIKE '% · %' THEN coalesce((SELECT CASE WHEN json_valid(raw_metadata) THEN nullif(CAST(json_extract(raw_metadata,'$.Kind') AS TEXT),'') END
+                    FROM track_raw_metadata WHERE track_id=tracks.id),substr(kind, 1, instr(kind, ' · ') - 1))
                   WHEN lower(location) LIKE '%.flac' THEN 'FLAC audio file'
                   WHEN lower(location) LIKE '%.mp3' THEN 'MPEG audio file'
                   WHEN lower(location) LIKE '%.m4a' THEN 'M4A audio file'
@@ -179,7 +164,7 @@ public sealed partial class LibraryStore
         var hasFileSize = false;
         using (var reader = sizeMigration.ExecuteReader())
             while (reader.Read()) if (reader.GetString(1) == "file_size_bytes") hasFileSize = true;
-        if (!hasFileSize) { using var tx = c.BeginTransaction(); sizeMigration.Transaction = tx; sizeMigration.CommandText = "ALTER TABLE tracks ADD COLUMN file_size_bytes INTEGER NOT NULL DEFAULT 0"; sizeMigration.ExecuteNonQuery(); sizeMigration.CommandText = "UPDATE tracks SET file_size_bytes=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.Size') AS INTEGER),0) ELSE 0 END"; sizeMigration.ExecuteNonQuery(); tx.Commit(); }
+        if (!hasFileSize) { using var tx = c.BeginTransaction(); sizeMigration.Transaction = tx; sizeMigration.CommandText = "ALTER TABLE tracks ADD COLUMN file_size_bytes INTEGER NOT NULL DEFAULT 0"; sizeMigration.ExecuteNonQuery(); sizeMigration.CommandText = "UPDATE tracks SET file_size_bytes=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.Size') AS INTEGER),0) ELSE 0 END FROM track_raw_metadata WHERE track_id=tracks.id"; sizeMigration.ExecuteNonQuery(); tx.Commit(); }
         using (var trackColumns = c.CreateCommand())
         {
             trackColumns.CommandText = "PRAGMA table_info(tracks)";
@@ -219,6 +204,18 @@ public sealed partial class LibraryStore
         const string fields = "[\"title\",\"artist\",\"album_artist\",\"album\",\"genre\",\"composer\",\"grouping_name\",\"sort_title\",\"sort_artist\",\"sort_album\",\"sort_album_artist\",\"sort_composer\",\"track_number\",\"disc_number\",\"year\",\"rating\",\"location\",\"comments\",\"compilation\",\"enabled\"]";
         cmd.CommandText = "UPDATE tracks SET edited_fields_json=$fields WHERE locally_edited=1"; cmd.Parameters.AddWithValue("$fields", fields); cmd.ExecuteNonQuery(); tx.Commit();
     }
+    private static void BackUpBeforeUpgrade(SqliteConnection c, string databasePath, string upgrade)
+    {
+        var backup = Path.Combine(Path.GetDirectoryName(databasePath)!, $"before-{upgrade}-{DateTime.Now:yyyyMMdd-HHmmss-fffffff}.db");
+        using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backup, Pooling = false }.ToString()))
+        {
+            destination.Open(); c.BackupDatabase(destination);
+            // Its indexes use the library's sort order, which the check needs to read them.
+            var compareInfo = CultureInfo.InvariantCulture.CompareInfo; destination.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, CompareOptions.IgnoreCase));
+            using var check = destination.CreateCommand(); check.CommandText = "PRAGMA quick_check";
+            if (check.ExecuteScalar() as string != "ok") throw new InvalidDataException($"The library backup {backup} failed its check, so the library was not upgraded.");
+        }
+    }
     private static void MigrateMediaCategory(SqliteConnection c, string databasePath)
     {
         using var cmd = c.CreateCommand(); cmd.CommandText = "PRAGMA table_info(tracks)"; var found = false;
@@ -229,15 +226,7 @@ public sealed partial class LibraryStore
             if ((long)cmd.ExecuteScalar()! != 0)
             {
                 // A checked copy of the library before sorting it into sections; the upgrade fails rather than run without one.
-                var backup = Path.Combine(Path.GetDirectoryName(databasePath)!, $"before-sections-{DateTime.Now:yyyyMMdd-HHmmss}.db");
-                using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backup, Pooling = false }.ToString()))
-                {
-                    destination.Open(); c.BackupDatabase(destination);
-                    // Its indexes use the library's sort order, which the check needs to read them.
-                    var compareInfo = CultureInfo.InvariantCulture.CompareInfo; destination.CreateCollation("WBTUNES_NOCASE", (left, right) => compareInfo.Compare(left, right, CompareOptions.IgnoreCase));
-                    using var check = destination.CreateCommand(); check.CommandText = "PRAGMA quick_check";
-                    if (check.ExecuteScalar() as string != "ok") throw new InvalidDataException($"The library backup {backup} failed its check, so the library was not upgraded.");
-                }
+                BackUpBeforeUpgrade(c, databasePath, "sections");
             }
             // Add and backfill together so an interrupted upgrade leaves the old schema usable.
             using var tx = c.BeginTransaction(); cmd.Transaction = tx;
@@ -259,11 +248,11 @@ public sealed partial class LibraryStore
         cmd.CommandText = """
             WITH books(id) AS (SELECT pi.track_id FROM playlist_items pi JOIN playlists p ON p.id=pi.playlist_id WHERE json_valid(p.raw_metadata) AND json_extract(p.raw_metadata,'$.Audiobooks')=1),
             wanted(id,category) AS (SELECT t.id, CASE
-                WHEN json_valid(t.raw_metadata) AND json_extract(t.raw_metadata,'$."WBTunes Section"') IN ('audiobook','voice-memo') THEN json_extract(t.raw_metadata,'$."WBTunes Section"')
+                WHEN json_valid(m.raw_metadata) AND json_extract(m.raw_metadata,'$."WBTunes Section"') IN ('audiobook','voice-memo') THEN json_extract(m.raw_metadata,'$."WBTunes Section"')
                 WHEN t.id IN (SELECT id FROM books) OR lower(t.location) LIKE '%.m4b' OR lower(t.location) LIKE '%.aa' OR lower(t.location) LIKE '%.aax'
                   OR t.kind LIKE '%audiobook%' OR t.kind LIKE '%audible%' THEN 'audiobook'
                 WHEN t.genre='Voice Memo' COLLATE NOCASE THEN 'voice-memo'
-                ELSE 'music' END FROM tracks t)
+                ELSE 'music' END FROM tracks t LEFT JOIN track_raw_metadata m ON m.track_id=t.id)
             UPDATE tracks SET media_category=w.category FROM wanted w
             WHERE w.id=tracks.id AND tracks.media_category<>w.category
               AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(tracks.edited_fields_json) THEN tracks.edited_fields_json ELSE '[]' END) WHERE value='media_category')
@@ -280,7 +269,7 @@ public sealed partial class LibraryStore
         // Add and backfill together so an interrupted upgrade leaves the old schema usable.
         using var tx = c.BeginTransaction(); cmd.Transaction = tx;
         cmd.CommandText = "ALTER TABLE tracks ADD COLUMN bit_rate INTEGER NOT NULL DEFAULT 0; ALTER TABLE tracks ADD COLUMN sample_rate INTEGER NOT NULL DEFAULT 0;"
-            + $"UPDATE tracks SET bit_rate={RawRate("raw_metadata", "Bit Rate")},sample_rate={RawRate("raw_metadata", "Sample Rate")} WHERE raw_metadata<>'{{}}'";
+            + $"UPDATE tracks SET bit_rate={RawRate("raw_metadata", "Bit Rate")},sample_rate={RawRate("raw_metadata", "Sample Rate")} FROM track_raw_metadata WHERE track_id=tracks.id AND raw_metadata<>'{{}}'";
         cmd.ExecuteNonQuery(); tx.Commit();
         // Filling in every track wrote the whole table to the write-ahead log, which otherwise keeps that size on disk.
         cmd.Transaction = null; cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)"; cmd.ExecuteNonQuery();
@@ -297,7 +286,7 @@ public sealed partial class LibraryStore
         if (!columns.Contains("disc_count")) { cmd.CommandText = "ALTER TABLE tracks ADD COLUMN disc_count INTEGER NOT NULL DEFAULT 0"; cmd.ExecuteNonQuery(); }
         if (!columns.Contains("track_count") || !columns.Contains("disc_count"))
         {
-            cmd.CommandText = "UPDATE tracks SET track_count=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.\"Track Count\"') AS INTEGER),0) ELSE 0 END,disc_count=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.\"Disc Count\"') AS INTEGER),0) ELSE 0 END";
+            cmd.CommandText = "UPDATE tracks SET track_count=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.\"Track Count\"') AS INTEGER),0) ELSE 0 END,disc_count=CASE WHEN json_valid(raw_metadata) THEN coalesce(CAST(json_extract(raw_metadata,'$.\"Disc Count\"') AS INTEGER),0) ELSE 0 END FROM track_raw_metadata WHERE track_id=tracks.id";
             cmd.ExecuteNonQuery();
         }
         tx.Commit();
@@ -322,7 +311,7 @@ public sealed partial class LibraryStore
             cmd.Parameters.Clear();
             cmd.CommandText = $"ALTER TABLE tracks ADD COLUMN {column} TEXT NOT NULL DEFAULT ''";
             cmd.ExecuteNonQuery();
-            cmd.CommandText = $"UPDATE tracks SET {column}=coalesce(CAST(json_extract(raw_metadata,$key) AS TEXT),'') WHERE json_valid(raw_metadata)";
+            cmd.CommandText = $"UPDATE tracks SET {column}=coalesce(CAST(json_extract(raw_metadata,$key) AS TEXT),'') FROM track_raw_metadata WHERE track_id=tracks.id AND json_valid(raw_metadata)";
             cmd.Parameters.Clear();
             cmd.Parameters.AddWithValue("$key", "$.\"" + appleKey + "\"");
             cmd.ExecuteNonQuery();
@@ -662,7 +651,7 @@ public sealed partial class LibraryStore
             {
                 if (rule.Operator is not ("is" or "isNot") || rule.Value != "Computer") throw new InvalidDataException("Invalid location rule.");
                 // iTunes treats purchases it has no file for as Remote; everything else, including new local audio, is on this computer.
-                const string onComputer = "(t.location<>'' OR NOT (json_valid(t.raw_metadata) AND coalesce(json_extract(t.raw_metadata,'$.\"Track Type\"'),'')='Remote'))";
+                const string onComputer = "(t.location<>'' OR t.is_remote=0)";
                 terms.Add(rule.Operator == "is" ? onComputer : "NOT " + onComputer); continue;
             }
             if (rule.Field == "Playlist")
@@ -724,7 +713,7 @@ public sealed partial class LibraryStore
                 "SkipCount" => ("t.skip_count", true), "DurationMs" => ("t.duration_ms", true), "FileSizeBytes" => ("t.file_size_bytes", true),
                 "TrackNumber" => ("t.track_number", true), "DiscNumber" => ("t.disc_number", true), "Compilation" => ("t.compilation", true),
                 "BitRate" => ("t.bit_rate", true), "SampleRate" => ("t.sample_rate", true),
-                "BPM" => ("CASE WHEN json_valid(t.raw_metadata) THEN coalesce(CAST(json_extract(t.raw_metadata,'$.BPM') AS INTEGER),0) ELSE 0 END", true),
+                "BPM" => ("t.bpm", true),
                 _ => throw new InvalidDataException($"Unsupported smart playlist field: {rule.Field}")
             };
             var parameter = "$" + prefix + index++;
@@ -1229,8 +1218,13 @@ public sealed partial class LibraryStore
         t.Location = Path.GetFullPath(location); t.SourceLocation = t.Location;
         SaveTrack(t);
         using var c = Open(); using var tx = c.BeginTransaction(); using var cmd = c.CreateCommand(); cmd.Transaction = tx;
-        cmd.CommandText = "UPDATE tracks SET duration_ms=$duration,file_size_bytes=$size,kind=$kind,date_added=$added,raw_metadata=CASE WHEN json_valid(raw_metadata) THEN json_set(raw_metadata,'$.\"Bit Rate\"',$bitRate,'$.\"Sample Rate\"',$sampleRate) ELSE raw_metadata END,"
-            + "bit_rate=CASE WHEN json_valid(raw_metadata) THEN $bitRate ELSE bit_rate END,sample_rate=CASE WHEN json_valid(raw_metadata) THEN $sampleRate ELSE sample_rate END WHERE id=$id";
+        cmd.CommandText = """
+            UPDATE tracks SET duration_ms=$duration,file_size_bytes=$size,kind=$kind,date_added=$added WHERE id=$id;
+            INSERT INTO track_raw_metadata(track_id,raw_metadata) VALUES($id,json_object('Bit Rate',$bitRate,'Sample Rate',$sampleRate))
+            ON CONFLICT(track_id) DO UPDATE SET raw_metadata=json_set(raw_metadata,'$."Bit Rate"',$bitRate,'$."Sample Rate"',$sampleRate) WHERE json_valid(raw_metadata);
+            UPDATE tracks SET bit_rate=$bitRate,sample_rate=$sampleRate WHERE id=$id AND EXISTS
+              (SELECT 1 FROM track_raw_metadata WHERE track_id=$id AND json_valid(raw_metadata));
+            """;
         cmd.Parameters.AddWithValue("$duration", source.DurationMs); cmd.Parameters.AddWithValue("$size", new FileInfo(t.Location).Length); cmd.Parameters.AddWithValue("$kind", source.Kind ?? "");
         cmd.Parameters.AddWithValue("$added", D(DateTime.UtcNow)); cmd.Parameters.AddWithValue("$bitRate", Math.Max(0, source.BitRateKbps)); cmd.Parameters.AddWithValue("$sampleRate", Math.Max(0, source.SampleRate)); cmd.Parameters.AddWithValue("$id", localTrackId);
         cmd.ExecuteNonQuery();
@@ -1287,9 +1281,9 @@ public sealed partial class LibraryStore
         cmd.Parameters.Clear();
         cmd.CommandText = """
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,raw_metadata,media_category,bit_rate,sample_rate)
+        track_number,track_count,disc_number,disc_count,year,rating,location,source_location,comments,compilation,enabled,duration_ms,file_size_bytes,kind,date_added,imported_plays,locally_edited,media_category,bit_rate,sample_rate)
         VALUES('local',$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
-        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$raw,$mediaCategory,$bitRate,$sampleRate);SELECT last_insert_rowid();
+        $location,$sourceLocation,$comments,$compilation,$enabled,$duration,$fileSize,$kind,$added,$plays,1,$mediaCategory,$bitRate,$sampleRate);SELECT last_insert_rowid();
         """;
         t.Location = Path.GetFullPath(t.Location);
         TrackParameters(cmd, t);
@@ -1305,7 +1299,11 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$bitRate", Math.Max(0, t.BitRateKbps)); cmd.Parameters.AddWithValue("$sampleRate", Math.Max(0, t.SampleRate));
         cmd.Parameters.AddWithValue("$added", D(t.DateAdded ?? DateTime.UtcNow));
         cmd.Parameters.AddWithValue("$plays", t.PlayCount);
-        return (long)cmd.ExecuteScalar()!;
+        var id = (long)cmd.ExecuteScalar()!;
+        cmd.CommandText = UpsertRawMetadata;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+        return id;
     }
     public IReadOnlyList<long> UpsertLocalTracks(IEnumerable<Track> tracks)
     {

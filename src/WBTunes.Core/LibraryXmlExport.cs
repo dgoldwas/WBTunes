@@ -114,7 +114,7 @@ public sealed partial class LibraryStore
                 var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 using (var cmd = connection.CreateCommand())
                 {
-                    cmd.Transaction = transaction; cmd.CommandText = $"SELECT {TrackColumns}, e.export_id, CASE WHEN json_valid(t.raw_metadata) AND json_type(t.raw_metadata,'$.Protected')='true' THEN 1 ELSE 0 END AS is_protected FROM tracks t JOIN export_track_ids e ON e.track_id=t.id ORDER BY t.id";
+                    cmd.Transaction = transaction; cmd.CommandText = $"SELECT {TrackColumns}, e.export_id, t.is_protected FROM tracks t JOIN export_track_ids e ON e.track_id=t.id ORDER BY t.id";
                     using var reader = cmd.ExecuteReader(); var readTrack = TrackReader(reader); int exportIdColumn = reader.GetOrdinal("export_id"), protectedColumn = reader.GetOrdinal("is_protected");
                     while (reader.Read())
                     {

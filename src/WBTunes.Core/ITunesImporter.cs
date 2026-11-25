@@ -55,6 +55,20 @@ public sealed partial class LibraryStore
         var lastProgress = Environment.TickCount64;
         bool foundTracks = false;
         using var upsert = BuildTrackUpsert(c, tx);
+        using var metadataCommand = c.CreateCommand();
+        metadataCommand.Transaction = tx;
+        metadataCommand.CommandText = UpsertRawMetadata;
+        metadataCommand.Parameters.Add("$id", SqliteType.Integer);
+        metadataCommand.Parameters.Add("$raw", SqliteType.Text);
+        long ImportTrack(Track track, Dictionary<string, object?> metadata)
+        {
+            SetTrackUpsert(upsert, track, libraryId, metadata);
+            var id = (long)upsert.ExecuteScalar()!;
+            metadataCommand.Parameters["$id"].Value = id;
+            metadataCommand.Parameters["$raw"].Value = upsert.Parameters["$raw"].Value;
+            metadataCommand.ExecuteNonQuery();
+            return id;
+        }
         using var map = c.CreateCommand();
         map.Transaction = tx;
         map.CommandText = "INSERT OR REPLACE INTO import_track_map(source_id,track_id) VALUES($source,$id)";
@@ -126,10 +140,10 @@ public sealed partial class LibraryStore
                             id = existingId;
                             // Only the owning import may refresh metadata; aliases must not overwrite local or other-library edits.
                             owner.Parameters["$id"].Value = id; owner.Parameters["$lib"].Value = libraryId; owner.Parameters["$pid"].Value = track.PersistentId;
-                            if (owner.ExecuteScalar() != null) { SetTrackUpsert(upsert, track, libraryId, metadata); id = (long)upsert.ExecuteScalar()!; }
+                            if (owner.ExecuteScalar() != null) id = ImportTrack(track, metadata);
                             else log.WriteLine($"Matched existing track for source {source}: {track.Title} ({track.Location})");
                         }
-                        else { SetTrackUpsert(upsert, track, libraryId, metadata); id = (long)upsert.ExecuteScalar()!; }
+                        else id = ImportTrack(track, metadata);
                         alias.Parameters["$lib"].Value = libraryId; alias.Parameters["$pid"].Value = track.PersistentId; alias.Parameters["$id"].Value = id; alias.ExecuteNonQuery();
                         map.Parameters["$source"].Value = source;
                         map.Parameters["$id"].Value = id;
@@ -273,11 +287,11 @@ public sealed partial class LibraryStore
         var update = string.Join(",", editable.Select(col => $"{col}=CASE WHEN EXISTS(SELECT 1 FROM json_each(tracks.edited_fields_json) WHERE value='{col}') THEN tracks.{col} ELSE excluded.{col} END"));
         cmd.CommandText = $"""
         INSERT INTO tracks(library_id,persistent_id,title,artist,album_artist,album,genre,composer,grouping_name,sort_title,sort_artist,sort_album,sort_album_artist,sort_composer,
-        track_number,track_count,disc_number,disc_count,year,rating,location,comments,compilation,enabled,imported_plays,skip_count,duration_ms,file_size_bytes,kind,date_added,last_played,raw_metadata,bit_rate,sample_rate)
+        track_number,track_count,disc_number,disc_count,year,rating,location,comments,compilation,enabled,imported_plays,skip_count,duration_ms,file_size_bytes,kind,date_added,last_played,bit_rate,sample_rate)
         VALUES($lib,$pid,$title,$artist,$albumArtist,$album,$genre,$composer,$grouping,$sortTitle,$sortArtist,$sortAlbum,$sortAlbumArtist,$sortComposer,$track,$trackCount,$disc,$discCount,$year,$rating,
-        $location,$comments,$compilation,$enabled,$plays,$skips,$duration,$fileSize,$kind,$added,$last,$raw,{RawRate("$raw", "Bit Rate")},{RawRate("$raw", "Sample Rate")})
+        $location,$comments,$compilation,$enabled,$plays,$skips,$duration,$fileSize,$kind,$added,$last,{RawRate("$raw", "Bit Rate")},{RawRate("$raw", "Sample Rate")})
         ON CONFLICT(library_id,persistent_id) DO UPDATE SET
-        """ + " " + update + ",imported_plays=max(tracks.imported_plays,excluded.imported_plays),skip_count=max(tracks.skip_count,excluded.skip_count),duration_ms=excluded.duration_ms,file_size_bytes=excluded.file_size_bytes,kind=excluded.kind,date_added=excluded.date_added,last_played=max(coalesce(tracks.last_played,''),excluded.last_played),raw_metadata=excluded.raw_metadata,bit_rate=excluded.bit_rate,sample_rate=excluded.sample_rate RETURNING id;";
+        """ + " " + update + ",imported_plays=max(tracks.imported_plays,excluded.imported_plays),skip_count=max(tracks.skip_count,excluded.skip_count),duration_ms=excluded.duration_ms,file_size_bytes=excluded.file_size_bytes,kind=excluded.kind,date_added=excluded.date_added,last_played=max(coalesce(tracks.last_played,''),excluded.last_played),bit_rate=excluded.bit_rate,sample_rate=excluded.sample_rate RETURNING id;";
         TrackParameters(cmd, new());
         foreach (var name in new[] { "lib", "pid", "plays", "skips", "duration", "fileSize", "kind", "added", "last", "raw" })
             cmd.Parameters.AddWithValue("$" + name, "");

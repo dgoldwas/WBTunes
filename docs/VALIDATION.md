@@ -45,3 +45,20 @@ No physical listening assessment has been completed. Extended sessions, unusual 
 ## Critical consolidation incident
 
 WBTunes 0.3.23 could delete historical `SourceLocation` files, including network-share originals, even when a track's active library location was a different local file. Consolidation must only remove the active `Location` that was in the plan and verified as copied; `SourceLocation` is historical identity metadata and must never be selected for cleanup. Do not run consolidation in 0.3.23. Recover affected originals from the managed copies or server backups after verifying paths and contents.
+
+
+## Issue #9 - track metadata migration (2026-11-24)
+
+Measured Release builds of commit `8eccb6c` and version `2026.11.24.01` on copies of the same 321,866-track library. Each build ran one warm-up followed by four timed passes in a persistent process. The builds took turns, reversing order each pass. Values are median elapsed times on a shared Windows machine. The scan used `SELECT sum(length(title)) FROM tracks NOT INDEXED`. Album queries used compilation grouping.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Forced track-table scan | 416 ms | 140 ms |
+| GetPlaylists | 412 ms | 337 ms |
+| QueryAllVisualAlbums | 857 ms | 821 ms |
+| ReadAlbumSummaries | 1,011 ms | 899 ms |
+| ExportXml | 10,480 ms | 8,248 ms |
+
+The checkpointed database went from 937,426,944 to 886,730,752 bytes after migration and compaction. The track table went from 92,019 to 28,293 leaf pages. All 321,866 original metadata strings matched by track ID, and SQLite reported zero foreign-key violations. The catalog and RadioStudio generation counters retained their values.
+
+Exporting from the same database path before and after migration produced byte-identical 373,341,882-byte XML files (SHA-256 `274b61877151f7810bf86664a6f14a438695b8e76fb8b3ea3a0a4c74407fd10a`). The core, audio, integration, and desktop check suites passed, including a forced mid-migration rollback, retry, and repeated startup.

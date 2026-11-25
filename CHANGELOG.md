@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.24.01 — 2026-11-24
+
+- Large libraries now keep the original iTunes metadata separately so full-library scans read fewer pages. The first launch with an existing library makes a checked backup beside the database, moves the metadata, and compacts the database.
+
 ## 2026.11.20.03 â€” 2026-11-20
 
 - Active Shares and the Home Sharing song list follow dark mode. Their lists were white with dark text whatever the theme, so they were hard to read in dark mode.

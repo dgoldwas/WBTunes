@@ -108,7 +108,7 @@ try
     {
         c.Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT raw_metadata FROM tracks WHERE persistent_id='A'";
+        cmd.CommandText = "SELECT raw_metadata FROM track_raw_metadata JOIN tracks ON id=track_id WHERE persistent_id='A'";
         Check(((string)cmd.ExecuteScalar()!).Contains("Unknown Apple Field"), "Unknown Apple metadata retained");
         cmd.CommandText = "SELECT raw_metadata FROM playlists WHERE persistent_id='S'";
         Check(((string)cmd.ExecuteScalar()!).Contains("BAUG"), "Apple smart criteria bytes retained unchanged");
@@ -565,14 +565,68 @@ try
         c.Open();
         c.CreateCollation("WBTUNES_NOCASE", (a, b) => System.Globalization.CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, System.Globalization.CompareOptions.IgnoreCase));
         using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            ALTER TABLE tracks ADD COLUMN raw_metadata TEXT NOT NULL DEFAULT '{}';
+            UPDATE tracks SET raw_metadata=(SELECT raw_metadata FROM track_raw_metadata WHERE track_id=id);
+            DROP TABLE track_raw_metadata;
+            DROP TRIGGER catalog_track_update;
+            DROP TRIGGER rs_track_catalog_update;
+            ALTER TABLE tracks DROP COLUMN is_protected;
+            ALTER TABLE tracks DROP COLUMN is_remote;
+            ALTER TABLE tracks DROP COLUMN bpm;
+            UPDATE tracks SET raw_metadata=json_set(raw_metadata,'$.Protected',json('true'),'$."Track Type"','Remote','$.BPM','108') WHERE persistent_id='A';
+            UPDATE tracks SET raw_metadata='invalid legacy JSON' WHERE persistent_id='B';
+            """;
+        cmd.ExecuteNonQuery();
         cmd.CommandText = "DROP TRIGGER tracks_search_insert; DROP TRIGGER tracks_search_update; DROP TRIGGER tracks_search_delete; DROP TABLE tracks_search; DROP INDEX tracks_sort_album_artist_album; ALTER TABLE tracks DROP COLUMN sort_album_artist; ALTER TABLE tracks DROP COLUMN sort_composer;";
         cmd.ExecuteNonQuery();
     }
+    // Abort the bulk update after the side table has been filled. Both DDL and data must roll back.
+    var retryFolder = Directory.CreateDirectory(Path.Combine(folder, "interrupted-upgrade")).FullName;
+    var retryDb = Path.Combine(retryFolder, "library.db");
+    using (var old = new SqliteConnection($"Data Source={legacy}"))
+    using (var copy = new SqliteConnection($"Data Source={retryDb}"))
+    {
+        old.Open(); copy.Open(); old.BackupDatabase(copy);
+        using var cmd = copy.CreateCommand();
+        cmd.CommandText = "CREATE TRIGGER interrupt_copy BEFORE UPDATE OF bpm ON tracks BEGIN SELECT raise(ABORT,'interrupted copy'); END";
+        cmd.ExecuteNonQuery();
+        try { _ = new LibraryStore(retryDb); throw new Exception("Interrupted migration succeeded"); }
+        catch (SqliteException ex) when (ex.Message.Contains("interrupted copy")) { }
+        cmd.CommandText = "SELECT raw_metadata FROM tracks WHERE persistent_id='B' AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='track_raw_metadata')";
+        Check((string)cmd.ExecuteScalar()! == "invalid legacy JSON", "Interrupted metadata migration restores the old table and its data");
+        cmd.CommandText = "DROP TRIGGER interrupt_copy"; cmd.ExecuteNonQuery();
+    }
+    Check(new LibraryStore(retryDb).CountTracks() == 3, "An interrupted metadata migration can be retried");
     var migrated = new LibraryStore(legacy);
+    using (var c = new SqliteConnection($"Data Source={legacy}"))
+    {
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM pragma_table_info('tracks') WHERE name='raw_metadata'";
+        Check((long)cmd.ExecuteScalar()! == 0, "Upgraded tracks no longer contain the JSON column");
+        cmd.CommandText = "SELECT count(*) FROM tracks JOIN track_raw_metadata ON id=track_id WHERE (persistent_id='A' AND is_protected=1 AND is_remote=1 AND bpm=108) OR (persistent_id='B' AND is_protected=0 AND is_remote=0 AND bpm=0 AND raw_metadata='invalid legacy JSON')";
+        Check((long)cmd.ExecuteScalar()! == 2, "Upgrade retains malformed metadata and materializes protected, remote and BPM using the original coercions");
+        long Generation(string table) { cmd.CommandText = $"SELECT value FROM {table}"; return (long)cmd.ExecuteScalar()!; }
+        var catalog = Generation("catalog_generation"); var radio = Generation("radiostudio_generation");
+        cmd.CommandText = """UPDATE track_raw_metadata SET raw_metadata=json_set(raw_metadata,'$.BPM',109) WHERE track_id=(SELECT id FROM tracks WHERE persistent_id='A')""";
+        cmd.ExecuteNonQuery();
+        Check(Generation("catalog_generation") > catalog && Generation("radiostudio_generation") > radio, "A metadata-only edit advances both generations");
+        cmd.CommandText = "SELECT bpm FROM tracks WHERE persistent_id='A'";
+        Check((long)cmd.ExecuteScalar()! == 109, "A metadata-only edit refreshes the projected BPM");
+    }
+    var metadataBackup = Directory.GetFiles(folder, "before-track-metadata-*.db").Single();
+    using (var c = new SqliteConnection($"Data Source={metadataBackup};Mode=ReadOnly"))
+    {
+        c.Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT raw_metadata FROM tracks WHERE persistent_id='B'";
+        Check((string)cmd.ExecuteScalar()! == "invalid legacy JSON", "Upgrade kept a readable backup with the original track schema");
+    }
     var migratedTrack = migrated.GetTrack(track.Id)!;
     Check(migratedTrack.SortAlbumArtist == "Artist, Album" && migratedTrack.SortComposer == "Composer, The", "Legacy schema backfills preserved Apple sort values without XML reimport");
     Check(migratedTrack.Title == "Local edit" && migratedTrack.PlayCount == 8 && migrated.CountTracks() == 3 && migrated.GetPlaylists().Count == store.GetPlaylists().Count, "Schema upgrade preserves local edits, history and playlist membership");
     Check(new LibraryStore(legacy).GetTrack(track.Id)!.SortComposer == "Composer, The", "Schema migration is idempotent");
+    Check(Directory.GetFiles(folder, "before-track-metadata-*.db").Length == 1, "Reopening an upgraded database skips the metadata migration");
     // Libraries from before bit and sample rates had columns, and before plays stopped advancing the library XML's generation.
     var ratesPath = Path.Combine(folder, "legacy-rates.db"); var ratesStore = new LibraryStore(ratesPath);
     var rated = ratesStore.AddTrack(new Track { Title = "Rated", Location = Path.Combine(folder, "rated.mp3"), BitRateKbps = 256, SampleRate = 44100 });
