@@ -181,6 +181,33 @@ internal static class Dialogs
                 if (open) box.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => Editor()?.Select(start, length));
             });
         }));
+        // Up and Down move through the open list, filling the box with each value in turn, and Enter keeps it. The editable box's own arrow
+        // handling goes nowhere while the caret is in its text, and the box handles the keys before its own handlers see them, so they're taken
+        // at the window, on the way down to the box.
+        void Arrow(object? sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key is not (System.Windows.Input.Key.Down or System.Windows.Input.Key.Up) || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
+            if (!box.IsKeyboardFocusWithin || !box.IsDropDownOpen || box.Items.Count == 0) return;
+            e.Handled = true;
+            var index = box.SelectedIndex < 0 || !string.Equals(box.Text, box.SelectedItem as string, StringComparison.CurrentCulture)
+                ? (e.Key == System.Windows.Input.Key.Down ? 0 : box.Items.Count - 1)
+                : Math.Clamp(box.SelectedIndex + (e.Key == System.Windows.Input.Key.Down ? 1 : -1), 0, box.Items.Count - 1);
+            typing = false; updating = true;
+            try { box.SelectedIndex = index; var value = (string)box.Items[index]; if (box.Text != value) box.Text = value; Editor()?.SelectAll(); }
+            finally { updating = false; }
+            // The list creates rows only as they scroll into view, so it is scrolled by position rather than by row.
+            if (box.Template?.FindName("PART_Popup", box) is System.Windows.Controls.Primitives.Popup { Child: { } child } && FindPanel(child) is { } panel) panel.BringIndexIntoViewPublic(index);
+            else (box.ItemContainerGenerator.ContainerFromIndex(index) as FrameworkElement)?.BringIntoView();
+        }
+        static VirtualizingStackPanel? FindPanel(DependencyObject node)
+        {
+            if (node is VirtualizingStackPanel { IsItemsHost: true } found) return found;
+            for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++) if (FindPanel(System.Windows.Media.VisualTreeHelper.GetChild(node, i)) is { } inner) return inner;
+            return null;
+        }
+        Window? host = null;
+        box.Loaded += (_, _) => { host?.RemoveHandler(UIElement.PreviewKeyDownEvent, (System.Windows.Input.KeyEventHandler)Arrow); host = Window.GetWindow(box); host?.AddHandler(UIElement.PreviewKeyDownEvent, (System.Windows.Input.KeyEventHandler)Arrow); };
+        box.Unloaded += (_, _) => { host?.RemoveHandler(UIElement.PreviewKeyDownEvent, (System.Windows.Input.KeyEventHandler)Arrow); host = null; };
         box.DropDownOpened += (_, _) => { var text = box.Text; List(typed != null && text.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase) ? typed : text); };
         // Emptied once closed, so the box doesn't complete a single typed letter from the last list.
         box.DropDownClosed += (_, _) => { typing = false; typed = null; List(""); };

@@ -7,10 +7,24 @@ using System.Xml;
 
 namespace WBTunes.Core;
 
+/// <summary>How far a library XML export has got. Tracks are written first, then playlists. A smart playlist scans the whole library, so it takes far
+/// longer than a plain one, and the time spent on each kind is reported so the caller can estimate what is left.</summary>
+public readonly record struct XmlExportProgress(XmlExportStage Stage, long TracksWritten, long TrackCount, int SmartPlaylistsWritten, int SmartPlaylistCount,
+    int PlainPlaylistsWritten, int PlainPlaylistCount, TimeSpan TrackTime, TimeSpan SmartPlaylistTime, TimeSpan PlainPlaylistTime)
+{
+    public int PlaylistsWritten => SmartPlaylistsWritten + PlainPlaylistsWritten;
+    public int PlaylistCount => SmartPlaylistCount + PlainPlaylistCount;
+}
+
+public enum XmlExportStage { Starting, Tracks, Playlists, Finished }
+
+/// <summary>What a published library XML was made from: the export generation it lists and when its snapshot of the library was taken.</summary>
+public sealed record XmlExportStamp(long Generation, DateTime SnapshotStartedUtc);
+
 public sealed partial class LibraryStore
 {
     /// <summary>Atomically publishes one consistent iTunes-compatible library snapshot.</summary>
-    public void ExportXml(string path, CancellationToken cancellationToken = default)
+    public void ExportXml(string path, CancellationToken cancellationToken = default, IProgress<XmlExportProgress>? progress = null)
     {
         path = Path.GetFullPath(path);
         if (string.Equals(path, DatabasePath, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The XML path cannot be the database.");
@@ -21,9 +35,54 @@ public sealed partial class LibraryStore
         try
         {
             while (!acquired) { cancellationToken.ThrowIfCancellationRequested(); try { acquired = mutex.WaitOne(250); } catch (AbandonedMutexException) { acquired = true; } }
-            ExportXmlLocked(path, cancellationToken);
+            ExportXmlLocked(path, cancellationToken, progress);
         }
         finally { if (acquired) mutex.ReleaseMutex(); }
+    }
+
+    /// <summary>Raised whenever what the export writes changes, so a file written by an older WBTunes is never taken as current.</summary>
+    private const long XmlExportFormat = 1;
+
+    /// <summary>Reads what an existing library XML was made from, or null when it isn't this database's export in the current format, or can't be read.
+    /// When its generation matches <see cref="LibraryChangeMonitor.ExportGeneration"/>, it already lists the library as it is, apart from date-based smart
+    /// playlists, which <see cref="RelativeSmartRulesMayHaveChanged"/> checks from the snapshot time.</summary>
+    public XmlExportStamp? ReadXmlExportStamp(string path)
+    {
+        try
+        {
+            path = Path.GetFullPath(path);
+            string libraryId;
+            using (var connection = Open())
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = "SELECT value FROM settings WHERE key='xml-library-id'";
+                if (cmd.ExecuteScalar() is not string id) return null;
+                libraryId = id;
+            }
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreWhitespace = true });
+            reader.MoveToContent(); reader.ReadStartElement("plist"); reader.MoveToContent(); reader.ReadStartElement("dict");
+            string foundId = "", database = ""; bool marker = false; long? generation = null, format = null; DateTime? snapshot = null;
+            while (reader.MoveToContent() == XmlNodeType.Element && reader.LocalName == "key")
+            {
+                var key = reader.ReadElementContentAsString("key", ""); reader.MoveToContent();
+                if (key == "Tracks") break;
+                switch (key)
+                {
+                    case "Library Persistent ID": foundId = reader.ReadElementContentAsString(); break;
+                    case "WBTunes Database Path": database = reader.ReadElementContentAsString(); break;
+                    case "WBTunes Export": marker = reader.LocalName == "true"; reader.Skip(); break;
+                    case "WBTunes Generation": generation = long.Parse(reader.ReadElementContentAsString(), CultureInfo.InvariantCulture); break;
+                    case "WBTunes Export Format": format = long.Parse(reader.ReadElementContentAsString(), CultureInfo.InvariantCulture); break;
+                    case "WBTunes Snapshot Started": snapshot = DateTime.Parse(reader.ReadElementContentAsString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal); break;
+                    default: reader.Skip(); break;
+                }
+            }
+            if (!marker || format != XmlExportFormat || generation is not { } g || snapshot is not { } started) return null;
+            if (!string.Equals(foundId, libraryId, StringComparison.OrdinalIgnoreCase) || !string.Equals(Path.GetFullPath(database), Path.GetFullPath(DatabasePath), StringComparison.OrdinalIgnoreCase)) return null;
+            return new XmlExportStamp(g, started);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException or InvalidOperationException or FormatException or OverflowException or ArgumentException or SqliteException) { return null; }
     }
 
     private static bool IsOwnExport(string path, string libraryId)
@@ -62,8 +121,19 @@ public sealed partial class LibraryStore
         }
     }
 
-    private void ExportXmlLocked(string path, CancellationToken cancellationToken)
+    private void ExportXmlLocked(string path, CancellationToken cancellationToken, IProgress<XmlExportProgress>? progress)
     {
+        // Reported at most every tenth of a second, and at each stage change, so a large library doesn't flood the caller.
+        var state = new XmlExportProgress(XmlExportStage.Starting, 0, 0, 0, 0, 0, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
+        long lastReport = 0;
+        void Report(bool force = false)
+        {
+            if (progress == null) return;
+            var now = Environment.TickCount64;
+            if (!force && now - lastReport < 100) return;
+            lastReport = now; progress.Report(state);
+        }
+        Report(true);
         RemoveAbandonedExports(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -97,6 +167,8 @@ public sealed partial class LibraryStore
                 using (var version = connection.CreateCommand()) { version.Transaction = bookkeeping; version.CommandText = "SELECT value FROM radiostudio_generation WHERE id=1"; generation = Convert.ToInt64(version.ExecuteScalar()); }
                 bookkeeping.Commit();
             }
+            // Taken before the snapshot begins, so date-based smart rules are checked from no later than the moment the file shows.
+            var snapshotStarted = DateTime.UtcNow;
             using var transaction = connection.BeginTransaction(deferred: true);
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072))
             using (var writer = XmlWriter.Create(file, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = false, CloseOutput = false }))
@@ -110,12 +182,17 @@ public sealed partial class LibraryStore
                 Number("Major Version", 1); Number("Minor Version", 1); String("Application Version", "WBTunes"); String("Library Persistent ID", libraryId); Boolean("WBTunes Export", true);
                 Number("WBTunes Integration Version", 1); String("WBTunes Database Path", DatabasePath);
                 Key("WBTunes Generation"); writer.WriteElementString("integer", generation.ToString(CultureInfo.InvariantCulture));
+                Number("WBTunes Export Format", XmlExportFormat);
+                // Rounded down to the second, which only makes the date-based check start a little earlier.
+                Key("WBTunes Snapshot Started"); writer.WriteElementString("date", snapshotStarted.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
+                using (var count = connection.CreateCommand()) { count.Transaction = transaction; count.CommandText = "SELECT count(*) FROM export_track_ids"; state = state with { Stage = XmlExportStage.Tracks, TrackCount = Convert.ToInt64(count.ExecuteScalar()) }; }
+                Report(true); var trackClock = System.Diagnostics.Stopwatch.StartNew();
                 Key("Tracks"); writer.WriteStartElement("dict");
                 var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 using (var cmd = connection.CreateCommand())
                 {
                     cmd.Transaction = transaction; cmd.CommandText = $"SELECT {TrackColumns}, e.export_id, t.is_protected FROM tracks t JOIN export_track_ids e ON e.track_id=t.id ORDER BY t.id";
-                    using var reader = cmd.ExecuteReader(); var readTrack = TrackReader(reader); int exportIdColumn = reader.GetOrdinal("export_id"), protectedColumn = reader.GetOrdinal("is_protected");
+                    using var reader = cmd.ExecuteReader(); long written = 0; var readTrack = TrackReader(reader); int exportIdColumn = reader.GetOrdinal("export_id"), protectedColumn = reader.GetOrdinal("is_protected");
                     while (reader.Read())
                     {
                         cancellationToken.ThrowIfCancellationRequested(); var track = readTrack(reader);
@@ -138,6 +215,7 @@ public sealed partial class LibraryStore
                         }
                         Boolean("Protected", reader.GetInt64(protectedColumn) != 0);
                         writer.WriteEndElement();
+                        if ((++written & 255) == 0) { state = state with { TracksWritten = written, TrackTime = trackClock.Elapsed }; Report(); }
                     }
                 }
                 writer.WriteEndElement(); Key("Playlists"); writer.WriteStartElement("array");
@@ -154,8 +232,13 @@ public sealed partial class LibraryStore
                         playlists.Add((N(r, "id"), pid, S(r, "parent_export_id"), S(r, "name"), N(r, "is_folder") != 0, S(r, "smart_rules_json")));
                     }
                 }
+                // The track count was read in the same snapshot, so the tracks written match it exactly.
+                state = state with { Stage = XmlExportStage.Playlists, TracksWritten = state.TrackCount, TrackTime = trackClock.Elapsed,
+                    SmartPlaylistCount = playlists.Count(p => !p.Folder && !string.IsNullOrEmpty(p.Rules)), PlainPlaylistCount = playlists.Count(p => p.Folder || string.IsNullOrEmpty(p.Rules)) };
+                Report(true);
                 foreach (var playlist in playlists)
                 {
+                    var playlistClock = System.Diagnostics.Stopwatch.StartNew(); var smart = !playlist.Folder && !string.IsNullOrEmpty(playlist.Rules);
                     cancellationToken.ThrowIfCancellationRequested(); writer.WriteStartElement("dict");
                     Number("Playlist ID", playlist.Id); String("Playlist Persistent ID", playlist.Pid); String("Parent Persistent ID", playlist.Parent); String("Name", playlist.Name); Boolean("Folder", playlist.Folder);
                     if (!playlist.Folder)
@@ -178,12 +261,16 @@ public sealed partial class LibraryStore
                         writer.WriteEndElement();
                     }
                     writer.WriteEndElement();
+                    state = smart ? state with { SmartPlaylistsWritten = state.SmartPlaylistsWritten + 1, SmartPlaylistTime = state.SmartPlaylistTime + playlistClock.Elapsed }
+                        : state with { PlainPlaylistsWritten = state.PlainPlaylistsWritten + 1, PlainPlaylistTime = state.PlainPlaylistTime + playlistClock.Elapsed };
+                    Report();
                 }
                 writer.WriteEndElement(); writer.WriteEndElement(); writer.WriteEndElement(); writer.WriteEndDocument(); writer.Flush(); file.Flush(true);
             }
             transaction.Commit(); cancellationToken.ThrowIfCancellationRequested();
             if (File.Exists(path)) File.Replace(temporary, path, null);
             else File.Move(temporary, path);
+            state = state with { Stage = XmlExportStage.Finished }; Report(true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

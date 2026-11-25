@@ -1,6 +1,13 @@
 # Update log
 
-## 2026.11.25.01 ? 2026-11-25
+## 2026.11.25.02 — 2026-11-25
+
+- The library XML notification for RadioStudio now shows how far the update has got and about how long is left, such as "Playlists 37 of 112 · about 40 sec left". The estimate uses how fast the last update went, so it is close from the start. While WBTunes waits after launch, it counts down to the update. Closing WBTunes shows the same progress if it has to save a final update.
+- WBTunes no longer rewrites the library XML at every launch. If nothing it lists has changed since the last run, it keeps the file, and updates it only if a date-based smart playlist has changed in the meantime. The first launch after this update still rewrites it once.
+- In **Song Info**, when a field such as Artist suggests values as you type, **Up** and **Down** move through the suggestions and **Enter** keeps one. The same works in smart playlist rules.
+- In the column browser, you can press an album (or artist, genre…) and drag it straight to a playlist without clicking it first. Shift-click and Ctrl-click still select several to drag together.
+
+## 2026.11.25.01 — 2026-11-25
 
 - When adding audio to a playlist, tracks already on it are skipped and a notification explains why. When moving tracks, skipped tracks stay in their original playlist.
 

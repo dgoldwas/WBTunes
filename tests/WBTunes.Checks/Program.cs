@@ -655,8 +655,17 @@ try
     var exportGeneration = ExportGeneration();
     ratesStore.RecordPlay(rated); ratesStore.IncreasePlayCounts(new[] { rated }, 2); ratesStore.ReducePlayCounts(new[] { rated }, 1);
     Check(ExportGeneration() == exportGeneration && ratesStore.GetTrack(rated)!.PlayCount == 2, "Plays leave the library XML's generation unchanged, so playing doesn't rewrite the XML");
+    var stampedXml = Path.Combine(folder, "stamped.xml"); var beforeStamp = DateTime.UtcNow.AddSeconds(-1);
+    Check(ratesStore.ReadXmlExportStamp(stampedXml) == null, "Library XML stamp: a missing file has none");
+    ratesStore.ExportXml(stampedXml);
+    Check(ratesStore.ReadXmlExportStamp(stampedXml) is { } stamp && stamp.Generation == ExportGeneration() && stamp.SnapshotStartedUtc >= beforeStamp && stamp.SnapshotStartedUtc <= DateTime.UtcNow,
+        "Library XML stamp: the file records the generation and snapshot time it was made from, so a relaunch can keep it");
+    var otherStore = new LibraryStore(Path.Combine(folder, "stamp-other.db"));
+    File.WriteAllText(Path.Combine(folder, "not-an-export.xml"), "<plist version=\"1.0\"><dict><key>Tracks</key><dict/></dict></plist>");
+    Check(otherStore.ReadXmlExportStamp(stampedXml) == null && ratesStore.ReadXmlExportStamp(Path.Combine(folder, "not-an-export.xml")) == null, "Library XML stamp: another library's export or a foreign file isn't taken as current");
     var regenred = ratesStore.GetTrack(rated)!; regenred.Genre = "Changed"; ratesStore.SaveTrack(regenred);
     Check(ExportGeneration() > exportGeneration, "Editing a track advances the library XML's generation");
+    Check(ratesStore.ReadXmlExportStamp(stampedXml)!.Generation < ExportGeneration(), "Library XML stamp: after an edit the file's generation is behind, so it is rewritten");
     var randomPick = ratesStore.CreateSmartPlaylist("Random pick", new TrackQuery { SelectionLimit = new SmartLimit { Unit = "items", Value = 1, Selection = "random" } });
     exportGeneration = ExportGeneration(); ratesStore.RefreshSmartSelection(randomPick);
     Check(ExportGeneration() > exportGeneration, "A new random selection advances the library XML's generation");
@@ -809,7 +818,21 @@ try
     var localBook = sectionStore.AddTrack(new Track { Title = "Local book", Location = Path.Combine(folder, "local.m4b") });
     var localSong = sectionStore.AddTrack(new Track { Title = "Local song", Location = Path.Combine(folder, "local.m4a") });
     Check(sectionStore.GetTrack(localBook)!.MediaCategory == MediaCategories.Audiobook && sectionStore.GetTrack(localSong)!.MediaCategory == MediaCategories.Music, "Sections: an added .m4b file is an audiobook, other files are music");
-    var sectionExport = Path.Combine(folder, "sections-export.xml"); sectionStore.ExportXml(sectionExport);
+    var sectionExport = Path.Combine(folder, "sections-export.xml"); var exportReports = new List<XmlExportProgress>();
+    sectionStore.ExportXml(sectionExport, progress: new CollectProgress<XmlExportProgress>(exportReports.Add));
+    var finalReport = exportReports.Last();
+    Check(exportReports.First().Stage == XmlExportStage.Starting && finalReport.Stage == XmlExportStage.Finished && finalReport.TracksWritten == finalReport.TrackCount && finalReport.TrackCount == sectionStore.CountTracks(new TrackQuery())
+        && finalReport.PlaylistsWritten == finalReport.PlaylistCount && exportReports.Zip(exportReports.Skip(1)).All(pair => pair.First.Stage <= pair.Second.Stage && pair.First.TracksWritten <= pair.Second.TracksWritten && pair.First.PlaylistsWritten <= pair.Second.PlaylistsWritten),
+        "XML export: progress moves forward through its stages and ends with every track and playlist written");
+    var exportEstimate = new XmlExportEstimate(null); var fractions = new List<double>();
+    foreach (var report in exportReports) { exportEstimate.Update(report); if (exportEstimate.Fraction is { } f) fractions.Add(f); }
+    Check(fractions.Count > 0 && fractions.Last() == 1 && fractions.Zip(fractions.Skip(1)).All(pair => pair.First <= pair.Second) && exportEstimate.Remaining == TimeSpan.Zero && exportEstimate.Rates.Length == 3,
+        "XML export: the estimated progress never goes backward and reaches 100%");
+    var guessed = new XmlExportEstimate(new[] { 0.001, 2.0, 0.01 });
+    guessed.Update(new XmlExportProgress(XmlExportStage.Tracks, 0, 10_000, 0, 5, 0, 20, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero));
+    var fresh = new XmlExportEstimate(null); fresh.Update(new XmlExportProgress(XmlExportStage.Tracks, 0, 10, 0, 1, 0, 0, default, default, default));
+    Check(guessed.Remaining is { } guessedLeft && Math.Abs(guessedLeft.TotalSeconds - 20.2) < 0.01 && guessed.Describe().Contains("Songs 0 of 10,000") && fresh.Remaining == null,
+        "XML export: the last export's rates estimate the time left before any work is done, and with none the time left is unknown");
     var exportedSections = System.Xml.Linq.XDocument.Load(sectionExport).Descendants("dict").Where(d => d.Elements("key").Any(k => k.Value == "Persistent ID"))
         .ToDictionary(d => (string)d.Elements("key").First(k => k.Value == "Name").ElementsAfterSelf().First(), d => (string?)d.Elements("key").FirstOrDefault(k => k.Value == "WBTunes Section")?.ElementsAfterSelf().First());
     Check(exportedSections["Chapter 1"] == MediaCategories.Audiobook && exportedSections["3/17/2011 2:57 PM"] == MediaCategories.VoiceMemo && exportedSections["Molotov"] == null, "Sections: the library XML marks audiobooks and voice memos, and leaves music unmarked");
@@ -835,3 +858,5 @@ finally
 }
 Console.WriteLine($"{checks - failures.Count}/{checks} checks passed.");
 return failures.Count == 0 ? 0 : 1;
+
+sealed class CollectProgress<T>(Action<T> report) : IProgress<T> { public void Report(T value) => report(value); }

@@ -69,6 +69,7 @@ public partial class MainWindow : Window
     /// <summary>The export generation (<see cref="LibraryChangeMonitor.ExportGeneration"/>) the published XML holds. Play counts don't change it,
     /// so playing songs doesn't rewrite the XML; RadioStudio reads current play counts when it syncs, and that sync exports.</summary>
     long xmlVersion = -1;
+    bool xmlStampChecked;
     DateTime xmlSnapshotStartedUtc;
     DateTime xmlFileWriteUtc;
     long xmlFileLength = -1;
@@ -1893,13 +1894,15 @@ public partial class MainWindow : Window
     }
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
     sealed record BrowserDrag(TrackQuery Query, ShareTicket? Ticket, HomeShareClient? Client);
-    Point facetDragStart; ListBoxItem? facetDragItem; bool deferredFacetClick;
+    Point facetDragStart; ListBoxItem? facetDragItem; bool deferredFacetClick; FacetChoice? facetPressedUnselected;
     void Facet_Pressed(object sender, MouseButtonEventArgs e)
     {
-        facetDragItem = null; deferredFacetClick = false;
-        // Pressing an unselected value keeps its normal click and drag-to-extend behavior; only a selection can be dragged.
-        if (sender is not ListBox list || FindParent<ListBoxItem>(e.OriginalSource as DependencyObject) is not { IsSelected: true, DataContext: FacetChoice { IsAll: false } } item) return;
+        facetDragItem = null; deferredFacetClick = false; facetPressedUnselected = null;
+        if (sender is not ListBox list || FindParent<ListBoxItem>(e.OriginalSource as DependencyObject) is not { DataContext: FacetChoice { IsAll: false } choice } item) return;
         facetDragItem = item; facetDragStart = e.GetPosition(list);
+        // Pressing an unselected value selects it as usual, and dragging it drags it at once, as in iTunes, rather than first having to click it.
+        // Shift- and Ctrl-click still extend the selection, and dragging after one of those drags the whole selection.
+        if (!item.IsSelected) { facetPressedUnselected = Keyboard.Modifiers == ModifierKeys.None ? choice : null; return; }
         deferredFacetClick = list.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None && e.ClickCount == 1;
         if (deferredFacetClick) e.Handled = true;
     }
@@ -1907,14 +1910,16 @@ public partial class MainWindow : Window
     {
         if (deferredFacetClick && sender is ListBox list && facetDragItem != null && ReferenceEquals(facetDragItem, FindParent<ListBoxItem>(e.OriginalSource as DependencyObject)))
         { list.SelectedItem = facetDragItem.DataContext; e.Handled = true; }
-        deferredFacetClick = false; facetDragItem = null;
+        deferredFacetClick = false; facetDragItem = null; facetPressedUnselected = null;
     }
     void Facet_Move(object sender, MouseEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed || facetDragItem == null || sender is not ListBox list) return;
         var point = e.GetPosition(list);
         if (Math.Abs(point.X - facetDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - facetDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-        facetDragItem = null; deferredFacetClick = false; e.Handled = true;
+        // The list may already have stretched the selection toward the pointer, so a plain press drags only the value pressed.
+        if (facetPressedUnselected is { } pressed && (list.SelectedItems.Count != 1 || !ReferenceEquals(list.SelectedItem, pressed))) list.SelectedItem = pressed;
+        facetDragItem = null; deferredFacetClick = false; facetPressedUnselected = null; e.Handled = true;
         var choices = list.SelectedItems.OfType<FacetChoice>().Where(choice => !choice.IsAll).ToArray();
         if (choices.Length == 0) return;
         list.ReleaseMouseCapture();
@@ -3394,6 +3399,17 @@ public partial class MainWindow : Window
         try
         {
             var version = xmlMonitor.ExportGeneration;
+            // At launch, the XML left by the last run is kept when nothing it lists has changed since; date-based smart playlists are then
+            // checked from when it was made, just below.
+            if (xmlVersion < 0 && !xmlStampChecked)
+            {
+                xmlStampChecked = true;
+                if (store.ReadXmlExportStamp(XmlLibraryPath) is { } stamp && stamp.Generation == version)
+                {
+                    var published = new FileInfo(XmlLibraryPath);
+                    xmlVersion = version; xmlSnapshotStartedUtc = stamp.SnapshotStartedUtc; xmlFileWriteUtc = published.LastWriteTimeUtc; xmlFileLength = published.Length;
+                }
+            }
             if (version == xmlVersion && File.Exists(XmlLibraryPath))
             {
                 if (DateTime.UtcNow >= xmlRelativeCheckAfter)
@@ -3406,10 +3422,14 @@ public partial class MainWindow : Window
             // A missing file is published right away; otherwise wait until the version stops changing.
             if (File.Exists(XmlLibraryPath))
             {
-                // The first export after launch waits too, and RadioStudio can't sync until it's done, so say so meanwhile.
-                if (xmlVersion < 0) ShowXmlProgress("Preparing library XML for RadioStudio…");
-                if (version != xmlPendingVersion) { xmlPendingVersion = version; xmlPendingSince = DateTime.UtcNow; return; }
-                if (DateTime.UtcNow - xmlPendingSince < XmlQuietPeriod) return;
+                if (version != xmlPendingVersion) { xmlPendingVersion = version; xmlPendingSince = DateTime.UtcNow; }
+                var wait = XmlQuietPeriod - (DateTime.UtcNow - xmlPendingSince);
+                if (wait > TimeSpan.Zero)
+                {
+                    // The first export after launch waits too, and RadioStudio can't sync until it's done, so say so meanwhile.
+                    if (xmlVersion < 0) ShowXmlProgress("Preparing library XML for RadioStudio…", $"Starting in {Math.Ceiling(wait.TotalSeconds):0} sec…");
+                    return;
+                }
             }
             xmlTask = PublishXmlAsync(version);
         }
@@ -3429,12 +3449,16 @@ public partial class MainWindow : Window
         try
         {
             var started = DateTime.UtcNow;
-            var export = Task.Run(() => store.ExportXml(XmlLibraryPath));
+            var estimate = new XmlExportEstimate(settings.XmlExportRates); var showing = false;
+            var progress = new Progress<XmlExportProgress>(update => { estimate.Update(update); if (showing) ShowXmlEstimate(estimate); });
+            var export = Task.Run(() => store.ExportXml(XmlLibraryPath, progress: progress));
             // Quick exports finish unseen; a long one (minutes on a large library) shows a toast, since RadioStudio can't sync until it's done.
             var shown = XmlProgressPanel.Visibility == Visibility.Visible || await Task.WhenAny(export, Task.Delay(1500)) != export;
-            if (shown && !closing) ShowXmlProgress("Updating library XML for RadioStudio…");
+            if (shown && !closing) { ShowXmlProgress("Updating library XML for RadioStudio…"); showing = true; ShowXmlEstimate(estimate); }
             try { await export; }
-            finally { XmlProgressPanel.Visibility = Visibility.Collapsed; }
+            finally { showing = false; XmlProgressPanel.Visibility = Visibility.Collapsed; }
+            // Remembered so the next export, which may be the first after launch, can estimate its time left from the start.
+            if (estimate.Progress.Stage == XmlExportStage.Finished) { settings.XmlExportRates = estimate.Rates; SaveSettings(); }
             var published = new FileInfo(XmlLibraryPath);
             xmlSnapshotStartedUtc = started; xmlFileWriteUtc = published.LastWriteTimeUtc; xmlFileLength = published.Length;
             xmlRelativeCheckAfter = DateTime.UtcNow.AddMinutes(1);
@@ -3449,10 +3473,18 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { RecordXmlExportFailure(ex); }
     }
-    void ShowXmlProgress(string title)
+    void ShowXmlProgress(string title, string? detail = null)
     {
         XmlProgressTitle.Text = title;
+        XmlProgressDetail.Text = detail ?? "Sync RadioStudio once this finishes.";
+        XmlProgressBar.IsIndeterminate = true;
         XmlProgressPanel.Visibility = Visibility.Visible;
+    }
+    void ShowXmlEstimate(XmlExportEstimate estimate)
+    {
+        if (closing || XmlProgressPanel.Visibility != Visibility.Visible) return;
+        XmlProgressDetail.Text = estimate.Describe();
+        if (estimate.Fraction is { } fraction) { XmlProgressBar.IsIndeterminate = false; XmlProgressBar.Value = fraction; }
     }
     void RecordXmlExportFailure(Exception ex)
     {
@@ -3517,7 +3549,9 @@ public partial class MainWindow : Window
             if (!current)
             {
                 message.Text = "Saving the final library export…";
-                await Task.Run(() => store.ExportXml(XmlLibraryPath));
+                var estimate = new XmlExportEstimate(settings.XmlExportRates);
+                var finalProgress = new Progress<XmlExportProgress>(update => { estimate.Update(update); message.Text = $"Saving the final library export… {estimate.Describe()}"; });
+                await Task.Run(() => store.ExportXml(XmlLibraryPath, progress: finalProgress));
             }
         }
         catch (Exception ex) { MessageBox.Show(closingWindow, $"The library database was saved, but its XML could not be updated: {ex.Message}", "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning); }
@@ -3597,6 +3631,9 @@ public partial class MainWindow : Window
         public string ConversionOutputDirectory { get; set; } = "";
         /// <summary>Where each audiobook was left, in milliseconds by track id. Kept here, not in the library, so pausing doesn't re-export the library XML.</summary>
         public Dictionary<long, long> AudiobookPositions { get; set; } = new();
+        /// <summary>Seconds per track, per smart playlist and per plain playlist in the last library XML export (negative where unknown),
+        /// so the next export can show its time left from the start.</summary>
+        public double[]? XmlExportRates { get; set; }
     }
     public class ColumnLayout
     {
