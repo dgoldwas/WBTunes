@@ -1,7 +1,9 @@
 # Update log
 
-## 2026.11.24.01 � 2026-11-24
+## 2026.11.24.02 — 2026-11-24
 
+- The mouse wheel scrolls the song list by whole rows, 4 per notch by default. Change it in **Preferences → General → Scroll speed**.
+- The search box shows an **X** to clear the search once you have typed something.
 - Large libraries now keep the original iTunes metadata separately so full-library scans read fewer pages. The first launch with an existing library makes a checked backup beside the database, moves the metadata, and compacts the database.
 
 ## 2026.11.20.03 — 2026-11-20
