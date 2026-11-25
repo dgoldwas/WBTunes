@@ -85,6 +85,6 @@ public partial class MainWindow
         if (link == null || zipPath == null) return;
         try { Clipboard.SetText(link); } catch (System.Runtime.InteropServices.ExternalException) { }
         var missing = present.Count < tracks.Count ? $"\n{tracks.Count - present.Count:N0} of the {tracks.Count:N0} audio files could not be found and were left out." : "";
-        ShowNotice($"{Path.GetFileName(zipPath)} is shared. Its link is on the clipboard, and works while this computer is on and WBTunes is open:\n{link}\nTo add a password or stop sharing, choose File → Active Shares.{missing}", warning: missing.Length > 0);
+        ShowNotice($"{Path.GetFileName(zipPath)} is shared. Its link is on the clipboard, and works while this computer is on and WBTunes is open:\n{link}\nTo add a password or stop sharing, choose File → Active Shares.{missing}", warning: missing.Length > 0, sticky: true);
     }
 }

@@ -122,17 +122,30 @@ public partial class MainWindow : Window
     string trackPageText = "";
     HashSet<long>? reselectPlaylistPositions;
     AlbumArtLoader albumArt = null!; long? markedPlayingTrack;
-    /// <summary>A toast that stays until dismissed, for results and problems worth reading.</summary>
-    void ShowNotice(string message, bool warning = false)
+    /// <summary>A toast for results and problems worth reading. Warnings, and notices marked sticky, stay until dismissed;
+    /// the rest go away by themselves once there has been time to read them, but not while the pointer is over them.</summary>
+    void ShowNotice(string message, bool warning = false, bool sticky = false)
     {
+        noticeTimer.Stop();
         Notice.Text = message;
         NoticeIcon.Text = warning ? "" : "";
         NoticeIcon.SetResourceReference(TextBlock.ForegroundProperty, warning ? "DangerText" : "TextSecondary");
         NoticeBox.Visibility = Visibility.Visible;
         // The same news shouldn't show twice.
         if (StatusToast.Visibility == Visibility.Visible && StatusText.Text == message) StatusToast.Visibility = Visibility.Collapsed;
+        if (warning || sticky) return;
+        noticeTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(6 + message.Length / 15.0, 8, 30));
+        noticeTimer.Start();
     }
-    void DismissNotice_Click(object sender, RoutedEventArgs e) => NoticeBox.Visibility = Visibility.Collapsed;
+    readonly DispatcherTimer noticeTimer = new();
+    void NoticeTimer_Tick(object? sender, EventArgs e)
+    {
+        // Someone reading it with the pointer on it gets a few more seconds once they move away.
+        if (NoticeBox.IsMouseOver) { noticeTimer.Interval = TimeSpan.FromSeconds(4); return; }
+        noticeTimer.Stop();
+        NoticeBox.Visibility = Visibility.Collapsed;
+    }
+    void DismissNotice_Click(object sender, RoutedEventArgs e) { noticeTimer.Stop(); NoticeBox.Visibility = Visibility.Collapsed; }
     /// <summary>Short news that needs no answer, such as "Added 4 tracks to Bond": a toast that goes away by itself.
     /// While a job runs its own toast shows progress, so these wait; "Ready" just clears the toast.</summary>
     sealed class StatusLine(MainWindow owner)
@@ -172,6 +185,7 @@ public partial class MainWindow : Window
         ThemePalette.Apply(settings.DarkMode, settings.Tint, settings.TintSelection);
         InitializeComponent();
         statusTimer.Tick += (_, _) => { statusTimer.Stop(); StatusToast.Visibility = Visibility.Collapsed; };
+        noticeTimer.Tick += NoticeTimer_Tick;
         Dialogs.SongInfoPlacement = settings.SongInfoPlacement;
         Dialogs.SongInfoPlacementSaved = placement => { settings.SongInfoPlacement = placement; SaveSettings(); };
         PlaylistsTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
@@ -547,7 +561,8 @@ public partial class MainWindow : Window
             RemoveOccurrencesMenuItem.Visibility = MoveOccurrenceUpMenuItem.Visibility = MoveOccurrenceDownMenuItem.Visibility = !RemoteView && p is { IsFolder: false, IsSmart: false } ? Visibility.Visible : Visibility.Collapsed;
             if (p?.IsSmart == true && string.IsNullOrEmpty(p.SmartQueryJson)) ViewSubtitle.ToolTip = "Imported smart playlist: showing its last exported membership. Original iTunes rules are preserved; automatic evaluation of those rules is not yet supported.";
             else ViewSubtitle.ToolTip = p is { IsSmart: false, IsFolder: false } ? "Sort by # (playlist order), then drag songs to rearrange this playlist." : null;
-            if (total == 0 && p == null && !RemoteView && searchEmptyLibraryHint) { searchEmptyLibraryHint = false; ShowNotice("Import your iTunes XML or add audio files from the File menu to begin. Your existing audio files stay in place."); }
+            // Only a library with no songs at all needs this: a search, filter or empty section showing nothing doesn't.
+            if (total == 0 && p == null && !RemoteView && searchEmptyLibraryHint && store.CountTracks() == 0) { searchEmptyLibraryHint = false; ShowNotice("Import your iTunes XML or add audio files from the File menu to begin. Your existing audio files stay in place."); }
             if (!busy)
                 Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
         }

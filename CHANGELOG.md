@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.25.07 — 2026-11-25
+
+- Information notifications, such as import and folder-scan results, now go away by themselves after 8 to 30 seconds depending on their length, and stay while the pointer is over them. Warnings, and the notification with a new share link, still stay until you close them.
+- The "Import your iTunes XML…" hint appears only when the library has no songs at all. It could appear when a search or a column browser selection briefly showed nothing.
+
 ## 2026.11.25.06 — 2026-11-25
 
 - On DLNA players, a genre lists its albums alphabetically by title; they were ordered by artist. A genre, artist or composer with more than 500 albums, such as Soundtrack, is split into # and A–Z folders, like the main Albums list.
