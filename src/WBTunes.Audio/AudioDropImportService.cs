@@ -3,7 +3,7 @@ using WBTunes.Core;
 namespace WBTunes.Audio;
 
 public sealed record AudioDropProgress(string Phase, string Message, int Completed, int Total);
-public sealed record AudioDropResult(int Imported, int Existing, int AddedToPlaylist, int Unsupported, int Failed, bool Cancelled, string LogPath);
+public sealed record AudioDropResult(int Imported, int Existing, int AddedToPlaylist, int SkippedPlaylist, int Unsupported, int Failed, bool Cancelled, string LogPath);
 
 /// <summary>Imports Explorer drops and reuses existing library identities. Source files stay untouched unless they are already inside the managed folder, where they move to their organized path.</summary>
 public sealed class AudioDropImportService(LibraryStore store, string mediaRoot, bool manageFiles, string journalDirectory, string logDirectory)
@@ -18,7 +18,7 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
         using var log = new StreamWriter(logPath, false, System.Text.Encoding.UTF8) { AutoFlush = true };
         var files = new List<string>(); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pendingDirectories = new Stack<string>(); int unsupported = 0, failed = 0, imported = 0, existing = 0, added = 0;
+        var pendingDirectories = new Stack<string>(); int unsupported = 0, failed = 0, imported = 0, existing = 0, added = 0, skippedPlaylist = 0;
         void Error(string message) { failed++; log.WriteLine(message); }
         void FileCandidate(string path)
         {
@@ -88,19 +88,19 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
                         id = store.UpsertLocalTrack(track); imported++;
                         if (manageFiles && ManagedImportMove.Complete(store, mediaRoot, path, track.Location) is { } problem) Error(problem);
                     }
-                    if (playlistId.HasValue) { store.AddToPlaylist(playlistId.Value, new[] { id.Value }); added++; }
+                    if (playlistId.HasValue) { var result = store.AddNewTracksToPlaylist(playlistId.Value, new[] { id.Value }); added += result.Added; skippedPlaylist += result.Skipped; }
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { Error($"Could not import {path}: {ex.Message}"); }
                 finally { progress?.Report(new("Import audio", $"Imported {index + 1:N0} of {files.Count:N0}", index + 1, files.Count)); }
             }
             log.WriteLine($"Completed: {imported} imported, {existing} existing, {added} playlist entries, {unsupported} unsupported, {failed} failed.");
-            return new(imported, existing, added, unsupported, failed, false, logPath);
+            return new(imported, existing, added, skippedPlaylist, unsupported, failed, false, logPath);
         }
         catch (OperationCanceledException)
         {
             log.WriteLine("Cancelled; completed imports and playlist additions were retained.");
-            return new(imported, existing, added, unsupported, failed, true, logPath);
+            return new(imported, existing, added, skippedPlaylist, unsupported, failed, true, logPath);
         }
         catch (Exception ex) { log.WriteLine($"Import stopped: {ex}"); throw; }
     }

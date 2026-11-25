@@ -762,7 +762,7 @@ internal static class Program
                 albumList.SelectedItems.Clear(); albumList.SelectedItems.Add(AlbumChoice("Drag One")); albumList.SelectedItems.Add(AlbumChoice("Drag Two"));
                 var dragTarget = dragStore.CreatePlaylist("Album drop");
                 var browserDrag = windowType.GetMethod("CurrentBrowserDrag", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!;
-                await (Task<int>)windowType.GetMethod("AddBrowserSelectionToPlaylistAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new[] { browserDrag, dragTarget })!;
+                await (Task<(int Added, int Skipped)>)windowType.GetMethod("AddBrowserSelectionToPlaylistAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new[] { browserDrag, dragTarget })!;
                 var droppedTitles = dragStore.QueryTracks(new TrackQuery { PlaylistId = dragTarget }).Select(t => t.Title).OrderBy(t => t).ToArray();
                 if (!droppedTitles.SequenceEqual(new[] { "One A", "One B", "Two A" })) throw new Exception("Album selection added the wrong tracks: " + string.Join(", ", droppedTitles));
                 albumList.SelectedItems.Clear(); albumList.SelectedIndex = 0;

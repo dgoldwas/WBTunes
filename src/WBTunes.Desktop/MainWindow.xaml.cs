@@ -1498,10 +1498,10 @@ public partial class MainWindow : Window
             var clip = trackClipboard;
             if (clip == null || !Clipboard.ContainsData(TrackClipboardFormat) || !Equals(Clipboard.GetData(TrackClipboardFormat), clip.Token)) { Status.Text = "Copy or cut tracks before pasting."; return; }
             pastingTracks = true;
-            await Task.Run(() => store.PastePlaylistTracks(target.Id, clip.TrackIds, clip.SourcePlaylist, clip.Positions));
+            var result = await Task.Run(() => clip.SourcePlaylist.HasValue ? store.MoveNewTracksToPlaylist(target.Id, clip.TrackIds, clip.SourcePlaylist.Value, clip.Positions) : store.AddNewTracksToPlaylist(target.Id, clip.TrackIds));
             if (clip.SourcePlaylist.HasValue && ReferenceEquals(trackClipboard, clip)) trackClipboard = null;
             await ReloadPlaylistsAsync(); await RefreshAsync();
-            Status.Text = $"Pasted {clip.TrackIds.Length:N0} tracks into {target.Name}.";
+            PlaylistCopyNotice(result.Added, result.Skipped, target.Name);
         }
         catch (Exception ex) { ShowNotice($"Could not paste tracks. {ex.Message}", warning: true); }
         finally { pastingTracks = false; }
@@ -1542,9 +1542,9 @@ public partial class MainWindow : Window
                 id = await Task.Run(() => store.CreatePlaylist(name, SelectedFolder()));
             }
             else { id = target.Id; name = target.Name; }
-            await Task.Run(() => store.AddToPlaylist(id, tracks.Select(t => t.Id)));
+            var result = await Task.Run(() => store.AddNewTracksToPlaylist(id, tracks.Select(t => t.Id)));
             await ReloadPlaylistsAsync();
-            Status.Text = tracks.Count == 1 ? $"Added 1 track to {name}." : $"Added {tracks.Count:N0} tracks to {name}.";
+            PlaylistCopyNotice(result.Added, result.Skipped, name);
         }
         catch (Exception ex) { ShowNotice($"Could not add to the playlist. {ex.Message}", warning: true); }
     }
@@ -1940,13 +1940,19 @@ public partial class MainWindow : Window
         // Everything shown in a local view is already in the library, so only a playlist has work to do.
         if (!playlist.HasValue) { Status.Text = "Those tracks are already in your library."; return; }
         var added = await AddBrowserSelectionToPlaylistAsync(drag, playlist.Value);
-        Status.Text = added == 1 ? "Added 1 track to the playlist." : $"Added {added:N0} tracks to the playlist.";
+        PlaylistCopyNotice(added.Added, added.Skipped, "the playlist");
         await ReloadPlaylistsAsync();
     }
-    async Task<int> AddBrowserSelectionToPlaylistAsync(BrowserDrag drag, long playlist) => await Task.Run(() =>
+    void PlaylistCopyNotice(int added, int skipped, string name)
+    {
+        var message = $"Added {added:N0} tracks to {name}.";
+        if (skipped > 0) { message += $" {skipped:N0} already on the playlist were not copied."; ShowNotice(message, warning: true); }
+        Status.Text = message;
+    }
+    async Task<(int Added, int Skipped)> AddBrowserSelectionToPlaylistAsync(BrowserDrag drag, long playlist) => await Task.Run(() =>
     {
         var ids = store.QueryTracks(drag.Query).Select(track => track.Id).ToArray();
-        store.AddToPlaylist(playlist, ids); return ids.Length;
+        return store.AddNewTracksToPlaylist(playlist, ids);
     });
     AdornerLayer? dropLayer; DropMarker? dropMarker;
     void ClearDropMarker() { if (dropMarker != null) dropLayer?.Remove(dropMarker); dropMarker = null; dropLayer = null; }
@@ -2057,7 +2063,7 @@ public partial class MainWindow : Window
             { e.Handled = true; await ImportRemoteAsync(remote, destination.Id); }
             else if (e.Data.GetData("WBTunesTracks") is long[] ids && node?.Tag is Playlist p && !p.IsFolder && !p.IsSmart)
             {
-                await Task.Run(() => store.AddToPlaylist(p.Id, ids)); await ReloadPlaylistsAsync(); e.Handled = true;
+                var result = await Task.Run(() => store.AddNewTracksToPlaylist(p.Id, ids)); await ReloadPlaylistsAsync(); PlaylistCopyNotice(result.Added, result.Skipped, p.Name); e.Handled = true;
             }
             else if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser && node?.Tag is Playlist { IsFolder: false, IsSmart: false } browserTarget)
             { e.Handled = true; await DropBrowserSelectionAsync(browser, browserTarget.Id); }
@@ -2100,16 +2106,17 @@ public partial class MainWindow : Window
         await RunJob("Copying shared audio…", async () =>
         {
             var service = new HomeShareImportService(store, new HomeShareClient(drag.Ticket), drag.Ticket, jobMediaRoot, Path.Combine(App.DataDirectory, "Share Staging"), Path.Combine(App.DataDirectory, "journals"));
-            int copied = 0, overwritten = 0, reused = 0, failed = 0; var errors = new List<string>(); var token = JobToken;
+            int copied = 0, overwritten = 0, reused = 0, failed = 0, skippedPlaylist = 0; var errors = new List<string>(); var token = JobToken;
             foreach (var item in drag.Tracks)
             {
                 token.ThrowIfCancellationRequested(); SetJobProgress("Copy shared audio", $"Copying {item.Metadata.Title}", copied + overwritten + reused + failed, drag.Tracks.Length);
-                try { var result = await Task.Run(() => service.ImportAsync(item, playlist, token, duplicates), token); if (result.AlreadyImported) reused++; else if (result.Overwritten) overwritten++; else copied++; }
+                try { var result = await Task.Run(() => service.ImportAsync(item, playlist, token, duplicates), token); if (result.SkippedPlaylist) skippedPlaylist++; if (result.AlreadyImported) reused++; else if (result.Overwritten) overwritten++; else copied++; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { failed++; errors.Add($"{item.Metadata.Title}: {ex.Message}"); }
             }
             if (failed > 0) { var dir = Path.Combine(App.DataDirectory, "Import Logs"); Directory.CreateDirectory(dir); var log = Path.Combine(dir, $"share-{Guid.NewGuid():N}.log"); await File.WriteAllLinesAsync(log, errors); ShowNotice($"Home Sharing copy: {copied:N0} copied, {overwritten:N0} overwritten, {reused:N0} reused, {failed:N0} failed. Log: {log}", warning: true); }
             else Status.Text = $"Copied {copied:N0} tracks; overwrote {overwritten:N0}; reused {reused:N0}.";
+            if (skippedPlaylist > 0) ShowNotice($"{skippedPlaylist:N0} tracks already on the playlist were not copied to it.", warning: true);
         });
     }
     async Task ImportDroppedAudioAsync(string[] paths, long? targetPlaylist)
@@ -2123,8 +2130,9 @@ public partial class MainWindow : Window
             var result = await Task.Run(() => service.ImportAsync(paths, targetPlaylist, progress, token));
             var heading = result.Cancelled ? "Import cancelled; completed work was retained." : "Import finished.";
             var playlist = targetPlaylist.HasValue ? $"\n{result.AddedToPlaylist:N0} tracks added to the playlist" : "";
+            var skipped = result.SkippedPlaylist > 0 ? $" {result.SkippedPlaylist:N0} already on the playlist were not copied." : "";
             var issues = result.Failed > 0 || result.Unsupported > 0 ? $"\n\nDetails: {result.LogPath}" : "";
-            ShowNotice($"{heading} {result.Imported:N0} imported, {result.Existing:N0} already in the library.{playlist} {result.Unsupported:N0} unsupported, {result.Failed:N0} failed.{issues}", result.Failed > 0 || result.Unsupported > 0);
+            ShowNotice($"{heading} {result.Imported:N0} imported, {result.Existing:N0} already in the library.{playlist} {result.Unsupported:N0} unsupported, {result.Failed:N0} failed.{skipped}{issues}", result.Failed > 0 || result.Unsupported > 0 || result.SkippedPlaylist > 0);
         });
     }
     static T? FindParent<T>(DependencyObject? source) where T : DependencyObject

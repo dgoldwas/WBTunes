@@ -230,7 +230,7 @@ try
     Check(AudioTagWriter.ReadArtwork(artworkTrack.Location)!.SequenceEqual(cover), "FLAC artwork survives managed import and can be read from the library copy");
     Check(dropUpdates.Any(x => x.Phase == "Scan") && dropUpdates.Last().Completed == 2 && File.ReadAllText(dropResult.LogPath).Contains("Unsupported file"), "Dropped imports report progress and log skipped files");
     var repeatedDrop = await dropService.ImportAsync(new[] { dropOne, dropTwo }, dropPlaylist);
-    Check(repeatedDrop.Imported == 0 && repeatedDrop.Existing == 2 && repeatedDrop.AddedToPlaylist == 2 && dropStore.CountTracks() == 2 && dropStore.CountTracks(new() { PlaylistId = dropPlaylist }) == 4, "Repeated drops reuse catalog tracks and add requested playlist occurrences");
+    Check(repeatedDrop.Imported == 0 && repeatedDrop.Existing == 2 && repeatedDrop.AddedToPlaylist == 0 && repeatedDrop.SkippedPlaylist == 2 && dropStore.CountTracks() == 2 && dropStore.CountTracks(new() { PlaylistId = dropPlaylist }) == 2, "Repeated drops skip tracks already in the playlist");
     var insideFolder = Directory.CreateDirectory(Path.Combine(dropMedia, "Incoming", "Nested")).FullName; var insideSource = Path.Combine(insideFolder, "inside.flac"); File.Copy(dropOne, insideSource);
     var outsideBefore = File.Exists(dropOne); var tracksBeforeMove = dropStore.CountTracks();
     var movedDrop = await dropService.ImportAsync(new[] { Path.Combine(dropMedia, "Incoming") });

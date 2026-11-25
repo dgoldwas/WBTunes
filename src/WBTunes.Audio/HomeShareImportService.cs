@@ -3,7 +3,7 @@ using WBTunes.Core;
 
 namespace WBTunes.Audio;
 
-public sealed record SharedImportResult(long LocalTrackId, bool AlreadyImported, bool Overwritten = false);
+public sealed record SharedImportResult(long LocalTrackId, bool AlreadyImported, bool Overwritten = false, bool SkippedPlaylist = false);
 /// <summary>What to do with a remote track that is already in the local library.</summary>
 public enum SharedDuplicateAction { KeepExisting, Overwrite, AddCopy }
 
@@ -18,8 +18,8 @@ public sealed class HomeShareImportService(LibraryStore store, HomeShareClient c
         long? existing = store.FindExistingSharedTracks(ticket.LibraryId, new[] { (item.Id, item.Metadata) }).TryGetValue(item.Id, out var match) ? match : null;
         if (existing.HasValue && duplicates == SharedDuplicateAction.KeepExisting)
         {
-            if (playlistId.HasValue) store.AddToPlaylist(playlistId.Value, new[] { existing.Value });
-            return new(existing.Value, true);
+            var skipped = playlistId.HasValue && store.AddNewTracksToPlaylist(playlistId.Value, new[] { existing.Value }).Skipped > 0;
+            return new(existing.Value, true, SkippedPlaylist: skipped);
         }
         var overwriting = existing.HasValue && duplicates == SharedDuplicateAction.Overwrite ? store.GetTrack(existing.Value) : null;
         var oldLocation = overwriting?.Location ?? "";
@@ -43,13 +43,13 @@ public sealed class HomeShareImportService(LibraryStore store, HomeShareClient c
             if (overwriting != null)
             {
                 store.OverwriteSharedTrack(ticket.LibraryId, item.Id, overwriting.Id, t, location);
-                if (playlistId.HasValue) store.AddToPlaylist(playlistId.Value, new[] { overwriting.Id });
+                var skipped = playlistId.HasValue && store.AddNewTracksToPlaylist(playlistId.Value, new[] { overwriting.Id }).Skipped > 0;
                 if (!inPlace) RemoveReplacedFile(oldLocation, overwriting.Id);
-                return new(overwriting.Id, false, true);
+                return new(overwriting.Id, false, true, skipped);
             }
             t.Id = 0; t.PersistentId = ""; t.Location = location; t.SourceLocation = t.Location;
             var localId = existing.HasValue ? store.AddSharedTrackCopy(ticket.LibraryId, item.Id, t) : store.AddSharedTrack(ticket.LibraryId, item.Id, t);
-            if (playlistId.HasValue) store.AddToPlaylist(playlistId.Value, new[] { localId });
+            if (playlistId.HasValue) store.AddNewTracksToPlaylist(playlistId.Value, new[] { localId });
             return new(localId, false);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

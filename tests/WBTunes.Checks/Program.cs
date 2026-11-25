@@ -507,6 +507,14 @@ try
     }).First().PlaylistPosition == 0, "Removing one occurrence preserves its duplicate");
     Check(store.QueryTracks(new() { PlaylistId = reorder, SortBy = "PlaylistOrder" }).Select(t => t.PlaylistPosition).SequenceEqual(new long?[] { 0, 1 }), "Removing an occurrence closes playlist position gaps");
     var pasteSource = store.CreatePlaylist("Cut source"); var pasteTarget = store.CreatePlaylist("Paste target");
+    var uniqueTarget = store.CreatePlaylist("Unique copy target");
+    store.AddToPlaylist(uniqueTarget, new[] { track.Id });
+    var uniqueResult = store.AddNewTracksToPlaylist(uniqueTarget, new[] { track.Id, otherTrack.Id, otherTrack.Id });
+    Check(uniqueResult.Added == 1 && uniqueResult.Skipped == 2 && store.QueryTracks(new() { PlaylistId = uniqueTarget, SortBy = "PlaylistOrder" }).Select(t => t.Id).SequenceEqual(new[] { track.Id, otherTrack.Id }), "Copying skips tracks already in the playlist and repeated selections");
+    var moveSource = store.CreatePlaylist("Move source"); var moveTarget = store.CreatePlaylist("Move target");
+    store.AddToPlaylist(moveSource, new[] { track.Id, otherTrack.Id }); store.AddToPlaylist(moveTarget, new[] { track.Id });
+    var moveResult = store.MoveNewTracksToPlaylist(moveTarget, new[] { track.Id, otherTrack.Id }, moveSource, new long[] { 0, 1 });
+    Check(moveResult.Added == 1 && moveResult.Skipped == 1 && store.QueryTracks(new() { PlaylistId = moveSource }).Single().Id == track.Id && store.CountTracks(new() { PlaylistId = moveTarget }) == 2, "Moving skips duplicates and retains skipped tracks in the source");
     store.AddToPlaylist(pasteSource, new[] { track.Id, otherTrack.Id, track.Id });
     store.PastePlaylistTracks(pasteTarget, new[] { track.Id, track.Id });
     Check(store.CountTracks(new() { PlaylistId = pasteSource }) == 3 && store.CountTracks(new() { PlaylistId = pasteTarget }) == 2, "Copy paste keeps source and duplicate occurrences");

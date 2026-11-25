@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.25.01 ? 2026-11-25
+
+- When adding audio to a playlist, tracks already on it are skipped and a notification explains why. When moving tracks, skipped tracks stay in their original playlist.
+
 ## 2026.11.24.02 — 2026-11-24
 
 - The mouse wheel scrolls the song list by whole rows, 4 per notch by default. Change it in **Preferences → General → Scroll speed**.
