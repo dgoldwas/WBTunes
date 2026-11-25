@@ -35,4 +35,11 @@ Name: "{autodesktop}\WBTunes"; Filename: "{app}\WBTunes.exe"; Tasks: desktopicon
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Run]
+; The DLNA media server (off until chosen in Preferences) answers players on private networks: HTTP on TCP and SSDP discovery on UDP 1900.
+; Each rule is removed first so an upgrade doesn't add a second copy.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WBTunes media server"""; Flags: runhidden waituntilterminated; StatusMsg: "Allowing the DLNA media server through Windows Firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WBTunes media server"" dir=in action=allow program=""{app}\WBTunes.exe"" protocol=TCP profile=private enable=yes"; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WBTunes media server"" dir=in action=allow program=""{app}\WBTunes.exe"" protocol=UDP localport=1900 profile=private enable=yes"; Flags: runhidden waituntilterminated
 Filename: "{app}\WBTunes.exe"; Description: "Launch WBTunes"; Flags: nowait postinstall skipifsilent
+[UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WBTunes media server"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveDlnaFirewallRule"

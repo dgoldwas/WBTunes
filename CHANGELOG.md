@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.25.03 — 2026-11-25
+
+- **DLNA media server.** Players on your home network, such as Kodi or VLC on an NVIDIA Shield, VLC or Windows Media Player on a PC, or a networked receiver, can browse WBTunes and play your music with album covers while WBTunes is open. Turn it on in **Preferences → Sharing → DLNA media server**; it's off until you do. Players see Music (Artists, Albums, Genres, Composers, Recently Added), Playlists, Audiobooks and Voice Memos, with long lists split into A–Z folders. Only devices on this computer's own private networks are answered. The installer allows WBTunes through Windows Firewall on private networks for this.
+
 ## 2026.11.25.02 — 2026-11-25
 
 - The library XML notification for RadioStudio now shows how far the update has got and about how long is left, such as "Playlists 37 of 112 · about 40 sec left". The estimate uses how fast the last update went, so it is close from the start. While WBTunes waits after launch, it counts down to the update. Closing WBTunes shows the same progress if it has to save a final update.

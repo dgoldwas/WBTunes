@@ -247,6 +247,7 @@ public partial class MainWindow : Window
         shareTimer.Start();
         _ = CheckSharedLibrariesAsync();
         StartShareServer();
+        ApplyDlnaSettings();
         StartUpdateChecks();
         var centeredText = new Style(typeof(TextBlock));
         centeredText.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
@@ -819,6 +820,7 @@ public partial class MainWindow : Window
         changing = false;
         settings.UseAlbumArtists = UseAlbumArtists.IsChecked == true;
         SaveViewSettings();
+        dlnaServer?.SetCatalogOptions(DlnaCatalogOptions);
         offset = 0;
         await RefreshAsync();
     }
@@ -827,6 +829,7 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         settings.GroupCompilations = GroupCompilations.IsChecked == true;
         SaveViewSettings();
+        dlnaServer?.SetCatalogOptions(DlnaCatalogOptions);
         offset = 0;
         await RefreshAsync();
     }
@@ -2569,7 +2572,7 @@ public partial class MainWindow : Window
     }
     void Settings_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory);
+        var dialog = new PreferencesWindow(this, settings, AudioPlayer.GetOutputDevices(), App.DataDirectory, () => DlnaStatus);
         var accepted = dialog.ShowDialog() == true;
         // Preferences previews the theme and tint live; Cancel puts back what was saved.
         ApplyTheme();
@@ -2581,6 +2584,7 @@ public partial class MainWindow : Window
         UseAlbumArtists.IsChecked = settings.UseAlbumArtists;
         ApplyFloatingSearch();
         SaveSettings();
+        ApplyDlnaSettings();
     }
     bool SaveSettings()
     {
@@ -3558,7 +3562,7 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); shareServer?.Dispose(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); shareServer?.Dispose(); StopDlnaServer(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
@@ -3634,6 +3638,12 @@ public partial class MainWindow : Window
         /// <summary>Seconds per track, per smart playlist and per plain playlist in the last library XML export (negative where unknown),
         /// so the next export can show its time left from the start.</summary>
         public double[]? XmlExportRates { get; set; }
+        /// <summary>Whether the DLNA media server runs while WBTunes is open. Off until chosen, since DLNA has no passwords.</summary>
+        public bool DlnaEnabled { get; set; }
+        /// <summary>The name players list the server under; empty uses "WBTunes: " and the library name.</summary>
+        public string DlnaName { get; set; } = "";
+        /// <summary>The server's UPnP device id, made once so players recognise it after a restart.</summary>
+        public string DlnaDeviceId { get; set; } = "";
     }
     public class ColumnLayout
     {

@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Microsoft.Win32;
 using WBTunes.Audio;
+using WBTunes.Audio.Dlna;
 
 namespace WBTunes.Desktop;
 
@@ -21,10 +22,15 @@ internal sealed class PreferencesWindow : Window
     readonly TextBox mediaRoot = new();
     readonly Slider scrollRows = new() { Minimum = 1, Maximum = 12, TickFrequency = 1, IsSnapToTickEnabled = true, Width = 220, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock scrollRowsLabel = new() { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly CheckBox dlnaEnabled = new() { Content = "Share this library with media players on this network (DLNA)" };
+    readonly TextBox dlnaName = new() { Margin = new Thickness(0, 4, 0, 0) };
+    readonly TextBlock dlnaState = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
+    readonly TextBlock dlnaDevices = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+    readonly Func<DlnaStatus?> dlnaStatus;
 
-    public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory)
+    public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory, Func<DlnaStatus?> dlnaStatus)
     {
-        Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory;
+        Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory; this.dlnaStatus = dlnaStatus;
         Title = "Preferences"; Width = 680; Height = 600; MinWidth = 640; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ResizeMode = ResizeMode.CanResize;
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName;
@@ -37,6 +43,9 @@ internal sealed class PreferencesWindow : Window
         if (outputDevice.SelectedIndex < 0 && outputDevice.Items.Count > 0) outputDevice.SelectedIndex = 0;
         volume.Value = Math.Clamp(settings.Volume, 0, 1);
         manageImports.IsChecked = settings.ManageImports; mediaRoot.Text = settings.MediaRoot;
+        dlnaEnabled.IsChecked = settings.DlnaEnabled;
+        var oldDefaultName = MainWindow.DlnaDefaultName(settings);
+        dlnaName.Text = string.IsNullOrWhiteSpace(settings.DlnaName) ? oldDefaultName : settings.DlnaName;
 
         darkTheme = settings.DarkMode; tintName = ThemePalette.FindTint(settings.Tint).Name; tintSelection.IsChecked = settings.TintSelection;
 
@@ -52,7 +61,12 @@ internal sealed class PreferencesWindow : Window
             settings.UseAlbumArtists = useAlbumArtists.IsChecked == true;
             settings.FloatingSearch = floatingSearch.IsChecked == true;
             settings.ScrollRows = (int)scrollRows.Value;
-            settings.OutputDeviceNumber = (int?)outputDevice.SelectedValue ?? -1; settings.Volume = (float)volume.Value; settings.ManageImports = manageImports.IsChecked == true; settings.MediaRoot = mediaRoot.Text.Trim(); DialogResult = true;
+            settings.OutputDeviceNumber = (int?)outputDevice.SelectedValue ?? -1; settings.Volume = (float)volume.Value; settings.ManageImports = manageImports.IsChecked == true; settings.MediaRoot = mediaRoot.Text.Trim();
+            settings.DlnaEnabled = dlnaEnabled.IsChecked == true;
+            // The usual name follows the library's; only a name of your own is kept as it is.
+            var typedName = dlnaName.Text.Trim();
+            settings.DlnaName = typedName.Length == 0 || typedName == oldDefaultName || typedName == MainWindow.DlnaDefaultName(settings) ? "" : typedName;
+            DialogResult = true;
         };
         footer.Children.Add(cancel); footer.Children.Add(save); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
 
@@ -238,7 +252,43 @@ internal sealed class PreferencesWindow : Window
         var open = new Button { Content = "Open shared files folder", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
         open.Click += (_, _) => { System.IO.Directory.CreateDirectory(MainWindow.SharedFilesFolder); Process.Start(new ProcessStartInfo("explorer.exe", MainWindow.SharedFilesFolder) { UseShellExecute = true }); };
         page.Children.Add(open);
+
+        page.Children.Add(Label("DLNA media server"));
+        page.Children.Add(new TextBlock { Tag = MutedText, TextWrapping = TextWrapping.Wrap, Text =
+            "Lets players and receivers on your home network, such as Kodi or VLC, browse and play your music while WBTunes is open. " +
+            "DLNA has no passwords, so anyone on this network can play it; WBTunes answers only devices on this computer's own networks." });
+        dlnaEnabled.Margin = new Thickness(0, 8, 0, 0); page.Children.Add(dlnaEnabled);
+        page.Children.Add(new TextBlock { Text = "Name players show", Margin = new Thickness(0, 10, 0, 0) });
+        page.Children.Add(dlnaName);
+        page.Children.Add(dlnaState);
+        page.Children.Add(dlnaDevices);
+        ShowDlnaStatus();
+        // The address and devices follow the running server while this page is open.
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timer.Tick += (_, _) => ShowDlnaStatus();
+        Loaded += (_, _) => timer.Start(); Closed += (_, _) => timer.Stop();
         return page;
+    }
+
+    void ShowDlnaStatus()
+    {
+        var status = dlnaStatus();
+        dlnaState.ClearValue(TextBlock.ForegroundProperty);
+        if (status == null)
+        {
+            dlnaState.Text = settings.DlnaEnabled ? "Not running." : "Off. Turn it on and choose OK to start it.";
+            dlnaDevices.Text = "";
+            return;
+        }
+        var lines = new List<string>();
+        if (status.Running)
+            lines.Add(status.Addresses.Count == 0 ? $"Running on port {status.Port}, but this computer isn't connected to a home network." : $"Serving at {string.Join(", ", status.Addresses)}");
+        if (status.Problem != null) lines.Add(status.Problem);
+        dlnaState.Text = string.Join("\n", lines);
+        if (status.Problem != null) dlnaState.SetResourceReference(TextBlock.ForegroundProperty, "DangerText");
+        dlnaDevices.Text = status.Clients.Count == 0 ? "No devices have connected yet." :
+            "Devices that have connected:\n" + string.Join("\n", status.Clients.Select(client =>
+                $"{client.Address} — {(client.UserAgent.Length == 0 ? "unknown player" : client.UserAgent.Length > 90 ? client.UserAgent[..90] + "…" : client.UserAgent)} · {client.LastSeen.ToLocalTime():t}"));
     }
     UIElement AdvancedTab()
     {

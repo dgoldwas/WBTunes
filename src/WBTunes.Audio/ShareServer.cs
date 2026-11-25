@@ -154,13 +154,11 @@ public sealed class ShareServer : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        var head = await ReadHeadAsync(stream, timeout.Token);
+        var head = await HttpWire.ReadHeadAsync(stream, timeout.Token);
         if (head == null) return;
-        var lines = head.Split("\r\n");
-        var request = lines[0].Split(' ');
-        if (request.Length < 3) { await RespondAsync(stream, 400, "Bad Request", cancellationToken); return; }
-        var method = request[0]; var target = request[1].Split('?', 2)[0];
-        string? Header(string name) => lines.Skip(1).Select(line => line.Split(':', 2)).FirstOrDefault(pair => pair.Length == 2 && pair[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))?[1].Trim();
+        if (HttpRequestHead.Parse(head) is not { } request) { await RespondAsync(stream, 400, "Bad Request", cancellationToken); return; }
+        var method = request.Method; var target = request.Target;
+        string? Header(string name) => request.Header(name);
         if (method != "GET" && method != "HEAD" && method != "POST") { await RespondAsync(stream, 405, "Method Not Allowed", cancellationToken, "Allow: GET, HEAD, POST\r\n"); return; }
         if (Find(target) is not { } share) { await RespondAsync(stream, 404, "Not Found", cancellationToken); return; }
         string? password; lock (gate) password = Reveal(share);
@@ -224,44 +222,11 @@ public sealed class ShareServer : IDisposable
         if (method == "HEAD" || count == 0) return;
         // A download is counted when it starts from the beginning, so resuming one doesn't count twice.
         if (start == 0) { lock (gate) { share.Downloads++; share.LastDownloaded = DateTime.UtcNow; Save(); } Changed?.Invoke(); }
-        source.Position = start;
-        var buffer = new byte[1 << 20];
-        for (var left = count; left > 0;)
-        {
-            var read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)), cancellationToken);
-            if (read == 0) break;
-            await stream.WriteAsync(buffer.AsMemory(0, read), cancellationToken); left -= read;
-        }
+        await HttpWire.CopyRangeAsync(source, stream, start, count, cancellationToken);
     }
 
-    /// <summary>"bytes=a-b", "bytes=a-" or "bytes=-n" as an inclusive range; (-1, -1) when it can't be met; null to send the whole file (several ranges, or one this doesn't understand).</summary>
-    public static (long From, long To)? ParseRange(string header, long length)
-    {
-        if (!header.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) || header.Contains(',')) return null;
-        var parts = header[6..].Split('-', 2);
-        if (parts.Length != 2) return null;
-        if (parts[0].Length == 0)
-        {
-            if (!long.TryParse(parts[1], out var suffix) || suffix <= 0) return null;
-            return length == 0 ? (-1, -1) : (Math.Max(0, length - suffix), length - 1);
-        }
-        if (!long.TryParse(parts[0], out var from) || from < 0) return null;
-        var to = length - 1;
-        if (parts[1].Length > 0 && (!long.TryParse(parts[1], out to) || to < from)) return null;
-        return from >= length ? (-1, -1) : (from, Math.Min(to, length - 1));
-    }
-
-    static async Task<string?> ReadHeadAsync(NetworkStream stream, CancellationToken cancellationToken)
-    {
-        var bytes = new List<byte>(1024); var buffer = new byte[1];
-        while (bytes.Count < 16384)
-        {
-            if (await stream.ReadAsync(buffer, cancellationToken) == 0) return null;
-            bytes.Add(buffer[0]);
-            if (bytes.Count >= 4 && bytes[^4] == '\r' && bytes[^3] == '\n' && bytes[^2] == '\r' && bytes[^1] == '\n') return Encoding.Latin1.GetString(bytes.ToArray(), 0, bytes.Count - 4);
-        }
-        return null;
-    }
+    /// <inheritdoc cref="HttpWire.ParseRange"/>
+    public static (long From, long To)? ParseRange(string header, long length) => HttpWire.ParseRange(header, length);
     static Dictionary<string, string> Form(string body) => body.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(pair => pair.Split('=', 2))
         .GroupBy(pair => Uri.UnescapeDataString(pair[0].Replace('+', ' '))).ToDictionary(g => g.Key, g => Uri.UnescapeDataString((g.First().ElementAtOrDefault(1) ?? "").Replace('+', ' ')));
     static async Task RedirectAsync(NetworkStream stream, string target, string? cookie, CancellationToken cancellationToken)

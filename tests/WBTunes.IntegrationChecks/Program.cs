@@ -604,6 +604,7 @@ try
         }
         catch (IOException) { Check(completions.IsEmpty && player.CurrentPlaybackId == 0, "Decoder failure cannot emit a counted completion or retain a stale identity"); }
     }
+    await DlnaChecks.RunAsync(root, Check, Generate);
     Console.WriteLine($"{count} integration checks passed.");
 }
 finally

@@ -29,6 +29,7 @@ internal static class Program
         var application = new Application();
         // Load the same app-wide styles the real App merges, so checks exercise them.
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/WBTunes;component/Theme.xaml") });
+        CheckDlnaImages();
         var window = new MainWindow { ShowActivated = false, Opacity = 0, ShowInTaskbar = false };
         int exitCode = 1;
         window.Loaded += async (_, _) =>
@@ -795,12 +796,23 @@ internal static class Program
                 Console.WriteLine("PASS Hidden panes defer refresh and catch up with filters intact when Songs is shown");
                 var preferencesType = windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!;
                 var currentSettings = (MainWindow.Settings)windowType.GetField("settings", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
-                var preferences = (Window)Activator.CreateInstance(preferencesType, window, currentSettings, Array.Empty<AudioOutputDevice>(), App.DataDirectory)!;
+                var preferences = (Window)Activator.CreateInstance(preferencesType, window, currentSettings, Array.Empty<AudioOutputDevice>(), App.DataDirectory, new Func<WBTunes.Audio.Dlna.DlnaStatus?>(() => null))!;
                 preferences.ShowActivated = false; preferences.Opacity = 0; preferences.ShowInTaskbar = false; preferences.Show(); preferences.UpdateLayout();
                 var tabs = Descendants(preferences).OfType<TabControl>().First(); tabs.SelectedItem = tabs.Items.OfType<TabItem>().First(tab => Equals(tab.Header, "Files")); preferences.UpdateLayout();
                 var labels = Descendants(preferences).OfType<TextBlock>().Select(x => x.Text).ToArray();
                 if (labels.Contains("Converted audio destination") || !labels.Contains("Managed music folder")) throw new Exception("Preferences still exposes a separate conversion destination");
                 preferences.Close(); Console.WriteLine("PASS Conversion uses the managed folder without a separate destination preference");
+                if (currentSettings.DlnaEnabled) throw new Exception("The DLNA media server should be off until it is chosen");
+                var dlnaStatus = new WBTunes.Audio.Dlna.DlnaStatus(true, 47825, new[] { "http://192.168.0.2:47825/" }, null,
+                    new[] { new WBTunes.Audio.Dlna.DlnaClient(System.Net.IPAddress.Parse("192.168.0.40"), "Kodi/21.1 (Linux; Android 11; SHIELD Android TV)", DateTime.UtcNow, DateTime.UtcNow) });
+                var dlnaPreferences = (Window)Activator.CreateInstance(preferencesType, window, currentSettings, Array.Empty<AudioOutputDevice>(), App.DataDirectory, new Func<WBTunes.Audio.Dlna.DlnaStatus?>(() => dlnaStatus))!;
+                dlnaPreferences.ShowActivated = false; dlnaPreferences.Opacity = 0; dlnaPreferences.ShowInTaskbar = false; dlnaPreferences.Show(); dlnaPreferences.UpdateLayout();
+                var dlnaTabs = Descendants(dlnaPreferences).OfType<TabControl>().First(); dlnaTabs.SelectedItem = dlnaTabs.Items.OfType<TabItem>().First(tab => Equals(tab.Header, "Sharing")); dlnaPreferences.UpdateLayout();
+                var dlnaTexts = Descendants(dlnaPreferences).OfType<TextBlock>().Select(x => x.Text).ToArray();
+                var dlnaBox = Descendants(dlnaPreferences).OfType<CheckBox>().SingleOrDefault(box => (box.Content as string)?.Contains("DLNA") == true);
+                if (dlnaBox == null || dlnaBox.IsChecked == true || !dlnaTexts.Contains("DLNA media server") || !dlnaTexts.Any(t => t.Contains("http://192.168.0.2:47825/")) || !dlnaTexts.Any(t => t.Contains("192.168.0.40") && t.Contains("SHIELD")))
+                    throw new Exception("Preferences → Sharing doesn't show the DLNA switch, address and connected devices");
+                dlnaPreferences.Close(); Console.WriteLine("PASS Preferences → Sharing offers the DLNA media server, off by default, with its address and connected devices");
                 var conversionType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.ConversionSettingsWindow")!;
                 var conversion = (Window)Activator.CreateInstance(conversionType, window, Array.Empty<ConversionPreset>(), "aac", new ConversionOptions(), null)!;
                 conversion.ShowActivated = false; conversion.Opacity = 0; conversion.ShowInTaskbar = false; conversion.Show(); conversion.UpdateLayout();
@@ -1032,7 +1044,7 @@ internal static class Program
                     showAllOverlay.Close(); ((Grid)window.FindName("JumpHost")).Children.Remove(showAllOverlay);
                     jumpSearchBox.Text = ""; ((ComboBox)window.FindName("SearchField")).SelectedIndex = 0;
                     // The switch is on the General tab, and Preferences keeps what it is given.
-                    var jumpPrefs = (Window)Activator.CreateInstance(windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!, new object[] { window, jumpSettings, WBTunes.Audio.AudioPlayer.GetOutputDevices(), App.DataDirectory })!;
+                    var jumpPrefs = (Window)Activator.CreateInstance(windowType.Assembly.GetType("WBTunes.Desktop.PreferencesWindow")!, new object[] { window, jumpSettings, WBTunes.Audio.AudioPlayer.GetOutputDevices(), App.DataDirectory, new Func<WBTunes.Audio.Dlna.DlnaStatus?>(() => null) })!;
                     jumpPrefs.ShowActivated = false; jumpPrefs.Show(); jumpPrefs.UpdateLayout();
                     var jumpSwitch = Descendants(jumpPrefs).OfType<CheckBox>().First(x => Equals(x.Content, "Use floating search"));
                     if (jumpSwitch.IsChecked != true) throw new Exception("Preferences does not show floating search as on");
@@ -1130,6 +1142,27 @@ internal static class Program
         application.Run(window);
         return exitCode;
     }
+    /// <summary>The DLNA server's covers and icons are made with WPF's encoders: a cover fits within the size asked for, keeps its shape and is a JPEG.</summary>
+    private static void CheckDlnaImages()
+    {
+        var resize = typeof(MainWindow).GetMethod("ResizeDlnaArtwork", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var source = new System.Windows.Media.Imaging.WriteableBitmap(900, 450, 96, 96, PixelFormats.Bgra32, null);
+        var png = new System.Windows.Media.Imaging.PngBitmapEncoder(); png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
+        using var original = new System.IO.MemoryStream(); png.Save(original);
+        foreach (var size in new[] { 160, 600 })
+        {
+            var jpeg = (byte[]?)resize.Invoke(null, new object[] { original.ToArray(), size }) ?? throw new Exception("A DLNA cover could not be resized");
+            var decoded = System.Windows.Media.Imaging.BitmapDecoder.Create(new System.IO.MemoryStream(jpeg), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            if (decoded is not System.Windows.Media.Imaging.JpegBitmapDecoder || decoded.Frames[0].PixelWidth != size || decoded.Frames[0].PixelHeight != size / 2)
+                throw new Exception($"A DLNA cover at {size} px came out {decoded.Frames[0].PixelWidth}×{decoded.Frames[0].PixelHeight} {decoded.GetType().Name}");
+        }
+        if (resize.Invoke(null, new object[] { new byte[] { 1, 2, 3 }, 160 }) != null) throw new Exception("An unreadable DLNA cover should give no image");
+        var icons = (IReadOnlyList<WBTunes.Audio.Dlna.DlnaIcon>)typeof(MainWindow).GetMethod("DlnaIcons", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        if (icons.Count != 4 || icons.Any(icon => icon.Data.Length == 0) || !icons.Any(icon => icon.Size == 120 && icon.MimeType == "image/png"))
+            throw new Exception($"The DLNA icons weren't made: {icons.Count}");
+        Console.WriteLine("PASS DLNA covers are resized to JPEG within each size, keeping their shape, and the app icon is offered at 48 and 120 px");
+    }
+
     private static void CheckUpdateParsing()
     {
         if (!UpdateService.IsNewer("2026.11.07.10", "2026.11.07.09") || UpdateService.IsNewer("2026.11.07.01", "2026.11.07.02") || UpdateService.IsNewer("2026.11.07.02", "2026.11.07.02"))
