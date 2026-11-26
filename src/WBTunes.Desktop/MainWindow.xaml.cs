@@ -2590,6 +2590,35 @@ public partial class MainWindow : Window
             ShowNotice($"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}. {result.Copied:N0} moved and updated, {result.RemovedOriginals:N0} verified old files removed, {result.RetainedOriginals:N0} old files retained, {result.AlreadyOrganized:N0} already organized, {plan.Missing.Count:N0} missing/inaccessible, {result.Failed:N0} failed.{details}", result.Failed > 0 || result.RetainedOriginals > 0 || plan.Missing.Count > 0);
         });
     }
+    /// <summary>Artwork Cleanup: reads every song's cover (reusing what earlier checks read from unchanged files), lists albums whose cover is larger
+    /// than needed, and rewrites the chosen ones smaller in every song.</summary>
+    async void ArtworkCleanup_Click(object sender, RoutedEventArgs e)
+    {
+        await RunJob("Checking album artwork…", async () =>
+        {
+            var service = new ArtworkCleanupService(store, ArtworkCleanupWindow.Encode);
+            var operation = jobSerial;
+            var scanned = new Progress<ArtworkScanProgress>(p => { if (operation == jobSerial) SetJobProgress("Artwork", p.Message, p.Completed, p.Total); });
+            var token = JobToken;
+            var report = await Task.Run(() => service.ScanAsync(scanned, token), token);
+            if (report.Candidates.Count == 0)
+            {
+                var skipped = report.Missing + report.Unreadable == 0 ? "" : $" {report.Missing:N0} missing and {report.Unreadable:N0} unreadable files were skipped.";
+                ShowNotice($"No oversized artwork found. Checked {report.Scanned:N0} songs; {report.WithArtwork:N0} have artwork, using {FormatBytes(report.ArtworkBytes)}.{skipped}", warning: skipped.Length > 0);
+                return;
+            }
+            var backupFolder = Path.Combine(App.DataDirectory, "Artwork Backup");
+            var dialog = new ArtworkCleanupWindow(this, report, service.Rules, backupFolder);
+            if (dialog.ShowDialog() != true || dialog.Chosen is not { Count: > 0 } chosen) return;
+            var operation2 = jobSerial;
+            var optimized = new Progress<ArtworkOptimizeProgress>(p => { if (operation2 == jobSerial) SetJobProgress("Optimize", p.Message, p.Completed, p.Total); });
+            SetJobProgress("Optimize", "Optimizing artwork…", 0, chosen.Sum(c => c.Tracks.Count));
+            var result = await service.OptimizeAsync(chosen, dialog.KeepBackup ? backupFolder : null, (path, change) => player.ReleaseSourceWhile(path, () => { change(); return null; }), optimized, JobToken);
+            visualLibrary?.InvalidateArtwork(chosen.SelectMany(c => c.Tracks.Select(t => t.Location))); albumArt.Clear();
+            var problems = result.Errors.Count == 0 ? "" : $" {result.Errors.Count:N0} problems: {string.Join("; ", result.Errors.Take(5))}";
+            ShowNotice($"{(result.Cancelled ? "Artwork cleanup cancelled" : "Artwork cleanup finished")}. Optimized {result.Covers:N0} covers in {result.Files:N0} songs, saving {FormatBytes(result.BytesSaved)}.{problems}", result.Errors.Count > 0);
+        });
+    }
     void DarkMode_Click(object sender, RoutedEventArgs e)
     {
         settings.DarkMode = DarkModeMenu.IsChecked;

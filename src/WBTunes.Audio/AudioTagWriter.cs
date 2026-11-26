@@ -12,6 +12,85 @@ public static class AudioTagWriter
         return picture?.Data?.Data;
     }
 
+    /// <summary>The cover <see cref="ReadArtwork"/> shows, with its place among the file's pictures, its content hash and its pixel size; null when there is none.
+    /// Audio properties aren't read, so this is quicker than opening the file for playback details.</summary>
+    public static EmbeddedArtwork? ReadArtworkDetails(string path)
+    {
+        using var file = TagLib.File.Create(path, TagLib.ReadStyle.None);
+        var pictures = file.Tag.Pictures;
+        var index = CoverIndex(pictures);
+        if (index < 0 || pictures[index].Data?.Data is not { Length: > 0 } data) return null;
+        return new EmbeddedArtwork(index, data, HashPicture(data), ImageHeader.Read(data));
+    }
+
+    /// <summary>The front cover's place among <paramref name="pictures"/>, or else the first picture's; -1 when there are none.</summary>
+    static int CoverIndex(TagLib.IPicture[] pictures)
+    {
+        var front = Array.FindIndex(pictures, p => p.Type == TagLib.PictureType.FrontCover);
+        return front >= 0 ? front : pictures.Length > 0 ? 0 : -1;
+    }
+
+    public static string HashPicture(byte[] data) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data), 0, 16);
+
+    /// <summary>
+    /// Puts <paramref name="image"/> in place of the file's cover, keeping its picture type, description and place, and every other picture.
+    /// The change is made to a copy beside the file and checked before the copy replaces it, so a failure leaves the original untouched.
+    /// Throws <see cref="InvalidDataException"/> when the cover is no longer the one with <paramref name="expectedHash"/>.
+    /// </summary>
+    public static void ReplaceArtwork(string path, string expectedHash, byte[] image)
+    {
+        var full = Path.GetFullPath(path);
+        // TagLib picks the format from the extension, so the copy keeps it.
+        var stem = Path.Combine(Path.GetDirectoryName(full)!, $"~wbtunes-artwork-{Guid.NewGuid():N}");
+        var temporary = stem + Path.GetExtension(full);
+        var compacted = stem + "-compact" + Path.GetExtension(full);
+        if ((File.GetAttributes(full) & FileAttributes.ReadOnly) != 0) throw new IOException("The file is read-only; it was left as it was.");
+        try
+        {
+            File.Copy(full, temporary);
+            File.SetAttributes(temporary, FileAttributes.Normal);
+            int count;
+            TimeSpan duration;
+            using (var original = TagLib.File.Create(full, TagLib.ReadStyle.Average)) duration = original.Properties?.Duration ?? TimeSpan.Zero;
+            using (var file = TagLib.File.Create(temporary, TagLib.ReadStyle.None))
+            {
+                var pictures = file.Tag.Pictures.ToArray();
+                var index = CoverIndex(pictures);
+                if (index < 0 || pictures[index].Data?.Data is not { } data || HashPicture(data) != expectedHash)
+                    throw new InvalidDataException("The cover changed since the scan; scan again.");
+                var old = pictures[index];
+                pictures[index] = new TagLib.Picture(new TagLib.ByteVector(image)) { Type = old.Type, Description = old.Description, MimeType = DetectMime(image) };
+                file.Tag.Pictures = pictures; count = pictures.Length;
+                file.Save();
+            }
+            // TagLib keeps the old tag's size as padding; take it out so the file actually gets smaller.
+            var result = TagCompactor.Compact(temporary, compacted) ? compacted : temporary;
+            using (var check = TagLib.File.Create(result, TagLib.ReadStyle.Average))
+            {
+                var pictures = check.Tag.Pictures;
+                var index = CoverIndex(pictures);
+                if (pictures.Length != count || index < 0 || pictures[index].Data?.Data is not { } written || !written.AsSpan().SequenceEqual(image))
+                    throw new InvalidDataException("The new cover did not survive verification; the file was left as it was.");
+                if (Math.Abs(((check.Properties?.Duration ?? TimeSpan.Zero) - duration).TotalMilliseconds) > 50)
+                    throw new InvalidDataException("The audio did not survive verification; the file was left as it was.");
+            }
+            try { File.Replace(result, full, null); }
+            catch (IOException)
+            {
+                // Some network shares can't replace in place; the new file then takes on the original's creation time and attributes itself.
+                File.SetCreationTimeUtc(result, File.GetCreationTimeUtc(full));
+                var attributes = File.GetAttributes(full);
+                File.Move(result, full, overwrite: true);
+                File.SetAttributes(full, attributes);
+            }
+        }
+        finally
+        {
+            foreach (var leftover in new[] { temporary, compacted })
+                try { if (File.Exists(leftover)) { File.SetAttributes(leftover, FileAttributes.Normal); File.Delete(leftover); } } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     public static string ReadLyrics(string path)
     {
         using var file = TagLib.File.Create(path);
@@ -32,7 +111,11 @@ public static class AudioTagWriter
         else
         {
             var picture = new TagLib.Picture(new TagLib.ByteVector(image)) { Type = TagLib.PictureType.FrontCover, MimeType = DetectMime(image), Description = "Front cover" };
-            file.Tag.Pictures = file.Tag.Pictures.Where(p => p.Type != TagLib.PictureType.FrontCover).Append(picture).ToArray();
+            // The new cover takes the place of the one shown. MP4 keeps no picture types, so appending there left the old cover first, and still shown.
+            var pictures = file.Tag.Pictures;
+            var index = CoverIndex(pictures);
+            file.Tag.Pictures = index < 0 ? new TagLib.IPicture[] { picture }
+                : pictures.Select((p, i) => i == index ? picture : p).Where((p, i) => i == index || p.Type != TagLib.PictureType.FrontCover).ToArray();
         }
         file.Save();
     }

@@ -105,6 +105,103 @@ try
     var customizedMetadata=await AudioMetadata.ReadAsync(customized);
     Check(customizedMetadata.SampleRate==48000 && customizedMetadata.Channels==2 && customizedMetadata.BitRateKbps==128,"MP3 obeys explicit bitrate, sample rate and channel count");
     Check(customizedMetadata.Title=="Library title override" && customizedMetadata.AlbumArtist=="Library album artist","Conversion writes library metadata overrides");
+    {
+        // Artwork Cleanup: header sizes, swapping a cover in place, and a scan that groups an album's tracks and reuses what it read.
+        static byte[] FakeJpeg(int width, int height, int length)
+        {
+            var data = RandomNumberGenerator.GetBytes(length);
+            byte[] head = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xC2, 0x00, 0x11, 0x08, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 0x03 };
+            head.CopyTo(data, 0); data[^2] = 0xFF; data[^1] = 0xD9; return data;
+        }
+        Check(ImageHeader.Read(FakeJpeg(3000, 2000, 5000)) == new ImageInfo("JPEG", 3000, 2000), "Artwork size is read from a progressive JPEG header");
+        var png = new byte[40]; new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x05, 0xDC, 0, 0, 0x04, 0xB0 }.CopyTo(png, 0);
+        Check(ImageHeader.Read(png) == new ImageInfo("PNG", 1500, 1200), "Artwork size is read from a PNG header");
+        Check(ImageHeader.Read(new byte[] { 0xFF, 0xD8, 0xFF, 0xC0, 0x00 }) == null && ImageHeader.Read(new byte[] { 1, 2, 3 }) == null, "A cut-off or unknown image has no size");
+        byte[] brokenExif = { 0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x04, 0x45, 0x78, 0xFF, 0xE2, 0x00, 0x03, 0x01, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9 };
+        Check(ImageHeader.WithoutJpegMetadata(brokenExif) is { } stripped && stripped.SequenceEqual(new byte[] { 0xFF, 0xD8, 0xFF, 0xE2, 0x00, 0x03, 0x01, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9 }), "A JPEG's EXIF can be dropped while its colour profile and image data stay");
+        var rules = new ArtworkCleanupRules();
+        Check(rules.Flagged(200_000, 3000, 3000, "JPEG") && rules.Flagged(900_000, 1000, 1000, "PNG") && !rules.Flagged(200_000, 1200, 1200, "JPEG") && !rules.Flagged(900_000, 3000, 3000, "GIF"), "Covers over 1400 px or 600 KB are flagged; GIF isn't");
+        Check(rules.Worthwhile(1_000_000, 300_000) && !rules.Worthwhile(1_000_000, 800_000) && !rules.Worthwhile(120_000, 40_000) && !rules.Worthwhile(1_000_000, 0), "A cover is offered only when it gets much smaller");
+
+        var big = FakeJpeg(3000, 3000, 1_500_000); var small = FakeJpeg(1200, 1200, 150_000); var back = FakeJpeg(500, 500, 20_000);
+        // iTunes puts moov before the audio, so shrinking it moves the audio; ffmpeg's +faststart makes that layout.
+        var faststart = Path.Combine(root, "faststart.m4a");
+        var fastInfo = new ProcessStartInfo(MediaTools.Resolve("ffmpeg")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "-v", "error", "-i", source, "-c:a", "aac", "-movflags", "+faststart", faststart }) fastInfo.ArgumentList.Add(arg);
+        using (var process = Process.Start(fastInfo)!) { await process.StandardError.ReadToEndAsync(); await process.WaitForExitAsync(); }
+        async Task<string> DecodedAudio(string path)
+        {
+            var decode = new ProcessStartInfo(MediaTools.Resolve("ffmpeg")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in new[] { "-v", "error", "-i", path, "-map", "0:a", "-f", "md5", "-" }) decode.ArgumentList.Add(arg);
+            using var process = Process.Start(decode)!; var hash = await process.StandardOutput.ReadToEndAsync(); await process.WaitForExitAsync(); return hash.Trim();
+        }
+        foreach (var output in outputs.Where(o => Path.GetExtension(o) is ".mp3" or ".m4a" or ".flac").Append(faststart))
+        {
+            var copy = Path.Combine(root, "art-" + Path.GetFileName(output)); File.Copy(output, copy);
+            using (var file = TagLib.File.Create(copy))
+            {
+                // MP4 doesn't keep picture types, so there the cover is simply the first picture.
+                var cover = new TagLib.Picture(new TagLib.ByteVector(big)) { Type = TagLib.PictureType.FrontCover, MimeType = "image/jpeg", Description = "Cover" };
+                var other = new TagLib.Picture(new TagLib.ByteVector(back)) { Type = TagLib.PictureType.BackCover, MimeType = "image/jpeg" };
+                file.Tag.Pictures = copy.EndsWith(".m4a") ? new TagLib.IPicture[] { cover, other } : new TagLib.IPicture[] { other, cover };
+                file.Save();
+            }
+            var art = AudioTagWriter.ReadArtworkDetails(copy)!;
+            Check(art.Index == (copy.EndsWith(".m4a") ? 0 : 1) && art.Info == new ImageInfo("JPEG", 3000, 3000) && art.Hash == AudioTagWriter.HashPicture(big), Path.GetExtension(copy) + " cover details are read with its place and size");
+            var before = new FileInfo(copy).Length; var audio = await DecodedAudio(copy);
+            var stale = false; try { AudioTagWriter.ReplaceArtwork(copy, AudioTagWriter.HashPicture(small), small); } catch (InvalidDataException) { stale = true; }
+            Check(stale && new FileInfo(copy).Length == before, Path.GetExtension(copy) + " cover isn't replaced when it changed since the scan");
+            File.SetAttributes(copy, FileAttributes.ReadOnly);
+            var readOnly = false; try { AudioTagWriter.ReplaceArtwork(copy, art.Hash, small); } catch (IOException) { readOnly = true; }
+            File.SetAttributes(copy, FileAttributes.Normal);
+            Check(readOnly && new FileInfo(copy).Length == before && !Directory.EnumerateFiles(root, "~wbtunes-artwork-*").Any(), Path.GetExtension(copy) + " read-only file is left alone, with no copy beside it");
+            AudioTagWriter.ReplaceArtwork(copy, art.Hash, small);
+            var after = new FileInfo(copy).Length;
+            Check(before - after > 1_300_000, $"{Path.GetExtension(copy)} file shrinks when its cover is optimized ({before:N0} → {after:N0})");
+            using (var file = TagLib.File.Create(copy))
+            {
+                var pictures = file.Tag.Pictures;
+                Check(pictures.Length == 2 && pictures.Any(p => p.Data.Data.AsSpan().SequenceEqual(back)) && pictures.Any(p => p.Data.Data.AsSpan().SequenceEqual(small)) && AudioTagWriter.ReadArtwork(copy)!.AsSpan().SequenceEqual(small),
+                    Path.GetExtension(copy) + " keeps its other pictures and shows the new cover");
+                Check(file.Properties.Duration.TotalMilliseconds is > 1100 and < 1400, Path.GetExtension(copy) + " audio is intact after the cover swap");
+            }
+            Check(audio.Length > 0 && await DecodedAudio(copy) == audio, Path.GetFileName(copy) + " decodes to the same audio after the cover swap");
+            Check(!Directory.EnumerateFiles(root, "~wbtunes-artwork-*").Any(), "No temporary copies are left behind");
+        }
+
+        foreach (var output in outputs.Where(o => Path.GetExtension(o) is ".m4a" or ".mp3"))
+        {
+            var edited = Path.Combine(root, "edited-" + Path.GetFileName(output)); File.Copy(output, edited);
+            AudioTagWriter.WriteArtwork(edited, big); AudioTagWriter.WriteArtwork(edited, small);
+            using var file = TagLib.File.Create(edited);
+            Check(file.Tag.Pictures.Length == 1 && AudioTagWriter.ReadArtwork(edited)!.AsSpan().SequenceEqual(small), Path.GetFileName(edited) + ": editing the artwork replaces the cover rather than adding another");
+        }
+
+        var store = new WBTunes.Core.LibraryStore(Path.Combine(root, "artwork.db"));
+        var mp3 = outputs.Single(o => o.EndsWith(".mp3"));
+        var albumTracks = new List<long>();
+        for (var i = 1; i <= 3; i++)
+        {
+            var path = Path.Combine(root, $"album-{i}.mp3"); File.Copy(mp3, path);
+            AudioTagWriter.WriteArtwork(path, i < 3 ? big : back);
+            albumTracks.Add(store.AddTrack(new WBTunes.Core.Track { Title = $"Song {i}", Album = "Big Cover", AlbumArtist = "Band", Artist = "Band", Location = path }));
+        }
+        var encodes = 0;
+        var service = new ArtworkCleanupService(store, (image, side, quality) => { Interlocked.Increment(ref encodes); return image.Length > 1_000_000 ? small : null; });
+        var report = await service.ScanAsync();
+        Check(report.Candidates is [{ Album: "Big Cover", Artist: "Band", Width: 3000, Tracks.Count: 2 }] && report.Candidates[0].OptimizedBytes == small.Length && report.WithArtwork == 3 && report.Reread == 3 && encodes == 1,
+            "A scan finds the album's oversized cover once, across its tracks, with its real new size");
+        var again = await service.ScanAsync();
+        Check(again.Reread == 0 && again.Candidates.Count == 1 && encodes == 1, "A second scan reuses what it read from unchanged files");
+        var touched = new List<string>();
+        var result = await service.OptimizeAsync(again.Candidates, Path.Combine(root, "Artwork Backup"), (path, change) => { touched.Add(path); change(); });
+        Check(result is { Files: 2, Covers: 1, Cancelled: false, Errors.Count: 0 } && result.BytesSaved > 2_600_000 && touched.Count == 2, "Optimizing rewrites each of the album's files once and measures the space saved");
+        Check(File.ReadAllBytes(Path.Combine(root, "Artwork Backup", again.Candidates[0].Hash + ".jpg")).AsSpan().SequenceEqual(big), "The original cover is backed up once");
+        Check(store.GetTrack(albumTracks[0])!.FileSizeBytes == new FileInfo(store.GetTrack(albumTracks[0])!.Location).Length, "The library records each file's new size");
+        var after2 = await service.ScanAsync();
+        Check(after2.Candidates.Count == 0 && after2.Reread == 0, "After optimizing, the scan finds nothing left and needn't reopen the files");
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    }
     var accented = Path.Combine(root, "12 Cello Étude Suite.flac");
     var accentedInfo = new ProcessStartInfo(MediaTools.Resolve("ffmpeg")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
     foreach (var arg in new[] { "-v", "error", "-i", source, "-metadata", "title=Cello Étude Suite", "-metadata", "artist=Dvořák", accented }) accentedInfo.ArgumentList.Add(arg);

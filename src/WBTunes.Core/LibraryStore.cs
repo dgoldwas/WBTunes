@@ -92,6 +92,7 @@ public sealed partial class LibraryStore
             CREATE TABLE IF NOT EXISTS deleted_tracks(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS deleted_playlists(library_id TEXT NOT NULL,persistent_id TEXT NOT NULL,PRIMARY KEY(library_id,persistent_id));
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS artwork_scan(track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,modified_ticks INTEGER NOT NULL,file_size INTEGER NOT NULL,picture_bytes INTEGER NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,format TEXT NOT NULL,hash TEXT NOT NULL,optimized_bytes INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS export_track_ids(track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, export_id TEXT NOT NULL UNIQUE);
             CREATE TABLE IF NOT EXISTS export_playlist_ids(playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, export_id TEXT NOT NULL UNIQUE);
             CREATE TABLE IF NOT EXISTS export_retired_ids(kind TEXT NOT NULL,export_id TEXT NOT NULL,PRIMARY KEY(kind,export_id));

@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.11.26.01 — 2026-11-26
+
+- **Artwork Cleanup.** **File → Artwork Cleanup…** finds songs whose embedded album cover is larger than needed, over 1,400 pixels or 600 KB, and lists them by album with the space each would save. Optimizing rewrites the chosen covers as JPEGs of at most 1,200 pixels in every song of the album, and the files really do get smaller: the space the old cover took is given back rather than left as padding. Each file is changed through a copy that is checked before it replaces the original, the audio is untouched, other pictures are kept, and a copy of each original cover is kept in `Music/WBTunes/Artwork Backup`. The first check reads every song's cover, which on a library of 300,000 songs takes roughly two hours; it can be cancelled and picks up where it stopped, and later checks open only new or changed files.
+- Changing an M4A song's artwork in **Get Info** now replaces its cover. It used to add the new picture after the old one, so the old cover was still shown and the file grew with every change. Artwork Cleanup optimizes the cover that is shown in such files.
+
 ## 2026.11.25.07 — 2026-11-25
 
 - Information notifications, such as import and folder-scan results, now go away by themselves after 8 to 30 seconds depending on their length, and stay while the pointer is over them. Warnings, and the notification with a new share link, still stay until you close them.
