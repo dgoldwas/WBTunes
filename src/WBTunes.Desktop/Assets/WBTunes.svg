@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>WBTunes</title>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="#0D0F13"/>
+  <g transform="translate(14 10)">
+    <rect x="204" y="208" width="472" height="472" rx="48" fill="none" stroke="#596170" stroke-width="48"/>
+    <rect x="268" y="272" width="472" height="472" rx="48" fill="#0D0F13" stroke="#A7AFBD" stroke-width="48"/>
+    <rect x="320" y="324" width="496" height="496" rx="56" fill="#F5C451" stroke="#0D0F13" stroke-width="24"/>
+    <circle cx="568" cy="572" r="184" fill="#0D0F13"/>
+    <circle cx="568" cy="572" r="64" fill="#F5C451"/>
+    <circle cx="568" cy="572" r="14" fill="#0D0F13"/>
+  </g>
+</svg>

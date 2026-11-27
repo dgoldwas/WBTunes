@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.11.27.01 — 2026-11-27
+
+- New app icon in the Warm Butter style shared with QuickResize and FrameGrabber: a gold record sleeve with a vinyl record, in front of two grey sleeves on a dark tile. It appears on the window, the taskbar, the installer and to DLNA players.
+
 ## 2026.11.26.01 — 2026-11-26
 
 - **Artwork Cleanup.** **File → Artwork Cleanup…** finds songs whose embedded album cover is larger than needed, over 1,400 pixels or 600 KB, and lists them by album with the space each would save. Optimizing rewrites the chosen covers as JPEGs of at most 1,200 pixels in every song of the album, and the files really do get smaller: the space the old cover took is given back rather than left as padding. Each file is changed through a copy that is checked before it replaces the original, the audio is untouched, other pictures are kept, and a copy of each original cover is kept in `Music/WBTunes/Artwork Backup`. The first check reads every song's cover, which on a library of 300,000 songs takes roughly two hours; it can be cancelled and picks up where it stopped, and later checks open only new or changed files.
