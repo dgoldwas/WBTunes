@@ -32,9 +32,9 @@ Release history is in [CHANGELOG.md](CHANGELOG.md). Version numbers are `YYYY.MM
 
 ## Install and run
 
-- **Installer:** run `artifacts/WBTunes-<version>-Setup.exe` to install into `C:\Program Files\WarmButter\WBTunes` (administrator approval is required). It includes the .NET runtime and FFmpeg/FFprobe, creates a Start menu shortcut, offers a desktop shortcut, and removes an earlier `Program Files\WBTunes` copy. Uninstalling leaves your library data in `Music/WBTunes`.
-- **Portable:** extract `WBTunes-<version>-win-x64.zip` and run `WBTunes.exe`, or run `artifacts/WBTunes-<version>-win-x64/WBTunes.exe` after `./build.ps1`.
-- **Development:** the .NET 8 SDK and Windows. To build the installer, install Inno Setup 6 and run `./build-installer.ps1` (pass `-Compiler` if ISCC.exe is not in the per-user default location; `-Install` installs the result and refuses while WBTunes is running).
+- **Installer:** run `artifacts/WBTunes-<version>-Setup.exe` to install into `C:\Program Files\WarmButter\WBTunes` (administrator approval is required). It includes FFmpeg/FFprobe, installs the Microsoft .NET 8 Desktop Runtime first if it is missing (downloaded from Microsoft and shared with other Warm Butter apps), creates a Start menu shortcut, offers a desktop shortcut, and removes an earlier `Program Files\WBTunes` copy and the .NET runtime files that releases before 2026.12.02.01 installed beside `WBTunes.exe`. Uninstalling leaves your library data in `Music/WBTunes`.
+- **Portable:** extract `WBTunes-<version>-win-x64.zip` and run `WBTunes.exe` (it includes the .NET runtime, so nothing needs installing), or run `artifacts/WBTunes-<version>-win-x64/WBTunes.exe` after `./build.ps1`.
+- **Development:** the .NET 8 SDK and Windows. To build the installer, install Inno Setup 6 and run `./build-installer.ps1`, which publishes a framework-dependent payload to `artifacts/WBTunes-<version>-win-x64-installer` (pass `-Compiler` if ISCC.exe is not in the per-user default location; `-Install` installs the result and refuses while WBTunes is running).
 
 Playback, metadata reading, and conversion use the FFmpeg and FFprobe programs bundled in `tools/`, a pinned LGPL shared build; the installer includes its license and build/source details. WBTunes searches that folder first; the `WBTUNES_FFMPEG` and `WBTUNES_FFPROBE` environment variables override the bundled executables when set.
 

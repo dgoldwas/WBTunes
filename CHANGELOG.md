@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.12.02.01 — 2026-12-02
+
+- **A much smaller installer.** WBTunes now runs on the Microsoft .NET 8 Desktop Runtime installed once for all Warm Butter apps, instead of carrying its own copy. If the runtime isn't on the computer yet, Setup downloads it from Microsoft and installs it first; this needs an internet connection the first time. Updating removes the old built-in runtime files from the WBTunes folder. WBTunes keeps its own FFmpeg in `tools`, and the portable zip still includes everything it needs.
+
 ## 2026.12.01.01 — 2026-12-01
 
 - **Help inside WBTunes.** **Help → WBTunes Help** (**F1**) opens the guide and a new list of frequently asked questions, by topic, with a search box that finds and marks every mention. It's built into WBTunes, so it works without the internet, and says the same as the GitHub page. **Help → Frequently asked questions** and **Keyboard shortcuts** open it at those topics.

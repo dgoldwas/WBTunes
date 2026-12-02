@@ -1,13 +1,26 @@
-param([switch]$Zip)
+# -Installer publishes the installer's payload instead of the portable folder: framework-dependent, so it runs on the
+# machine-wide .NET 8 Desktop Runtime that Setup installs when it is missing and every installed Warm Butter .NET app
+# shares. The portable folder and zip stay self-contained, so they run without installing anything.
+param([switch]$Zip, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 # The desktop project's <Version> is the only place the version is set: YYYY.MM.DD.## (release date, then the build number for that day).
 $project = Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj'
 $version = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if ($version -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{2}$') { throw "The version in $project must be YYYY.MM.DD.##; found '$version'." }
-$publishRoot = Join-Path $projectRoot "artifacts\WBTunes-$version-win-x64"
-& dotnet publish $project -c Release -r win-x64 --self-contained true -o $publishRoot
-if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
+if ($Zip -and $Installer) { throw 'The zip is the portable, self-contained build; build it without -Installer.' }
+if ($Installer) {
+  $publishRoot = Join-Path $projectRoot "artifacts\WBTunes-$version-win-x64-installer"
+  # Start empty, so no file from an earlier (self-contained) publish ends up in the installer.
+  if (Test-Path -LiteralPath $publishRoot) { Remove-Item -LiteralPath $publishRoot -Recurse -Force }
+  & dotnet publish $project -c Release -r win-x64 --self-contained false -o $publishRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
+  if ((Test-Path -LiteralPath (Join-Path $publishRoot 'coreclr.dll')) -or (Test-Path -LiteralPath (Join-Path $publishRoot 'PresentationCore.dll'))) { throw 'The installer payload contains the .NET runtime; it must be framework-dependent.' }
+} else {
+  $publishRoot = Join-Path $projectRoot "artifacts\WBTunes-$version-win-x64"
+  & dotnet publish $project -c Release -r win-x64 --self-contained true -o $publishRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
+}
 if ((Get-Item -LiteralPath (Join-Path $publishRoot 'WBTunes.exe')).VersionInfo.ProductVersion -ne $version) { throw "The published WBTunes.exe does not report version $version." }
 Set-Content -LiteralPath (Join-Path $publishRoot 'VERSION.txt') -Value $version -NoNewline
 

@@ -1,8 +1,8 @@
 param([string]$Compiler = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", [switch]$Install)
 $ErrorActionPreference = 'Stop'
 if (!(Test-Path -LiteralPath $Compiler)) { throw "Inno Setup compiler not found: $Compiler" }
-# build.ps1 publishes the app, checks its version and prints the publish folder last.
-& (Join-Path $PSScriptRoot 'build.ps1') | ForEach-Object { Write-Host $_; $publishRoot = "$_" }
+# build.ps1 -Installer publishes the framework-dependent payload, checks its version and prints the publish folder last.
+& (Join-Path $PSScriptRoot 'build.ps1') -Installer | ForEach-Object { Write-Host $_; $publishRoot = "$_" }
 if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
 $version = Get-Content -LiteralPath (Join-Path $publishRoot 'VERSION.txt') -Raw
 if ($version -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{2}$') { throw "Unexpected version '$version'." }

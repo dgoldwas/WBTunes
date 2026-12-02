@@ -10,7 +10,7 @@ A music-library manager for Windows. It keeps your songs, playlists, smart playl
 
 ### Which versions of Windows does it run on?
 
-Windows 10 or 11, 64-bit. The installer includes the .NET runtime and FFmpeg, so nothing else needs installing. There is no Mac version.
+Windows 10 or 11, 64-bit. The installer includes FFmpeg, and installs the Microsoft .NET 8 Desktop Runtime, which WBTunes needs, if it isn't on the computer yet (downloading it from Microsoft needs an internet connection). The portable zip needs nothing installed. There is no Mac version.
 
 ### How do I bring my iTunes library across?
 
