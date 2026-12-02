@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF>
-    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><Version>2026.12.02.02</Version><Product>WBTunes</Product><Company>Warm Butter Design</Company><Copyright>Copyright (c) 2026 Warm Butter Design</Copyright><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><Version>2026.12.02.03</Version><Product>WBTunes</Product><Company>Warm Butter Design</Company><Copyright>Copyright (c) 2026 Warm Butter Design</Copyright><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyName>WBTunes</AssemblyName><ApplicationIcon>Assets/WBTunes.ico</ApplicationIcon><ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup><Resource Include="Assets/WBTunes.ico" /><Resource Include="Assets/WBTunes.png" /></ItemGroup>

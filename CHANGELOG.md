@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.12.02.03 — 2026-12-02
+
+- **A cleaner smart playlist editor.** The rules sit in a rounded card, and a nested group is a shaded panel inside it instead of a box drawn in white lines. All/any is a two-way switch, and the boxes in each rule line up in columns, with the value taking the rest of the row and its unit (m:ss, MB, kbps) beside it. **Add rule** and **Add group** sit at the bottom of each group; a rule is removed with ✕ and a group with the trash icon. The limit has its own section, and the note about random picks shows only while a random limit is on. The editor uses the same frameless window as WBTunes' other dialogs. How rules work, and saved smart playlists, are unchanged.
+
 ## 2026.12.02.02 — 2026-12-02
 
 - The AAC VBR quality choices in **Convert…** were labeled backwards: 1 said "Higher quality / larger files" but makes the smallest files. They now read 1 · Smallest files through 5 · Highest quality / largest files. The setting itself, and saved presets, are unchanged.

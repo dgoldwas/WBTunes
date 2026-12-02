@@ -310,10 +310,11 @@ internal static class Program
                 limitBox.IsChecked = true; limitBox.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                 if (smartQuery.SelectionLimit is not { Unit: "items", Value: 25 }) throw new Exception("Limit option did not apply");
                 Console.WriteLine("PASS Smart playlist editor shows relative dates in plain units and edits random limits");
-                var addGroup = Descendants(editor).OfType<Button>().First(x => Equals(x.Content, "+ Group"));
+                var addGroup = Descendants(editor).OfType<Button>().First(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Add group");
                 addGroup.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); editor.UpdateLayout();
                 if (smartQuery.RuleGroup?.Groups.Count != 1) throw new Exception("Nested smart rule group was not added");
-                var addRule = Descendants(editor).OfType<Button>().Last(x => Equals(x.Content, "+ Rule"));
+                // The nested group draws its buttons before the outer group's, which sit at the bottom.
+                var addRule = Descendants(editor).OfType<Button>().First(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Add rule");
                 addRule.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (smartQuery.RuleGroup.Groups[0].Rules.Count != 1) throw new Exception("Nested smart rule was not added");
                 editor.Close();
@@ -325,7 +326,7 @@ internal static class Program
                 if (!viewerTexts.Contains("Shown for reference") || !viewerTexts.Contains("Missing playlist or folder")) throw new Exception("Rule view did not explain itself or flag the missing reference");
                 if (!viewerTexts.Contains("on this computer") || !viewerTexts.Contains("music") || !viewerTexts.Contains("Media kind")) throw new Exception("Rule dropdowns did not show readable labels");
                 var viewerButtons = Descendants(viewer).OfType<Button>().Where(x => x.IsVisible && x.Content is string).Select(x => (string)x.Content).ToArray();
-                if (viewerButtons.Contains("Save") || viewerButtons.Contains("+ Rule") || !viewerButtons.Contains("Close")) throw new Exception("Rule view offered a way to change rules");
+                if (viewerButtons.Contains("Save") || Descendants(viewer).OfType<Button>().Any(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Add rule") || !viewerButtons.Contains("Close")) throw new Exception("Rule view offered a way to change rules");
                 viewer.Close();
                 Console.WriteLine("PASS Built-in and folder rules are visible, flag missing references and cannot be changed");
                 var unitRules = new SmartRuleGroup { Rules =
