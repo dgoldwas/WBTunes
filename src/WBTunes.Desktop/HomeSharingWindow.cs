@@ -164,7 +164,7 @@ internal sealed class HomeSharingWindow : Window
                 MessageBox.Show(this, $"{status.Text}\n\nFailure log: {log}", "Home Sharing");
             }
         }
-        catch (OperationCanceledException) { status.Text = "Copy cancelled; completed tracks remain in the library."; }
+        catch (OperationCanceledException) { status.Text = "Copy canceled; completed tracks remain in the library."; }
         finally { transferring = false; try { Directory.Delete(tempRoot, true); } catch (IOException) { } copy.IsEnabled = true; connect.IsEnabled = true; }
     }
 }

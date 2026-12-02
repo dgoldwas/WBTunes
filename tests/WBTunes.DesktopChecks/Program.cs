@@ -50,6 +50,7 @@ internal static class Program
                     updateDialog.Close();
                 }
                 Console.WriteLine("PASS Update dialogs show release notes and the appropriate download or close actions");
+                CheckHelpWindow(window);
                 var sharedFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes-shares-check-" + Guid.NewGuid().ToString("N"));
                 System.IO.Directory.CreateDirectory(sharedFolder);
                 try
@@ -1161,6 +1162,42 @@ internal static class Program
         if (icons.Count != 4 || icons.Any(icon => icon.Data.Length == 0) || !icons.Any(icon => icon.Size == 120 && icon.MimeType == "image/png"))
             throw new Exception($"The DLNA icons weren't made: {icons.Count}");
         Console.WriteLine("PASS DLNA covers are resized to JPEG within each size, keeping their shape, and the app icon is offered at 48 and 120 px");
+    }
+
+    // Help reads the README and FAQ built into WBTunes: every topic must draw, and the anchors the Help menu and links use must find one.
+    private static void CheckHelpWindow(Window owner)
+    {
+        var assembly = typeof(MainWindow).Assembly;
+        var content = assembly.GetType("WBTunes.Desktop.HelpContent", throwOnError: true)!;
+        var topics = ((System.Collections.IEnumerable)content.GetProperty("Topics")!.GetValue(null)!).Cast<object>().ToArray();
+        string Prop(object topic, string name) => (string)topic.GetType().GetProperty(name)!.GetValue(topic)!;
+        var groups = topics.Select(t => Prop(t, "Group")).Distinct().ToArray();
+        if (topics.Length < 15 || !groups.SequenceEqual(new[] { "Start here", "Questions", "Using WBTunes", "Reference" }))
+            throw new Exception($"Help topics are missing: {topics.Length} in {string.Join(", ", groups)}");
+        if (Prop(topics[0], "Title") != "Get started" || topics.Any(t => Prop(t, "Title") is "Build and checks" or "License"))
+            throw new Exception("Help topics start in the wrong place or include the build notes");
+        var help = (Window)Activator.CreateInstance(assembly.GetType("WBTunes.Desktop.HelpWindow", throwOnError: true)!, owner)!;
+        help.ShowActivated = false; help.Opacity = 0; help.ShowInTaskbar = false; help.Show(); help.UpdateLayout();
+        try
+        {
+            var list = Descendants(help).OfType<ListBox>().Single();
+            var viewer = Descendants(help).OfType<FlowDocumentScrollViewer>().Single();
+            foreach (var topic in topics)
+            {
+                list.SelectedItem = topic;
+                if (viewer.Document is not { } doc || doc.Blocks.Count < 2) throw new Exception($"Help topic '{Prop(topic, "Title")}' drew nothing");
+            }
+            var show = help.GetType().GetMethod("ShowTopic")!;
+            foreach (var anchor in new[] { "faq", "keyboard-shortcuts", "get-started", "dlna-media-server", "how-do-i-update-wbtunes", "floating-search" })
+                if (!(bool)show.Invoke(help, [anchor])!) throw new Exception($"Help has no topic for #{anchor}");
+            var search = Descendants(help).OfType<TextBox>().Single();
+            search.Text = "tailscale funnel";
+            if (list.Items.Count == 0 || list.Items.Count >= topics.Length) throw new Exception($"Help search didn't narrow the topics: {list.Items.Count}");
+            search.Text = "zzzz nothing matches this";
+            if (list.Items.Count != 0) throw new Exception("Help search kept topics that don't match");
+        }
+        finally { help.Close(); }
+        Console.WriteLine($"PASS Help shows {topics.Length} topics from the README and FAQ, finds topics by anchor, and narrows them by search");
     }
 
     private static void CheckUpdateParsing()

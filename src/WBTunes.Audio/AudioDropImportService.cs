@@ -99,7 +99,7 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
         }
         catch (OperationCanceledException)
         {
-            log.WriteLine("Cancelled; completed imports and playlist additions were retained.");
+            log.WriteLine("Canceled; completed imports and playlist additions were retained.");
             return new(imported, existing, added, skippedPlaylist, unsupported, failed, true, logPath);
         }
         catch (Exception ex) { log.WriteLine($"Import stopped: {ex}"); throw; }

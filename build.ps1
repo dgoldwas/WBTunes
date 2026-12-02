@@ -55,6 +55,7 @@ if ($LASTEXITCODE -ne 0) { throw 'FFmpeg build information could not be read' }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination $publishRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'CHANGELOG.md') -Destination $publishRoot
 Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD-PARTY-NOTICES.md') -Destination $publishRoot
+Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $publishRoot 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $publishRoot -Recurse -Force
 if ($Zip) {
   # ZipFile lives in a separate assembly on Windows PowerShell 5.1, which also lacks Path.GetRelativePath.

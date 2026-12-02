@@ -61,9 +61,20 @@ public partial class MainWindow
             else Update_Click(sender, e);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { MessageBox.Show(this, $"WBTunes couldn't check for updates: {ex.Message}", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { MessageBox.Show(this, $"WBTunes couldn't check for updates. {DescribeCheckFailure(ex)}", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally { CheckForUpdatesMenu.IsEnabled = true; }
     }
+
+    /// <summary>Says why GitHub didn't answer in words a user can act on.</summary>
+    static string DescribeCheckFailure(Exception ex) => ex switch
+    {
+        System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests } =>
+            $"GitHub is limiting how often this computer can ask. Try again in an hour, or see the releases at {HelpLinks.Releases}.",
+        System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound } =>
+            $"GitHub didn't find a WBTunes release. See {HelpLinks.Releases}.",
+        System.Net.Http.HttpRequestException or TaskCanceledException => "GitHub couldn't be reached. Check the internet connection and try again.\n\n" + ex.Message,
+        _ => ex.Message,
+    };
 
     async void Update_Click(object sender, RoutedEventArgs e)
     {

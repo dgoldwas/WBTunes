@@ -73,7 +73,7 @@ public sealed class ConsolidationService
         if (cancelled)
         {
             retained = originals.Count;
-            if (retained > 0 && errors.Count < 20) errors.Add("Original files were retained because consolidation was cancelled; run it again to finish cleanup.");
+            if (retained > 0 && errors.Count < 20) errors.Add("Original files were retained because consolidation was canceled; run it again to finish cleanup.");
             return new(copied, already, failed, true, errors, removed, retained);
         }
         var checkedOriginals = 0;
@@ -81,7 +81,7 @@ public sealed class ConsolidationService
         {
             try
             {
-                if (cancellationToken.IsCancellationRequested) { cancelled = true; retained += originals.Count - checkedOriginals; if (errors.Count < 20) errors.Add("Remaining original files were retained because consolidation was cancelled."); break; }
+                if (cancellationToken.IsCancellationRequested) { cancelled = true; retained += originals.Count - checkedOriginals; if (errors.Count < 20) errors.Add("Remaining original files were retained because consolidation was canceled."); break; }
                 if (!File.Exists(source)) continue;
                 if (store.HasTrackAtLocation(source)) { retained++; if (errors.Count < 20) errors.Add($"Original retained because another track uses it: {source}"); continue; }
                 using (var original = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true))
@@ -94,7 +94,7 @@ public sealed class ConsolidationService
                 }
                 File.Delete(source); removed++;
             }
-            catch (OperationCanceledException) { cancelled = true; retained += originals.Count - checkedOriginals; if (errors.Count < 20) errors.Add("Remaining original files were retained because consolidation was cancelled."); break; }
+            catch (OperationCanceledException) { cancelled = true; retained += originals.Count - checkedOriginals; if (errors.Count < 20) errors.Add("Remaining original files were retained because consolidation was canceled."); break; }
             catch (Exception ex) { retained++; if (errors.Count < 20) errors.Add($"Original retained: {source}: {ex.Message}"); }
             finally
             {

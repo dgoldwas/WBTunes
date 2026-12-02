@@ -33,7 +33,7 @@ internal sealed class PreferencesWindow : Window
         Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory; this.dlnaStatus = dlnaStatus;
         Title = "Preferences"; Width = 680; Height = 600; MinWidth = 640; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ResizeMode = ResizeMode.CanResize;
-        libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName;
+        libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? MainWindow.Settings.DefaultLibraryName : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;
         floatingSearch.IsChecked = settings.FloatingSearch;
         void ShowScrollRows() => scrollRowsLabel.Text = $"{(int)scrollRows.Value} {((int)scrollRows.Value == 1 ? "row" : "rows")} per notch";
@@ -57,7 +57,7 @@ internal sealed class PreferencesWindow : Window
         {
             if (manageImports.IsChecked == true && string.IsNullOrWhiteSpace(mediaRoot.Text)) { MessageBox.Show(this, "Choose a managed music folder before enabling organized imports.", "Preferences"); return; }
             settings.DarkMode = darkTheme; settings.Tint = tintName; settings.TintSelection = tintSelection.IsChecked == true;
-            settings.LibraryName = string.IsNullOrWhiteSpace(libraryName.Text) ? "Dan's Library" : libraryName.Text.Trim();
+            settings.LibraryName = string.IsNullOrWhiteSpace(libraryName.Text) ? MainWindow.Settings.DefaultLibraryName : libraryName.Text.Trim();
             settings.UseAlbumArtists = useAlbumArtists.IsChecked == true;
             settings.FloatingSearch = floatingSearch.IsChecked == true;
             settings.ScrollRows = (int)scrollRows.Value;
@@ -147,11 +147,11 @@ internal sealed class PreferencesWindow : Window
             swatches.Add((tint, ring)); swatchRow.Children.Add(pick);
         }
         swatchRow.Children.Add(tintLabel);
-        Row(1, "Tint colour", swatchRow);
+        Row(1, "Tint color", swatchRow);
         tintSelection.Checked += (_, _) => Preview(); tintSelection.Unchecked += (_, _) => Preview();
         var selectionRow = new StackPanel { Orientation = Orientation.Horizontal };
         selectionRow.Children.Add(tintSelection);
-        selectionRow.Children.Add(new TextBlock { Text = "Off uses a neutral grey highlight", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Tag = MutedText });
+        selectionRow.Children.Add(new TextBlock { Text = "Off uses a neutral gray highlight", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Tag = MutedText });
         Row(2, "", selectionRow);
         page.Children.Add(grid);
         page.Children.Add(AppearancePreview());

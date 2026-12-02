@@ -204,7 +204,7 @@ public partial class MainWindow : Window
         SetSidebarCollapsed(settings.SidebarCollapsed, save: false);
         JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
         SearchShortcutHint.Tag = settings.FloatingSearch ? "On" : "Off";
-        LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName);
+        LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? Settings.DefaultLibraryName : settings.LibraryName);
         ViewTitle.Text = settings.LibraryName; MarkCurrentLibrary();
         // The informational version keeps the zero-padded YYYY.MM.DD.## form; Assembly.Version would show 2026.11.3.1.
         VersionLabel.Text = $"WBTunes {System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)?.InformationalVersion}";
@@ -1148,7 +1148,7 @@ public partial class MainWindow : Window
             await action();
             Status.Text = string.IsNullOrEmpty(xmlError) ? "Ready" : xmlError;
         }
-        catch (OperationCanceledException) { Status.Text = "Cancelled"; }
+        catch (OperationCanceledException) { Status.Text = "Canceled"; }
         catch (Exception e) { Report(e); }
         finally { busy = false; jobSerial++; jobTimer.Stop(); jobElapsed.Stop(); phaseElapsed.Stop(); jobCancellation.Dispose(); jobCancellation = null; JobProgressPanel.Visibility = Visibility.Collapsed; if (!closing) { await ReloadPlaylistsAsync(); await RefreshAsync(); } }
     }
@@ -1179,8 +1179,8 @@ public partial class MainWindow : Window
     void CancelJob_Click(object sender, RoutedEventArgs e)
     {
         jobCancellation?.Cancel(); CancelJob.IsEnabled = false;
-        JobProgressTitle.Text = "Cancelling…";
-        Status.Text = "Cancelling… completed files are retained.";
+        JobProgressTitle.Text = "Canceling…";
+        Status.Text = "Canceling… completed files are retained.";
     }
     void Report(Exception e)
     {
@@ -1323,7 +1323,7 @@ public partial class MainWindow : Window
                 if (pendingTracks.Count > 0) { await Task.Run(() => CommitImportedTracks(pendingTracks)); added += pendingTracks.Count; }
             }
         }
-        catch (OperationCanceledException) { ShowNotice($"Folder import cancelled; completed work was retained. {added:N0} added, {duplicates:N0} duplicates skipped, {failureCount:N0} failed.", failureCount > 0); throw; }
+        catch (OperationCanceledException) { ShowNotice($"Folder import canceled; completed work was retained. {added:N0} added, {duplicates:N0} duplicates skipped, {failureCount:N0} failed.", failureCount > 0); throw; }
         var detail = failureCount == 0 ? "" : "\n\nFirst errors:\n" + string.Join("\n", failures);
         ShowNotice($"Folder import finished: {scanned:N0} scanned, {added:N0} added, {duplicates:N0} already in the library, {failureCount:N0} failed.{detail}", failureCount > 0);
     }
@@ -2170,7 +2170,7 @@ public partial class MainWindow : Window
             var operation = jobSerial; var token = JobToken;
             var progress = new Progress<AudioDropProgress>(p => { if (operation == jobSerial && !token.IsCancellationRequested) SetJobProgress(p.Phase, p.Message, p.Completed, p.Total); });
             var result = await Task.Run(() => service.ImportAsync(paths, targetPlaylist, progress, token));
-            var heading = result.Cancelled ? "Import cancelled; completed work was retained." : "Import finished.";
+            var heading = result.Cancelled ? "Import canceled; completed work was retained." : "Import finished.";
             var playlist = targetPlaylist.HasValue ? $"\n{result.AddedToPlaylist:N0} tracks added to the playlist" : "";
             var skipped = result.SkippedPlaylist > 0 ? $" {result.SkippedPlaylist:N0} already on the playlist were not copied." : "";
             var issues = result.Failed > 0 || result.Unsupported > 0 ? $"\n\nDetails: {result.LogPath}" : "";
@@ -2526,7 +2526,7 @@ public partial class MainWindow : Window
                 }
             }
             try { await Task.WhenAll(selection.Select((track, index) => ConvertOneAsync(track, index))); }
-            catch (OperationCanceledException) { ShowNotice($"Conversion cancelled. Originals and completed files are retained. {converted:N0} converted and added; {failedCount:N0} failed.", failedCount > 0); throw; }
+            catch (OperationCanceledException) { ShowNotice($"Conversion canceled. Originals and completed files are retained. {converted:N0} converted and added; {failedCount:N0} failed.", failedCount > 0); throw; }
             var details = failed.Count == 0 ? "" : " First errors: " + string.Join("; ", failed);
             ShowNotice($"Conversion finished. Originals are retained. {converted:N0} converted and added to WBTunes; {failedCount:N0} failed{(failedCount > failed.Count ? " (showing the first 10 errors)" : "")}.{details}", failedCount > 0);
         });
@@ -2587,7 +2587,7 @@ public partial class MainWindow : Window
             var result = await service.ApplyAsync(plan, cancellationToken: JobToken, itemProgress: progress);
             var issues = plan.Missing.Select(x => "Missing: " + x).Concat(result.Errors).Take(10).ToArray();
             var details = issues.Length == 0 ? "" : "\n\nFirst problems:\n" + string.Join("\n", issues);
-            ShowNotice($"{(result.Cancelled ? "Consolidation cancelled" : "Consolidation finished")}. {result.Copied:N0} moved and updated, {result.RemovedOriginals:N0} verified old files removed, {result.RetainedOriginals:N0} old files retained, {result.AlreadyOrganized:N0} already organized, {plan.Missing.Count:N0} missing/inaccessible, {result.Failed:N0} failed.{details}", result.Failed > 0 || result.RetainedOriginals > 0 || plan.Missing.Count > 0);
+            ShowNotice($"{(result.Cancelled ? "Consolidation canceled" : "Consolidation finished")}. {result.Copied:N0} moved and updated, {result.RemovedOriginals:N0} verified old files removed, {result.RetainedOriginals:N0} old files retained, {result.AlreadyOrganized:N0} already organized, {plan.Missing.Count:N0} missing/inaccessible, {result.Failed:N0} failed.{details}", result.Failed > 0 || result.RetainedOriginals > 0 || plan.Missing.Count > 0);
         });
     }
     /// <summary>Artwork Cleanup: reads every song's cover (reusing what earlier checks read from unchanged files), lists albums whose cover is larger
@@ -2616,7 +2616,7 @@ public partial class MainWindow : Window
             var result = await service.OptimizeAsync(chosen, dialog.KeepBackup ? backupFolder : null, (path, change) => player.ReleaseSourceWhile(path, () => { change(); return null; }), optimized, JobToken);
             visualLibrary?.InvalidateArtwork(chosen.SelectMany(c => c.Tracks.Select(t => t.Location))); albumArt.Clear();
             var problems = result.Errors.Count == 0 ? "" : $" {result.Errors.Count:N0} problems: {string.Join("; ", result.Errors.Take(5))}";
-            ShowNotice($"{(result.Cancelled ? "Artwork cleanup cancelled" : "Artwork cleanup finished")}. Optimized {result.Covers:N0} covers in {result.Files:N0} songs, saving {FormatBytes(result.BytesSaved)}.{problems}", result.Errors.Count > 0);
+            ShowNotice($"{(result.Cancelled ? "Artwork cleanup canceled" : "Artwork cleanup finished")}. Optimized {result.Covers:N0} covers in {result.Files:N0} songs, saving {FormatBytes(result.BytesSaved)}.{problems}", result.Errors.Count > 0);
         });
     }
     void DarkMode_Click(object sender, RoutedEventArgs e)
@@ -3427,6 +3427,12 @@ public partial class MainWindow : Window
             if (e.Key == Key.Escape) { e.Handled = true; jump!.Close(); }
             return;
         }
+        if (e.Key == Key.F1 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            ShowHelp();
+            return;
+        }
         if (e.Key == Key.F11)
         {
             e.Handled = true;
@@ -3633,7 +3639,9 @@ public partial class MainWindow : Window
     internal static string FormatBytes(long bytes) { string[] units = { "B", "KB", "MB", "GB", "TB", "PB" }; double size = Math.Max(0, bytes); var unit = 0; while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; } return $"{size:N1} {units[unit]}"; }
     public class Settings
     {
-        public string LibraryName { get; set; } = "Dan's Library";
+        /// <summary>Named after the Windows user, as iTunes names a new library.</summary>
+        public static string DefaultLibraryName => $"{(string.IsNullOrWhiteSpace(Environment.UserName) ? "My" : Environment.UserName + "'s")} Library";
+        public string LibraryName { get; set; } = DefaultLibraryName;
         public string MediaRoot { get; set; } = ""; public bool ManageImports { get; set; } = true;
         public bool UseAlbumArtists
         {

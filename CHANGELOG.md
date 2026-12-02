@@ -1,12 +1,21 @@
 # Update log
 
+## 2026.12.01.01 — 2026-12-01
+
+- **Help inside WBTunes.** **Help → WBTunes Help** (**F1**) opens the guide and a new list of frequently asked questions, by topic, with a search box that finds and marks every mention. It's built into WBTunes, so it works without the internet, and says the same as the GitHub page. **Help → Frequently asked questions** and **Keyboard shortcuts** open it at those topics.
+- **A Help menu.** Besides Help, it has **Report a problem…**, which opens a new GitHub issue with your WBTunes and Windows versions filled in, **What's new**, **WBTunes on GitHub**, the **Warm Butter Design website** and **About WBTunes**. **Check for Updates…** has moved here from the Edit menu.
+- **FAQ** ([docs/FAQ.md](docs/FAQ.md)), a getting-started section and a table of keyboard shortcuts in the README.
+- **MIT License.** WBTunes is open source under the [MIT License](LICENSE), made by [Warm Butter Design](https://warmbutter.com); the license is installed beside the program as `LICENSE.txt`, and the installer names Warm Butter Design as the publisher.
+- A new library is named after your Windows account, such as "Sam's Library". It was always "Dan's Library". A name you have already chosen is kept.
+- **Checking for updates needs no GitHub sign-in.** WBTunes' releases are public now. A GitHub token or CLI sign-in is still used when there is one, and dropped if GitHub turns it down. When a check fails, the message says whether GitHub couldn't be reached or is limiting how often it can be asked.
+
 ## 2026.11.27.01 — 2026-11-27
 
-- New app icon in the Warm Butter style shared with QuickResize and FrameGrabber: a gold record sleeve with a vinyl record, in front of two grey sleeves on a dark tile. It appears on the window, the taskbar, the installer and to DLNA players.
+- New app icon in the Warm Butter style shared with QuickResize and FrameGrabber: a gold record sleeve with a vinyl record, in front of two gray sleeves on a dark tile. It appears on the window, the taskbar, the installer and to DLNA players.
 
 ## 2026.11.26.01 — 2026-11-26
 
-- **Artwork Cleanup.** **File → Artwork Cleanup…** finds songs whose embedded album cover is larger than needed, over 1,400 pixels or 600 KB, and lists them by album with the space each would save. Optimizing rewrites the chosen covers as JPEGs of at most 1,200 pixels in every song of the album, and the files really do get smaller: the space the old cover took is given back rather than left as padding. Each file is changed through a copy that is checked before it replaces the original, the audio is untouched, other pictures are kept, and a copy of each original cover is kept in `Music/WBTunes/Artwork Backup`. The first check reads every song's cover, which on a library of 300,000 songs takes roughly two hours; it can be cancelled and picks up where it stopped, and later checks open only new or changed files.
+- **Artwork Cleanup.** **File → Artwork Cleanup…** finds songs whose embedded album cover is larger than needed, over 1,400 pixels or 600 KB, and lists them by album with the space each would save. Optimizing rewrites the chosen covers as JPEGs of at most 1,200 pixels in every song of the album, and the files really do get smaller: the space the old cover took is given back rather than left as padding. Each file is changed through a copy that is checked before it replaces the original, the audio is untouched, other pictures are kept, and a copy of each original cover is kept in `Music/WBTunes/Artwork Backup`. The first check reads every song's cover, which on a library of 300,000 songs takes roughly two hours; it can be canceled and picks up where it stopped, and later checks open only new or changed files.
 - Changing an M4A song's artwork in **Get Info** now replaces its cover. It used to add the new picture after the old one, so the old cover was still shown and the file grew with every change. Artwork Cleanup optimizes the cover that is shown in such files.
 
 ## 2026.11.25.07 — 2026-11-25
@@ -92,18 +101,18 @@
 
 - The player takes three quarters of its row and search the last quarter.
 - A small button in the sidebar's top-right corner, beside Library, hides the sidebar; while it's hidden, a button at the start of the player row brings it back. View › Show sidebar still works too.
-- The column browser fills its width again after the window or sidebar changes size. It had been left narrower and centred.
+- The column browser fills its width again after the window or sidebar changes size. It had been left narrower and centered.
 
 ## 2026.11.15.05 — 2026-11-15
 
 - A new look, Glass. The window draws its own title bar with File, Edit and View in it, and on Windows 11 the Mica backdrop shows behind the title bar, player and sidebar. Songs and albums sit on one solid card, so lists keep sharp text and scroll as quickly as before. The sidebar runs the full height of the window.
 - The player sits above the song list: previous, play and next, then a capsule with the cover, times, the title over its artist and album, shuffle, repeat and Now Playing, with a thin seek line along its bottom, then volume. Together they take two thirds of the row and search the other third; search shows Ctrl K when floating search is on. In a narrow window the times go and volume and search fold down to their icons. Right-click Play for Stop.
-- Choose a tint colour in Preferences › Appearance: Butter, Graphite, Sky, Mint, Rose, Violet or Coral. It colours Play, the progress line, the playing song and focus rings, and with Tint selected songs on, the selection too. The theme (light or dark) is there as well, and both preview as you choose.
+- Choose a tint color in Preferences › Appearance: Butter, Graphite, Sky, Mint, Rose, Violet or Coral. It colors Play, the progress line, the playing song and focus rings, and with Tint selected songs on, the selection too. The theme (light or dark) is there as well, and both preview as you choose.
 - The view's header names it, says what a playlist holds, and shows each filter in force (the search and every column browser choice) as a chip you can clear with its ×. Play, Shuffle and Edit details sit beside it. Shuffle plays everything in the list in random order.
 - Song lists drop the stripes and gridlines; hover and selection carry the rows. A run of selected songs reads as one rounded shape, the playing song gets a speaker in front of its title, and the footer sums up a selection of more than one song.
 - The column browser is one quiet block with hairlines between its columns. Its options moved to the … menu, and its own button sits beside Choose columns.
 - Menus, tooltips and dropdowns are rounded and opaque; destructive commands such as Remove from library… are red.
-- Alerts and questions are cards in the app's own style instead of the grey Windows box. Removing songs asks Cancel, Keep files or Move to Recycle Bin.
+- Alerts and questions are cards in the app's own style instead of the gray Windows box. Removing songs asks Cancel, Keep files or Move to Recycle Bin.
 - Status messages and finished-job reports appear as toasts at the bottom right; jobs show their progress and Cancel in a toast too.
 - The Albums grid has flat cards with rounded covers, and its Sort and Show choices sit in the header beside a List / Grid switch.
 - Now Playing follows the light or dark theme, takes its tint from the cover at a lightness that stays readable, and shows the queue in a panel with where you are in it. Its backdrop no longer drifts, so the window stops redrawing while the stage is open.
@@ -231,7 +240,7 @@
 
 ## 2026.11.06.04 — 2026-11-06
 
-- Fixed an error about a frozen colour ("Cannot animate the 'Color' property") that could appear in Now Playing when a cover arrived while the song list was already showing, such as on first opening it or after a song with no cover.
+- Fixed an error about a frozen color ("Cannot animate the 'Color' property") that could appear in Now Playing when a cover arrived while the song list was already showing, such as on first opening it or after a song with no cover.
 
 ## 2026.11.06.03 — 2026-11-06
 
@@ -248,14 +257,14 @@
 - New floating search. Start typing in any view, or press Ctrl+K, and results appear over the app as you type: artists, albums, songs and playlists, with the strongest match first.
 - Enter plays the highlighted result: a song plays on through its album, an album plays from the top, and an artist shuffles. Ctrl+Enter shows it in the song list instead, and Esc closes.
 - It searches the whole library in memory and shows how long each search took. Accents are optional, and words can span fields, so "beatles abbey" finds the album.
-- The highlighted result's cover colours the panel, and your recent picks appear when it opens.
+- The highlighted result's cover colors the panel, and your recent picks appear when it opens.
 - Turn it off in **Edit > Preferences > General > Use floating search**. Off means no shortcut, no menu entry and no search index in memory.
 - Typing while a song is selected in the list now opens floating search rather than editing the song. Use F2 or click the selected song again to edit. With floating search off, typing works as before.
 
 ## 2026.11.05.02 — 2026-11-05
 
 - New Now Playing view: a full-window stage for the song you're listening to. Open it by clicking the cover in the player, the expand button beside it, **View > Now Playing**, or F11. Esc takes you back and the music keeps playing.
-- The stage takes its colour from the cover: a soft backdrop that follows each song, with an accent picked to stay readable. The rest of WBTunes stays monochrome.
+- The stage takes its color from the cover: a soft backdrop that follows each song, with an accent picked to stay readable. The rest of WBTunes stays monochrome.
 - The seek bar on the stage is the song's real waveform, so you can see the quiet parts and the loud parts before you jump to them. Hover for the time; the arrow keys seek 5 seconds.
 - Up Next shows the songs coming in the queue. Click one to play it.
 
@@ -263,7 +272,7 @@
 
 - Renaming an album, or changing a track or disc number, now moves the audio file in your managed folder automatically.
 - Organize files now moves audio that's already inside the chosen folder instead of leaving the original behind. Audio from elsewhere is still copied, and the preview says which will happen.
-- Cancelling Organize files or moving files part way no longer leaves copies that aren't in the library.
+- Canceling Organize files or moving files part way no longer leaves copies that aren't in the library.
 - Fix copying from a shared library wrongly reporting songs as already in your library when the other computer had reused their internal IDs for different songs.
 - Saving settings retries when the settings file is briefly busy.
 
@@ -320,7 +329,7 @@
 
 - Refreshed interface: roomier playlist sidebar with icons and folder chevrons, a cleaner player bar with search placeholder and field picker, one toolbar with a More menu, and a single status bar.
 - Edit artwork directly on the Song Info Artwork tab (choose, drop or remove); shared artwork shows when editing several songs from one album.
-- Monochrome colour palette with alternating rows and dark title bars in dark mode; browser lists no longer turn white while closing.
+- Monochrome color palette with alternating rows and dark title bars in dark mode; browser lists no longer turn white while closing.
 - Faster browsing on large libraries: views, totals and browser lists refresh in parallel and use new indexes.
 - The library XML export no longer blocks edits or play counts while it runs, and waits for a quiet moment before publishing.
 

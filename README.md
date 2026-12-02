@@ -1,8 +1,34 @@
-# WBTunes
+<p align="center">
+  <img src="src/WBTunes.Desktop/Assets/WBTunes.png" width="96" alt="WBTunes icon">
+</p>
+
+<h1 align="center">WBTunes</h1>
+
+<p align="center">
+  <strong>Your iTunes library, on Windows, without iTunes.</strong><br>
+  A music-library manager that imports your iTunes library and keeps playing, organizing and syncing it.
+</p>
+
+<p align="center">
+  <a href="https://github.com/dgoldwas/WBTunes/releases/latest"><strong>⬇ Download for Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/FAQ.md">FAQ</a>
+  &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">What's new</a>
+  &nbsp;·&nbsp;
+  <a href="https://warmbutter.com">Warm Butter Design</a>
+</p>
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes. This is a working implementation, not yet an iTunes feature-parity release; see [Limits](#limits).
 
 Release history is in [CHANGELOG.md](CHANGELOG.md). Version numbers are `YYYY.MM.DD.##`, set only in `src/WBTunes.Desktop/WBTunes.Desktop.csproj`.
+
+## Get started
+
+1. Download `WBTunes-<version>-Setup.exe` from the [latest release](https://github.com/dgoldwas/WBTunes/releases/latest) and run it. Windows 10 or 11, 64-bit.
+2. Bring in your music. To move from iTunes, choose **File → Import external iTunes/WBTunes XML…** and pick the library XML iTunes exported; your songs, playlists, ratings and play counts come across, and the files stay where they are. Otherwise drag audio files or folders onto the window.
+3. Select a song and press **Enter** to play it. Start typing anywhere to search the whole library.
+4. Press **F1** for help, or see the [FAQ](docs/FAQ.md).
 
 ## Install and run
 
@@ -27,8 +53,8 @@ The left sidebar holds the library, shared libraries (Home Sharing), **Recently 
 ### Songs
 
 - **Column browser.** Browse by genre, artist or album artist, album, composer, grouping, year, rating, play count, and media kind. Choose which fields appear; each "All" row reports the number of nonblank values. *Use album artists* groups by Album Artist falling back to Track Artist; *Group compilations* collects compilation tracks under one Compilations entry. Select several values within a field (OR) and combine fields (AND). Drag the dividers to resize fields and the bottom edge to resize the browser; sizes persist. Show or hide it with **View → Column browser** (hidden by default in Albums, shown in Songs). Selections, such as several albums, can be dragged onto a playlist or the library.
-- **Search** matches every word in any order, ignores accents, combines with filters, and has a field selector (title, artist, album, genre, composer, comments, location, and more). Eligible searches use a maintained SQLite trigram index, falling back to the original matching rules for short, Unicode, punctuation-sensitive, and other unsupported searches; browser facets are cached until the database changes and searches superseded by typing are cancelled.
-- **Song list.** Click a heading to sort and again to reverse (arrows show the sort); Shift-click adds sort columns. Drag headings to reorder; right-click a heading to show or hide columns, set a column width, or auto-size one or all columns. Drag a column boundary to resize it, or double-click it to fit. Track and disc columns can read `3 of 28` and `2 of 3`. Date Added and last-played times show in local time. Kind uses iTunes' wording for every format. Rows alternate in colour, and the playing song is bold.
+- **Search** matches every word in any order, ignores accents, combines with filters, and has a field selector (title, artist, album, genre, composer, comments, location, and more). Eligible searches use a maintained SQLite trigram index, falling back to the original matching rules for short, Unicode, punctuation-sensitive, and other unsupported searches; browser facets are cached until the database changes and searches superseded by typing are canceled.
+- **Song list.** Click a heading to sort and again to reverse (arrows show the sort); Shift-click adds sort columns. Drag headings to reorder; right-click a heading to show or hide columns, set a column width, or auto-size one or all columns. Drag a column boundary to resize it, or double-click it to fit. Track and disc columns can read `3 of 28` and `2 of 3`. Date Added and last-played times show in local time. Kind uses iTunes' wording for every format. Rows alternate in color, and the playing song is bold.
 - **Paging and grouping.** The table loads 500 songs at a time. *Group by* headings show counts across the full filtered result and can be collapsed; grouping applies to the loaded page.
 - **Album blocks.** When sorted by album or album artist with Group by None, each album is a block: a heading with album, artist, year, song count and length, and its cover beside its songs. Hover over a cover for Play and Shuffle (the album's songs as listed, in disc and track order); click it to select them. Heading totals cover the whole filtered album even when a page splits it, and the heading repeats on the next page. Sorting by album separates same-named albums by album artist; sorting by album artist orders each artist's albums by name. Turn blocks off with **View → Album artwork in song list**. Shared libraries keep the plain list.
 - **Editing.** Press F2, or click the selected song again, to edit Title, Artist, or Composer in the list. Enter saves and moves to the same field on the next song. **Get Info / Edit details** (Ctrl+I) writes common tags to the selected files and the catalog; batch edits apply changed fields only, "Part of a compilation" is a checkbox that supports mixed selections, and pulldowns suggest existing values that start with what you type once you have typed two letters. Song Info stays open and has previous/next buttons that save and step through the list. Play count, skip count, rating, and playback dates stay WBTunes catalog values. Compilation flags are written to supported ID3, MP4, and Vorbis tags; tag support depends on the container and file permissions.
@@ -37,7 +63,7 @@ The left sidebar holds the library, shared libraries (Home Sharing), **Recently 
 
 ### Albums and Recently Added
 
-Albums and Recently Added show covers, follow the Light or Dark theme, and honour the active search and browser filters. Albums are grouped as in Songs and can be sorted by album/artist, album title, track count, or year; you can browse by artist. The footer pages through albums 60 at a time. They remember their view, artist, page, and sort. An album page shows artwork (or a placeholder) and its songs in disc and track order, with **Play album** and **Shuffle album**; double-click a song to play it, and select several with Ctrl or Shift.
+Albums and Recently Added show covers, follow the Light or Dark theme, and honor the active search and browser filters. Albums are grouped as in Songs and can be sorted by album/artist, album title, track count, or year; you can browse by artist. The footer pages through albums 60 at a time. They remember their view, artist, page, and sort. An album page shows artwork (or a placeholder) and its songs in disc and track order, with **Play album** and **Shuffle album**; double-click a song to play it, and select several with Ctrl or Shift.
 
 **Recently Added** lists albums newest first, dated by the earliest Date Added among their songs, under headings: This Week, This Month, Last 3 Months, Last 6 Months, Last Year, then each earlier year. The **Show** menu beside Sort limits it to albums added this month, in the last 3 or 6 months, or in the last year.
 
@@ -49,7 +75,7 @@ Picks from the music in the local library, based on what you've played and when 
 
 ### Floating search
 
-Start typing in any view, or press Ctrl+K, to open floating search: artists, albums, songs, and playlists appear as you type from an in-memory index of the whole library, with the strongest match first, the time each search took, and your recent picks when it opens. Accents are optional, and words can span fields (`beatles abbey` finds the album). The highlighted result's cover colours the panel. Enter or a click shows the result in the song list (a song opens in its album, in track order, with the song selected; an album shows exactly that album; a playlist opens). Ctrl+Enter or Ctrl+click plays it (an artist shuffles). Esc closes. A section with more results ends in a "Show all" row that lists up to 100. Typing still goes to a focused text box, pulldown, or filter list. Turn it off in **Edit → Preferences → General → Use floating search**, which also removes the shortcut and releases the index's memory.
+Start typing in any view, or press Ctrl+K, to open floating search: artists, albums, songs, and playlists appear as you type from an in-memory index of the whole library, with the strongest match first, the time each search took, and your recent picks when it opens. Accents are optional, and words can span fields (`beatles abbey` finds the album). The highlighted result's cover colors the panel. Enter or a click shows the result in the song list (a song opens in its album, in track order, with the song selected; an album shows exactly that album; a playlist opens). Ctrl+Enter or Ctrl+click plays it (an artist shuffles). Esc closes. A section with more results ends in a "Show all" row that lists up to 100. Typing still goes to a focused text box, pulldown, or filter list. Turn it off in **Edit → Preferences → General → Use floating search**, which also removes the shortcut and releases the index's memory.
 
 ### Audiobooks and Voice Memos
 
@@ -59,7 +85,7 @@ Audiobooks and voice memos get their own sidebar sections, shown when the librar
 
 Select a song and press Enter or Play. Controls: seek (drag the handle or click the bar), volume, mute (the speaker button, without changing the slider), previous/next, shuffle without immediate repeats, and repeat track. The player bar shows the current cover. The play-count policy is below.
 
-**Now Playing stage.** Click the cover in the player, the expand button beside it, **View → Now Playing**, or press F11 for a full-window stage: full-size cover, a backdrop and readable accent taken from the cover, the song's waveform as the seek bar (hover for the time), and the whole sequence being played, including songs already heard, with the current song marked and centred. Each song shows its place on its album in small text (`5 of 34`, `Disc 2, Track 5 of 20`). Click any song to play it. Space plays or pauses, the left and right arrows seek 5 seconds, and Esc returns to the library while the music continues. Waveforms are decoded with FFmpeg when a song first appears and kept in memory for the last 12 songs; if a file can't be decoded the bar is flat and still seeks.
+**Now Playing stage.** Click the cover in the player, the expand button beside it, **View → Now Playing**, or press F11 for a full-window stage: full-size cover, a backdrop and readable accent taken from the cover, the song's waveform as the seek bar (hover for the time), and the whole sequence being played, including songs already heard, with the current song marked and centered. Each song shows its place on its album in small text (`5 of 34`, `Disc 2, Track 5 of 20`). Click any song to play it. Space plays or pauses, the left and right arrows seek 5 seconds, and Esc returns to the library while the music continues. Waveforms are decoded with FFmpeg when a song first appears and kept in memory for the last 12 songs; if a file can't be decoded the bar is flat and still seeks.
 
 **Play counts.** A count increments when a track plays to its natural end, including after scrubbing to the end and letting it finish. Next, Stop, and starting another track don't count. Stable playback identities stop delayed completion events from incrementing a newly selected track. Right-click songs and choose **Increase play count…** or **Reduce play count…** to adjust totals by hand (reductions stop at zero). This is an explicit WBTunes policy; Apple's internal threshold was not established. Converted versions start with zero plays.
 
@@ -81,7 +107,7 @@ Select a song and press Enter or Play. Controls: seek (drag the handle or click 
 - **Convert.** Select songs and choose **Convert…** to create and import MP3, AAC, FLAC, ALAC, WAV, or AIFF. Choose format, rate control, sample rate, channels, and lossless bit depth; save named settings with **Save preset**. Defaults are MP3 320 kb/s, AAC 256 kb/s, and 24-bit WAV/AIFF. The built-in AAC/M4A 192 kbps (VBR) preset uses FFmpeg's native AAC encoder in average-bitrate mode (`-aac_rc abr`); with an older overriding FFmpeg build WBTunes reports an error rather than silently writing CBR. Originals are retained, tags the container supports are copied, and the catalog metadata is preserved on the new track. Protected DRM files can't be converted. Converted audio is always organized in the managed folder, even when copying imports is off, and temporary staging files are removed.
 - **Organize files** previews `Album Artist/Album/[disc-]track Title.ext` destinations and verifies each new file before updating locations. Files inside the chosen folder are moved; files from elsewhere are copied and the originals kept. Editing an artist, album artist, album, title, track number, disc number, or compilation setting renames or moves managed files automatically (compilations stay under Various Artists; names are made safe for length and special characters). *Preferences* can enable organized copies for future imports. XML imports keep their source paths.
 - **File → Consolidate Library** moves the whole catalog (independent of selection and filters) into the managed folder, organized by album artist, album, and track. Each copy is verified and the library updated before the old file is removed; historical source locations, other copies, changed files, and files referenced by another entry are kept and reported. Missing files are skipped.
-- **File → Artwork Cleanup** finds album covers larger than any screen needs (over 1,400 pixels or 600 KB) and makes them smaller. It reads the cover of every song, so the first check of a large library takes a while; it can be cancelled and picks up where it stopped, and later checks open only new or changed files. Covers are grouped by album, and each is tried once so the list shows the real space saved. The chosen covers are rewritten as JPEGs of at most 1,200 pixels in every song of the album. Each file is changed through a checked copy, and only if it still holds the cover that was checked; other pictures in the files are kept, and a copy of each original cover is kept in `Music/WBTunes/Artwork Backup` unless you untick it. Covers with see-through areas, CMYK covers, GIFs and WebP images are left alone.
+- **File → Artwork Cleanup** finds album covers larger than any screen needs (over 1,400 pixels or 600 KB) and makes them smaller. It reads the cover of every song, so the first check of a large library takes a while; it can be canceled and picks up where it stopped, and later checks open only new or changed files. Covers are grouped by album, and each is tried once so the list shows the real space saved. The chosen covers are rewritten as JPEGs of at most 1,200 pixels in every song of the album. Each file is changed through a checked copy, and only if it still holds the cover that was checked; other pictures in the files are kept, and a copy of each original cover is kept in `Music/WBTunes/Artwork Backup` unless you untick it. Covers with see-through areas, CMYK covers, GIFs and WebP images are left alone.
 - **Remove from library…** removes songs and their playlist occurrences; you can keep the audio files or delete the current ones after a warning (Recycle Bin for local files where available, permanent for network files). Historical paths and files used by other tracks aren't deleted. **Show audio file in Explorer** is in the song context menu.
 - **Preferences** (Ctrl+,) has General (library name, floating search), Playback (device, volume), Files (managed/import and conversion folders, organize-on-import), and Advanced (database backup, data folder, old-data cleanup).
 
@@ -119,7 +145,32 @@ DLNA has no passwords, so anyone on your home network can browse and play the li
 
 ## Updates
 
-WBTunes checks GitHub for a newer release shortly after it opens and every six hours. When there is one, **Update Available** appears at the bottom of the sidebar. **Edit → Check for Updates…** checks immediately and opens a dialog with the version, installer size, and a **Release notes** button; if you're current it says so. **Download and install** downloads in the background while you keep working, verifies the installer's SHA-256 against the release, then asks before closing WBTunes (saving the library as usual), runs the installer silently after a UAC prompt, and reopens WBTunes. If an install fails, WBTunes says so the next time it opens and keeps offering the update. Because the repository is private, the check needs a GitHub token: `WBTUNES_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` if set, otherwise the GitHub CLI's sign-in (`gh auth token`). Without one, no update is shown.
+WBTunes checks GitHub for a newer release shortly after it opens and every six hours. When there is one, **Update Available** appears at the bottom of the sidebar. **Help → Check for Updates…** checks immediately and opens a dialog with the version, installer size, and a **Release notes** button; if you're current it says so. **Download and install** downloads in the background while you keep working, verifies the installer's SHA-256 against the release, then asks before closing WBTunes (saving the library as usual), runs the installer silently after a UAC prompt, and reopens WBTunes. If an install fails, WBTunes says so the next time it opens and keeps offering the update. The releases are public, so no sign-in is needed. If `WBTUNES_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` is set, or the GitHub CLI is signed in (`gh auth login`), WBTunes sends that sign-in along, which lets it check more often per hour; one GitHub turns down is dropped and the check made without it.
+
+## Keyboard shortcuts
+
+| Shortcut | Does |
+|---|---|
+| Enter | Play the selected song |
+| Space | Play or pause |
+| Ctrl+K, or start typing | Floating search |
+| Ctrl+Enter | In floating search, play the highlighted result |
+| F11 | Now Playing; Esc goes back |
+| Left, Right | In Now Playing, seek 5 seconds |
+| Ctrl+I | Get Info |
+| Ctrl+H | Find and Replace |
+| F2 | Edit the title, artist or composer in the list; in the sidebar, rename a playlist |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste songs between playlists |
+| Delete | Remove from the playlist, or from the library |
+| Ctrl+Shift+S | Share… |
+| Ctrl+, | Preferences |
+| F1 | WBTunes Help |
+
+## Questions and help
+
+The [FAQ](docs/FAQ.md) answers the questions people ask most. Inside WBTunes, **Help → WBTunes Help** (**F1**) shows the FAQ and this guide, searchable and without needing the internet.
+
+Found a bug, or missing something? **Help → Report a problem…** opens a new [issue](https://github.com/dgoldwas/WBTunes/issues) with your WBTunes and Windows versions filled in.
 
 ## Limits
 
@@ -142,3 +193,7 @@ dotnet run --project src/WBTunes.Audio/Checks/WBTunes.Audio.Checks.csproj -c Rel
 `tests/WBTunes.DesktopChecks` covers the desktop UI. The ZIP builder writes forward-slash entry paths and verifies them. Test fixtures use temporary audio and database files; the large-library check reads the existing XML into a disposable database. The first launch after an upgrade that adds indexes builds them, which can take time and enlarge the database on large libraries; later edits keep them current.
 
 For local diagnostics, run `dotnet run --project src/WBTunes.Cli -- benchmark-search DATABASE SEARCH_TERM` against a disposable database copy. It reports summary, track-page, and facet timings on the first and second runs without flushing the OS disk cache. SQLite connections that modify the WBTunes database must register its `WBTUNES_NOCASE` collation.
+
+## License
+
+WBTunes is made by [Warm Butter Design](https://warmbutter.com) and released under the [MIT License](LICENSE): use it, change it and share it freely, keeping the copyright notice. It comes with no warranty. The components it includes keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

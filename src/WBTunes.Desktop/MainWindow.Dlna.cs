@@ -19,7 +19,7 @@ public partial class MainWindow
     internal DlnaStatus? DlnaStatus => dlnaServer?.Status;
 
     /// <summary>The name players list WBTunes under: the one chosen in Preferences, or "WBTunes: " and the library name.</summary>
-    internal static string DlnaDefaultName(Settings settings) => $"WBTunes: {(string.IsNullOrWhiteSpace(settings.LibraryName) ? "Dan's Library" : settings.LibraryName.Trim())}";
+    internal static string DlnaDefaultName(Settings settings) => $"WBTunes: {(string.IsNullOrWhiteSpace(settings.LibraryName) ? Settings.DefaultLibraryName : settings.LibraryName.Trim())}";
     string DlnaName => string.IsNullOrWhiteSpace(settings.DlnaName) ? DlnaDefaultName(settings) : settings.DlnaName.Trim();
     DlnaCatalogOptions DlnaCatalogOptions => new(settings.UseAlbumArtists, settings.GroupCompilations);
 
