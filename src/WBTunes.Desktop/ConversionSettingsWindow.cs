@@ -14,7 +14,7 @@ public sealed class ConversionPreset
 
 internal sealed class ConversionSettingsWindow : Window
 {
-    private static readonly string[] AacVbrLevels = { "1 · Higher quality / larger files", "2 · High quality", "3 · Balanced", "4 · Smaller files", "5 · Smallest files" };
+    private static readonly string[] AacVbrLevels = { "1 · Smallest files", "2 · Smaller files", "3 · Balanced", "4 · High quality", "5 · Highest quality / largest files" };
     // LAME's own VBR ladder, labelled with the typical average bitrates EZ CD Audio Converter shows for each level.
     private static readonly string[] Mp3VbrLevels = { "V0 · Extreme (250–275 kbps)", "V1 · Hi-fi (210–235 kbps)", "V2 · CD+ (180–200 kbps)", "V3 · CD (160–180 kbps)", "V4 · CD− (140–160 kbps)",
         "V5 · Portable (120–140 kbps)", "V6 · Radio (100–120 kbps)", "V7 · Small file (90–110 kbps)", "V8 · Smaller file (80–100 kbps)", "V9 · Smallest file (60–80 kbps)" };
@@ -157,7 +157,7 @@ internal sealed class ConversionSettingsWindow : Window
                 "abr" => "Average bitrate aims for the chosen rate across the song while still varying from frame to frame.",
                 _ => "Constant bitrate uses the same rate for every frame; most compatible with older players."
             }) + " Encoder quality trades speed for accuracy; joint stereo is usually more efficient than simple stereo.",
-            "aac" => vbr ? "AAC quality-based VBR lets bitrate rise or fall with the audio. It does not guarantee a 192 kbps average or cap; complex audio may average above 192 kbps. AAC bit depth is handled by the codec; choose the output sample rate below." : "Choose a target bitrate, sample rate and channel count. AAC bit depth is handled by the codec.",
+            "aac" => vbr ? "AAC quality-based VBR lets bitrate rise or fall with the audio, so the average depends on the music. Quality 1 makes the smallest files and 5 the largest; 2 averages roughly 165–180 kbps on typical music. AAC bit depth is handled by the codec; choose the output sample rate below." : "Choose a target bitrate, sample rate and channel count. AAC bit depth is handled by the codec.",
             "flac" => "Lossless format. Higher compression levels make smaller files and take longer to encode; every level decodes to the same audio.",
             _ => "Lossless format: choose output sample rate, channels and bit depth. Source keeps the original value."
         };

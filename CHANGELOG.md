@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.02.02 — 2026-12-02
+
+- The AAC VBR quality choices in **Convert…** were labeled backwards: 1 said "Higher quality / larger files" but makes the smallest files. They now read 1 · Smallest files through 5 · Highest quality / largest files. The setting itself, and saved presets, are unchanged.
+- The help text and README no longer describe the AAC VBR preset as averaging 192 kbps in average-bitrate mode. It is quality-based VBR at quality 2, roughly 165–180 kbps on typical music.
+
 ## 2026.12.02.01 — 2026-12-02
 
 - **A much smaller installer.** WBTunes now runs on the Microsoft .NET 8 Desktop Runtime installed once for all Warm Butter apps, instead of carrying its own copy. If the runtime isn't on the computer yet, Setup downloads it from Microsoft and installs it first; this needs an internet connection the first time. Updating removes the old built-in runtime files from the WBTunes folder. WBTunes keeps its own FFmpeg in `tools`, and the portable zip still includes everything it needs.
