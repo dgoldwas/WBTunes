@@ -2171,10 +2171,14 @@ public partial class MainWindow : Window
             var progress = new Progress<AudioDropProgress>(p => { if (operation == jobSerial && !token.IsCancellationRequested) SetJobProgress(p.Phase, p.Message, p.Completed, p.Total); });
             var result = await Task.Run(() => service.ImportAsync(paths, targetPlaylist, progress, token));
             var heading = result.Cancelled ? "Import canceled; completed work was retained." : "Import finished.";
-            var playlist = targetPlaylist.HasValue ? $"\n{result.AddedToPlaylist:N0} tracks added to the playlist" : "";
+            var playlist = targetPlaylist.HasValue ? $"\n{result.AddedToPlaylist:N0} tracks added to the playlist." : "";
             var skipped = result.SkippedPlaylist > 0 ? $" {result.SkippedPlaylist:N0} already on the playlist were not copied." : "";
-            var issues = result.Failed > 0 || result.Unsupported > 0 ? $"\n\nDetails: {result.LogPath}" : "";
-            ShowNotice($"{heading} {result.Imported:N0} imported, {result.Existing:N0} already in the library.{playlist} {result.Unsupported:N0} unsupported, {result.Failed:N0} failed.{skipped}{issues}", result.Failed > 0 || result.Unsupported > 0 || result.SkippedPlaylist > 0);
+            // Files that aren't audio (cover art, cue sheets, text files in an album folder) are passed over, not a problem.
+            var notAudio = result.Unsupported > 0 ? $"\n{result.Unsupported:N0} {(result.Unsupported == 1 ? "file wasn't audio and was" : "files weren't audio and were")} skipped." : "";
+            var failed = result.Failed > 0 ? $"\n{result.Failed:N0} failed to import." : "";
+            var details = result.Failed > 0 || result.Unsupported > 0 ? $"\n\nDetails: {result.LogPath}" : "";
+            // Only real failures get the warning icon and stay up until dismissed.
+            ShowNotice($"{heading} {result.Imported:N0} imported, {result.Existing:N0} already in the library.{playlist}{skipped}{notAudio}{failed}{details}", warning: result.Failed > 0, sticky: result.Unsupported > 0);
         });
     }
     static T? FindParent<T>(DependencyObject? source) where T : DependencyObject
