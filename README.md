@@ -101,6 +101,21 @@ Select a song and press Enter or Play. Controls: seek (drag the handle or click 
 
 ## Importing, converting, and organizing
 
+### Batch imports from PowerShell
+
+Run `WBTunes.Cli.exe` from the WBTunes installation or portable folder, or call it by its full path from an automation.
+
+```powershell
+.\WBTunes.Cli.exe ingest "D:\Incoming Music" --format flac
+.\WBTunes.Cli.exe ingest "D:\Incoming Music" --format aac --options "D:\aac-settings.json" --workers 4
+```
+
+`ingest` recursively scans the input folder, imports audio, and files the originals into the managed folder by album artist and album. It then creates organized converted copies and adds them to the library. The input files are kept. Use an input folder separate from the managed folder. Tracks already in the library are reused, and rerunning with the same settings skips completed conversions whose output is still in the library and on disk.
+
+Choose `mp3`, `aac`, `flac`, `alac`, `wav`, or `aiff`. The command uses the desktop conversion defaults unless you pass a JSON settings file. For example, `{"rateMode":"vbr","vbrQuality":2,"sampleRate":44100,"channels":2}` selects an AAC quality-based VBR encode. The normal library and its configured managed folder are used by default. Pass `--data` to select an existing WBTunes data folder and `--media-root` to override the managed folder for this run.
+
+The command returns a single JSON summary on stdout, including the import log and a per-track JSON Lines output log. Progress goes to stderr. Exit code `0` means success, `1` means a failure or partial batch, `2` means invalid arguments, and `130` means canceled with Ctrl+C. Completed files and catalog entries are retained.
+
 - **iTunes XML.** *Import external iTunes/WBTunes XML* brings in audio tracks and playlist folders, keeping persistent IDs, ratings, counts, dates, grouping, sort fields, and unknown metadata. It references existing files without moving them. Reimport is additive (tracks missing from a later export are kept), preserves local edits and play increments, and reuses tracks with matching source identities or file locations; differing regular playlists are kept as labeled imported duplicates and supported old smart snapshots upgrade to editable rules. WBTunes refuses to import its own generated snapshot. It can't identify all duplicate audio with different paths. Members of the iTunes Audiobooks list import as audiobooks and tracks with the genre "Voice Memo" as voice memos (see *Audiobooks and Voice Memos*); iTunes bookmark positions aren't in the XML, so resume positions start fresh.
 - **Smart playlist import.** A subset of text, numeric, date, media-kind, and playlist-membership rules imports as editable, live rules, including references to supported smart playlists and "limit to … selected by random". Music and Audiobooks categories use the exported category membership; newly added local audio counts as Music. Unsupported fields, limits, or references keep their last exported membership; the import log in `Music/WBTunes/Import Logs` lists them.
 - **Add audio.** *Add audio files…* and *Import audio folder…* (recursive; skips reparse points and inaccessible directories, reports duplicates, continues after per-file errors). Audio already inside the managed folder is moved to its organized location rather than duplicated. Imports, consolidation, and organization show a progress panel with elapsed and estimated remaining time (indeterminate when totals are unknown) and a Cancel button; completed work is kept.

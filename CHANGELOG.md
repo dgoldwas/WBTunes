@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.07.01 — 2026-12-07
+
+- **Batch audio ingest.** `WBTunes.Cli.exe ingest` recursively imports a folder into the library, organizes the audio, and adds converted copies. It retains the input files, skips completed conversions on reruns, and reports results in JSON for automation.
+- Folder imports report skipped non-audio files separately from import failures.
+
 ## 2026.12.02.03 — 2026-12-02
 
 - **A cleaner smart playlist editor.** The rules sit in a rounded card, and a nested group is a shaded panel inside it instead of a box drawn in white lines. All/any is a two-way switch, and the boxes in each rule line up in columns, with the value taking the rest of the row and its unit (m:ss, MB, kbps) beside it. **Add rule** and **Add group** sit at the bottom of each group; a rule is removed with ✕ and a group with the trash icon. The limit has its own section, and the note about random picks shows only while a random limit is on. The editor uses the same frameless window as WBTunes' other dialogs. How rules work, and saved smart playlists, are unchanged.

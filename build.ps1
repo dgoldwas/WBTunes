@@ -22,6 +22,10 @@ if ($Installer) {
   if ($LASTEXITCODE -ne 0) { throw 'Release publish failed' }
 }
 if ((Get-Item -LiteralPath (Join-Path $publishRoot 'WBTunes.exe')).VersionInfo.ProductVersion -ne $version) { throw "The published WBTunes.exe does not report version $version." }
+$cliProject = Join-Path $projectRoot 'src\WBTunes.Cli\WBTunes.Cli.csproj'
+$cliSelfContained = if ($Installer) { 'false' } else { 'true' }
+& dotnet publish $cliProject -c Release -r win-x64 --self-contained $cliSelfContained -o $publishRoot
+if ($LASTEXITCODE -ne 0) { throw 'WBTunes CLI publish failed' }
 Set-Content -LiteralPath (Join-Path $publishRoot 'VERSION.txt') -Value $version -NoNewline
 
 # Pinned LGPL shared Windows FFmpeg build used by WBTunes audio conversion.

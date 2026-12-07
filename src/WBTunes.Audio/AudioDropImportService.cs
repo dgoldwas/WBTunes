@@ -11,7 +11,8 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
         { ".mp3", ".mp2", ".m4a", ".m4b", ".m4p", ".aac", ".flac", ".wav", ".aif", ".aiff", ".wma", ".ogg", ".opus", ".ape", ".wv", ".mpc", ".mka", ".ac3" };
     public async Task<AudioDropResult> ImportAsync(IEnumerable<string> droppedPaths, long? playlistId = null,
-        IProgress<AudioDropProgress>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<AudioDropProgress>? progress = null, CancellationToken cancellationToken = default,
+        Action<string, long>? onTrack = null)
     {
         Directory.CreateDirectory(logDirectory);
         var logPath = Path.Combine(logDirectory, $"audio-drop-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.log");
@@ -89,6 +90,7 @@ public sealed class AudioDropImportService(LibraryStore store, string mediaRoot,
                         if (manageFiles && ManagedImportMove.Complete(store, mediaRoot, path, track.Location) is { } problem) Error(problem);
                     }
                     if (playlistId.HasValue) { var result = store.AddNewTracksToPlaylist(playlistId.Value, new[] { id.Value }); added += result.Added; skippedPlaylist += result.Skipped; }
+                    onTrack?.Invoke(path, id.Value);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { Error($"Could not import {path}: {ex.Message}"); }

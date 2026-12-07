@@ -12,7 +12,8 @@ public sealed class ManagedConversionService(LibraryStore store, string mediaRoo
     private readonly HashSet<string> reservedDestinations = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim registrationGate = new(1, 1);
 
-    public async Task<ManagedConversionResult> ConvertAsync(Track source, string format, ConversionOptions options, CancellationToken cancellationToken = default)
+    public async Task<ManagedConversionResult> ConvertAsync(Track source, string format, ConversionOptions options,
+        CancellationToken cancellationToken = default, string? batchConversionKey = null)
     {
         if (string.IsNullOrWhiteSpace(mediaRoot)) throw new InvalidOperationException("Choose a managed music folder in Preferences.");
         var extension = format.ToLowerInvariant() switch { "aac" or "alac" => ".m4a", "mp3" => ".mp3", "flac" => ".flac", "wav" => ".wav", "aiff" => ".aiff", _ => throw new ArgumentException("Unsupported conversion format.", nameof(format)) };
@@ -48,7 +49,7 @@ public sealed class ManagedConversionService(LibraryStore store, string mediaRoo
             // Serialize the short SQLite write; the expensive decode/encode and disk I/O remain parallel.
             await registrationGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             long id;
-            try { id = store.AddTrack(copy); }
+            try { id = batchConversionKey is null ? store.AddTrack(copy) : store.RegisterBatchConversion(batchConversionKey, copy); }
             finally { registrationGate.Release(); }
             await File.AppendAllTextAsync(journal, JsonSerializer.Serialize(new { action = "complete", utc = DateTime.UtcNow, trackId = id, output = destination }) + "\n", CancellationToken.None).ConfigureAwait(false);
             return new(id, destination);

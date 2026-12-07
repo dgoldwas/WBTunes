@@ -1,6 +1,12 @@
 using System.Text.Json;
 using WBTunes.Core;
-if (args.Length < 2) { Console.WriteLine("WBTunes library tool: stats DATABASE | import DATABASE XML | export DATABASE XML"); return 2; }
+if (args.FirstOrDefault() == "ingest") return await IngestCommand.RunAsync(args[1..]);
+if (args.Length < 2)
+{
+    Console.WriteLine("WBTunes library tool: stats DATABASE | import DATABASE XML | export DATABASE XML");
+    Console.WriteLine(IngestCommand.Usage);
+    return args.FirstOrDefault() is "--help" or "-h" ? 0 : 2;
+}
 try
 {
     if (!File.Exists(args[1]) && (args[0] == "radiostudio-event" || args[0] == "radiostudio-events")) throw new FileNotFoundException("WBTunes database not found.");
