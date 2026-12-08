@@ -313,7 +313,11 @@
     <!-- Footer: what the view holds, or a summary of the selection, and paging. -->
     <Grid Grid.Row="3" Height="34" Margin="20,0,10,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="80"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Border Grid.ColumnSpan="2" Height="1" VerticalAlignment="Top" Margin="-20,0,-10,0" Background="{DynamicResource Divider}"/>
-     <TextBlock VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}"><Run x:Name="SummaryStrong" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/><Run x:Name="Summary" Text="Your library starts here"/></TextBlock>
+     <DockPanel LastChildFill="True">
+      <!-- Ctrl+A selects the page; this offers every song the view matches, beyond the page's 500. -->
+      <TextBlock x:Name="SelectAllResultsPanel" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Margin="12,0,0,0" Visibility="Collapsed"><Hyperlink x:Name="SelectAllResultsLink" TextDecorations="{x:Null}" Foreground="{DynamicResource AccentInk}" Cursor="Hand" Click="SelectAllResults_Click"><Run x:Name="SelectAllResultsText"/></Hyperlink></TextBlock>
+      <TextBlock VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}"><Run x:Name="SummaryStrong" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/><Run x:Name="Summary" Text="Your library starts here"/></TextBlock>
+     </DockPanel>
      <StackPanel x:Name="PageNavigation" Grid.Column="1" Orientation="Horizontal"><TextBlock x:Name="PageText" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12" Foreground="{DynamicResource TextMuted}"/><Button x:Name="PreviousPageButton" Style="{StaticResource IconButton}" Width="26" Height="26" FontSize="10" Content="&#xE76B;" ToolTip="Previous page" AutomationProperties.Name="Previous page" Click="PreviousPage_Click"/><Button x:Name="NextPageButton" Style="{StaticResource IconButton}" Width="26" Height="26" FontSize="10" Content="&#xE76C;" ToolTip="Next page" AutomationProperties.Name="Next page" Click="NextPage_Click"/></StackPanel>
     </Grid>
     <!-- Toasts: news, problems and progress, at the bottom right of the content. Empty space here lets clicks through to the list. -->

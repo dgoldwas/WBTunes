@@ -538,17 +538,31 @@ public partial class MainWindow : Window
                 if (selectedClient == null) AssignAlbumBlocks(rows);
                 // A reorder renumbers the playlist, so the moved tracks are found again by their new positions.
                 var movedPositions = reselectPlaylistPositions; reselectPlaylistPositions = null;
-                TracksGrid.SelectedItems.Clear();
-                TracksGrid.ItemsSource = rows;
-                UpdateSortControls();
-                foreach (var row in rows)
-                    if (movedPositions != null ? row.Track.PlaylistPosition is long moved && movedPositions.Contains(moved) : selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
+                // Every matching song stays selected after an edit or on another page, as long as the search and filters are the same.
+                var keepAll = allResultsSelected && selectedClient == null && movedPositions == null && rows.Count > 0 && JsonSerializer.Serialize(Query(false)) == allResultsQueryKey;
+                keepAllResultsSelected = keepAll;
+                try
+                {
+                    TracksGrid.SelectedItems.Clear();
+                    TracksGrid.ItemsSource = rows;
+                    UpdateSortControls();
+                    if (keepAll) TracksGrid.SelectAll();
+                    else
+                    {
+                        allResultsSelected = false;
+                        foreach (var row in rows)
+                            if (movedPositions != null ? row.Track.PlaylistPosition is long moved && movedPositions.Contains(moved) : selectedKeys.Contains((row.Track.Id, row.Track.PlaylistPosition))) TracksGrid.SelectedItems.Add(row);
+                    }
+                }
+                finally { keepAllResultsSelected = false; }
                 ApplyGrouping();
                 UpdatePlayingMarkers(force: true);
                 if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
                 trackPageText = total == 0 ? "" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
             }
             viewSummary = $"{total:N0} {(total == 1 ? "song" : "songs")} · {FormatBytes(data.summary.FileSizeBytes)} · {FormatLibraryDuration(data.summary.DurationMs)}";
+            viewTotals = data.summary;
+            UpdateSelectAllResults();
             UpdateSummary();
             UpdatePageFooter();
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
@@ -605,6 +619,9 @@ public partial class MainWindow : Window
     int artworkRequest;
     async void Tracks_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // Picking fewer than the whole page ends the choice of every matching song.
+        if (allResultsSelected && !keepAllResultsSelected && TracksGrid.SelectedItems.Count < TracksGrid.Items.Count) allResultsSelected = false;
+        UpdateSelectAllResults();
         UpdateSummary(); QueueRowShapes(); var request = ++artworkRequest; var track = TracksGrid.SelectedItem is TrackRow { Track: var first } ? first : null;
         SelectedArtwork.Source = null; SelectedArtworkPanel.Visibility = Visibility.Collapsed;
         if (track == null) return;
@@ -621,7 +638,13 @@ public partial class MainWindow : Window
     /// <summary>The footer says what the view holds; while more than one song is selected it sums up the selection instead.</summary>
     void UpdateSummary()
     {
-        var selected = TracksView.Visibility == Visibility.Visible && TracksGrid.SelectedItems.Count > 1 ? Selection() : (IReadOnlyCollection<Track>)Array.Empty<Track>();
+        if (allResultsSelected && viewTotals is { } totals && TracksView.Visibility == Visibility.Visible)
+        {
+            SummaryStrong.Text = $"All {totals.Tracks:N0} selected";
+            Summary.Text = $"   {FormatLibraryDuration(totals.DurationMs)} · {FormatBytes(totals.FileSizeBytes)}";
+            return;
+        }
+        var selected = TracksView.Visibility == Visibility.Visible && TracksGrid.SelectedItems.Count > 1 ? PageSelection() : (IReadOnlyCollection<Track>)Array.Empty<Track>();
         if (selected.Count <= 1) { SummaryStrong.Text = ""; Summary.Text = viewSummary; return; }
         var count = selected.Count;
         long bytes = 0, duration = 0;
@@ -1129,7 +1152,62 @@ public partial class MainWindow : Window
             await RefreshAsync();
         }
     }
-    List<Track> Selection() => TracksGrid.SelectedItems.Cast<TrackRow>().Select(r => r.Track).ToList();
+    /// <summary>The selected rows on this page only.</summary>
+    List<Track> PageSelection() => TracksGrid.SelectedItems.Cast<TrackRow>().Select(r => r.Track).ToList();
+    /// <summary>The songs an action works on: the selected rows, or every song the view matches once the footer's "Select all" link was used.</summary>
+    List<Track> Selection()
+    {
+        if (!allResultsSelected) return PageSelection();
+        var query = Query(false);
+        var queryKey = JsonSerializer.Serialize(query);
+        // The search or filters changed since, so the choice no longer applies.
+        if (queryKey != allResultsQueryKey) { allResultsSelected = false; UpdateSelectAllResults(); return PageSelection(); }
+        var version = LibraryVersionFor(query);
+        if (version != null && allResultsCache is { } cache && cache.Key == queryKey + "|" + version) return cache.Tracks;
+        var previousCursor = Mouse.OverrideCursor; Mouse.OverrideCursor = Cursors.Wait;
+        try
+        {
+            var tracks = store.QueryTracks(query).ToList();
+            allResultsCache = version == null ? null : (queryKey + "|" + version, tracks);
+            return tracks;
+        }
+        finally { Mouse.OverrideCursor = previousCursor; }
+    }
+    // Every song the view matches, chosen from the footer once a whole page is selected. The page shows 500 at a time.
+    bool allResultsSelected, keepAllResultsSelected; string? allResultsQueryKey; (string Key, List<Track> Tracks)? allResultsCache; LibrarySummary? viewTotals;
+    bool CanSelectAllResults => !RemoteView && TracksView.Visibility == Visibility.Visible && total > TracksGrid.Items.Count && TracksGrid.Items.Count > 0 && TracksGrid.SelectedItems.Count == TracksGrid.Items.Count;
+    /// <summary>Offers every matching song while the whole page is selected, or going back to just the page once they are.</summary>
+    void UpdateSelectAllResults()
+    {
+        if (allResultsSelected && (RemoteView || TracksGrid.Items.Count == 0)) allResultsSelected = false;
+        if (allResultsSelected) SelectAllResultsText.Text = "Select only this page";
+        else if (CanSelectAllResults) SelectAllResultsText.Text = $"Select all {total:N0} songs";
+        SelectAllResultsPanel.Visibility = allResultsSelected || CanSelectAllResults ? Visibility.Visible : Visibility.Collapsed;
+        SelectAllResultsLink.ToolTip = allResultsSelected ? "Keep only the songs on this page selected" : "Select every song in this list, not only the 500 on this page, to edit, convert or add them all at once";
+    }
+    async void SelectAllResults_Click(object sender, RoutedEventArgs e)
+    {
+        if (allResultsSelected)
+        {
+            allResultsSelected = false; UpdateSelectAllResults(); UpdateSummary();
+            return;
+        }
+        if (!CanSelectAllResults) return;
+        var query = Query(false);
+        var queryKey = JsonSerializer.Serialize(query);
+        try
+        {
+            SelectAllResultsLink.IsEnabled = false; Status.Text = $"Selecting {total:N0} songs…";
+            var version = LibraryVersionFor(query);
+            var tracks = await Task.Run(() => store.QueryTracks(query).ToList());
+            if (JsonSerializer.Serialize(Query(false)) != queryKey || !CanSelectAllResults) return;
+            allResultsCache = version == null ? null : (queryKey + "|" + version, tracks);
+            allResultsQueryKey = queryKey; allResultsSelected = true;
+            if (!busy) Status.Text = "Ready";
+        }
+        catch (Exception ex) { Report(ex); }
+        finally { SelectAllResultsLink.IsEnabled = true; UpdateSelectAllResults(); UpdateSummary(); }
+    }
     async Task RunJob(string label, Func<Task> action)
     {
         if (busy)
@@ -1522,7 +1600,7 @@ public partial class MainWindow : Window
         try { Clipboard.SetData(TrackClipboardFormat, clip.Token); trackClipboard = clip; Status.Text = $"{(cut ? "Cut" : "Copied")} {selected.Length:N0} tracks. Paste into a regular playlist."; }
         catch (System.Runtime.InteropServices.ExternalException) { ShowNotice("The clipboard is in use. Try again.", warning: true); }
     }
-    IEnumerable<Track> SelectedTracksInDisplayOrder() => TracksGrid.Items.OfType<TrackRow>().Where(row => TracksGrid.SelectedItems.Contains(row)).Select(row => row.Track);
+    IEnumerable<Track> SelectedTracksInDisplayOrder() => allResultsSelected ? Selection() : TracksGrid.Items.OfType<TrackRow>().Where(row => TracksGrid.SelectedItems.Contains(row)).Select(row => row.Track);
     void CopyTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(SelectedTracksInDisplayOrder(), false);
     void CutTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(SelectedTracksInDisplayOrder(), true);
     async void PasteTracks_Click(object sender, RoutedEventArgs e)
@@ -1715,7 +1793,7 @@ public partial class MainWindow : Window
     {
         if (playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
             return;
-        var t = Selection().FirstOrDefault();
+        var t = PageSelection().FirstOrDefault();
         if (t?.PlaylistPosition is not long position)
             return;
         var list = playlistId.Value;
@@ -2275,7 +2353,7 @@ public partial class MainWindow : Window
         var changedFields = properties.Where((property, i) => values[i] != fields[i].Item2).Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
         var previousTitles = tracks.ToDictionary(track => track.Id, track => track.Title);
         if (changedFields.Count == 0 && !result.ArtworkChanged && !result.LyricsChanged) return true;
-        async Task WriteDetails() { var failures = await Task.Run(() => { var failed = new List<string>(); foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { ChangeTrackFile(track, () => { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); }); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); }
+        async Task WriteDetails() { var failures = await Task.Run(() => { var failed = new List<string>(); var done = 0; foreach (var track in tracks) { JobToken.ThrowIfCancellationRequested(); if (!stepping && tracks.Count > 1 && done++ % 20 == 0) { var count = done; Dispatcher.BeginInvoke(() => SetJobProgress("Write tags", $"Writing audio tags {count:N0} of {tracks.Count:N0}…", count - 1, tracks.Count)); } for (var i = 0; i < properties.Length; i++) if (changedFields.Contains(properties[i].Name)) properties[i].SetValue(track, parsed[i]); try { ChangeTrackFile(track, () => { AudioTagWriter.WriteMetadata(track.Location, ToAudioTagMetadata(track), changedFields); if (result.ArtworkChanged) AudioTagWriter.WriteArtwork(track.Location, result.Artwork); if (result.LyricsChanged) AudioTagWriter.WriteLyrics(track.Location, result.Lyrics); if (changedFields.Count > 0) store.SaveTrack(track); }); } catch (Exception ex) { failed.Add($"{track.Title}: {ex.Message}"); } } return failed; }); if (failures.Count > 0) ShowNotice($"Updated {tracks.Count - failures.Count:N0} tracks. {failures.Count:N0} files could not be fully updated; some tag changes may have been written. {string.Join("; ", failures.Take(5))}", warning: true); if (result.ArtworkChanged && current != null && tracks.Any(t => t.Id == current.Id) && failures.Count == 0) SetPlayerArtwork(result.Artwork); }
         var organize = changedFields.Overlaps(new[] { "Artist", "AlbumArtist", "Album", "TrackNumber", "DiscNumber", "Compilation" });
         Task RenameFiles() => RenameRetitledFilesAsync(tracks, previousTitles);
         await inlineSaves;
@@ -2542,7 +2620,7 @@ public partial class MainWindow : Window
         var tracks = Selection();
         if (tracks.Count == 0)
         {
-            MessageBox.Show(this, "Select tracks to organize. Use Ctrl+A to select the current page.");
+            MessageBox.Show(this, "Select tracks to organize. Use Ctrl+A to select the page, then \"Select all\" at the bottom of the list for every song it holds.");
             return;
         }
         var d = new OpenFolderDialog { Title = "Choose the managed audio folder", InitialDirectory = settings.MediaRoot };
@@ -2738,7 +2816,7 @@ public partial class MainWindow : Window
     void Reveal_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        RevealTracks(Selection());
+        RevealTracks(PageSelection());
     }
     /// <summary>Opens the folder of the first song that is still on disk, with its file selected.</summary>
     void RevealTracks(IReadOnlyList<Track> tracks)
@@ -3110,7 +3188,7 @@ public partial class MainWindow : Window
     {
         if (RemoteView)
         {
-            var track = Selection().FirstOrDefault();
+            var track = PageSelection().FirstOrDefault();
             if (track == null || !remoteRows.ContainsKey(track.Id)) return;
             sharedPlaybackClient = remoteClient; sharedPlaybackQuery = Query(); sharedPlaybackOffset = offset;
             sharedPlaybackPage = page.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray();
@@ -3118,7 +3196,7 @@ public partial class MainWindow : Window
             await PlaySharedTrackAsync(); return;
         }
         sharedPlaybackClient = null; sharedPlaybackId = 0;
-        var selected = Selection().FirstOrDefault();
+        var selected = PageSelection().FirstOrDefault();
         if (selected == null)
             return;
         var request = ++playRequest;

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.12.07.02 — 2026-12-07
+
+- **Select every song in a list, not just the 500 on the page.** After **Ctrl+A**, a **Select all N songs** link appears at the bottom of the list whenever the search, album, composer, playlist or filter holds more than one page. Edit details, Find and replace, Convert, Organize, Add to playlist, Copy, play counts and Remove then act on all of them. It stays on while you page through the list or after an edit, and ends when you click a song, change the search or filters, or choose **Select only this page**. Writing tags to many files shows a progress bar.
+
 ## 2026.12.07.01 — 2026-12-07
 
 - **Batch audio ingest.** `WBTunes.Cli.exe ingest` recursively imports a folder into the library, organizes the audio, and adds converted copies. It retains the input files, skips completed conversions on reruns, and reports results in JSON for automation.
