@@ -15,7 +15,9 @@ AppSupportURL=https://github.com/dgoldwas/WBTunes/issues
 AppCopyright=Copyright (c) 2026 Warm Butter Design. MIT License.
 DefaultDirName={autopf}\WarmButter\WBTunes
 UsePreviousAppDir=no
-DefaultGroupName=WBTunes
+DefaultGroupName=WarmButter
+UsePreviousGroup=no
+DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -30,6 +32,8 @@ CloseApplications=yes
 [InstallDelete]
 ; Releases before the WarmButter folder installed to Program Files\WBTunes. Remove that copy when upgrading.
 Type: filesandordirs; Name: "{autopf}\WBTunes"
+; Earlier releases put the Start menu shortcut at the top level; it now lives in the WarmButter folder.
+Type: files; Name: "{autoprograms}\WBTunes.lnk"
 ; Releases up to 2026.12.01.01 were self-contained and installed the whole .NET runtime beside WBTunes.exe. WBTunes now
 ; runs on the shared .NET 8 Desktop Runtime in C:\Program Files\dotnet (see [Code]), so remove that copy when upgrading.
 ; This runs just before the new files are copied: every top-level DLL is removed and the new release puts back its own
@@ -58,7 +62,7 @@ Type: filesandordirs; Name: "{app}\docs"
 ; it is missing. tools\ holds WBTunes' own LGPL FFmpeg build.
 Source: "{#PayloadRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{autoprograms}\WBTunes"; Filename: "{app}\WBTunes.exe"
+Name: "{group}\WBTunes"; Filename: "{app}\WBTunes.exe"
 Name: "{autodesktop}\WBTunes"; Filename: "{app}\WBTunes.exe"; Tasks: desktopicon
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
@@ -69,6 +73,9 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WBTunes media server"" dir=in action=allow program=""{app}\WBTunes.exe"" protocol=TCP profile=private enable=yes"; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WBTunes media server"" dir=in action=allow program=""{app}\WBTunes.exe"" protocol=UDP localport=1900 profile=private enable=yes"; Flags: runhidden waituntilterminated
 Filename: "{app}\WBTunes.exe"; Description: "Launch WBTunes"; Flags: nowait postinstall skipifsilent
+[UninstallDelete]
+; Shared with other Warm Butter apps, so it goes only once the last one is uninstalled.
+Type: dirifempty; Name: "{group}"
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WBTunes media server"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveDlnaFirewallRule"
 [Code]
