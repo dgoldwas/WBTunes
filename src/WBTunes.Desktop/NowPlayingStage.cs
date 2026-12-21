@@ -66,12 +66,14 @@ public sealed class NowPlayingStage : Grid
     // The sequence sits in a panel of its own: a heading row over the songs.
     readonly Border queuePanel = new() { Margin = new Thickness(0, 22, 0, 0), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
     readonly ListBox queueList = new();
+    readonly Button jumpToCurrent = new() { Content = "Show current", Height = 26, MinHeight = 26,
+        Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed };
     readonly TextBlock queueHeading = NewText(12, FontWeights.Normal);
     readonly Border scrim = new();
     bool lightStage;
     ImageSource? shownCover;
     readonly DispatcherTimer queueLoadTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
-    StageQueueEntry[] queueEntries = Array.Empty<StageQueueEntry>(); int queueCurrent = -1;
+    IReadOnlyList<StageQueueEntry> queueEntries = Array.Empty<StageQueueEntry>(); int queueCurrent = -1;
     readonly Button playPause, muteButton;
     readonly Grid body = new(), waveformRow = new(), words = new() { Margin = new Thickness(52, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly DispatcherTimer artworkClearTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -145,7 +147,12 @@ public sealed class NowPlayingStage : Grid
         upNextNote.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary"); upNextNote.TextWrapping = TextWrapping.Wrap; upNextNote.Margin = new Thickness(16, 6, 16, 0);
         var queueHeader = new DockPanel { Height = 40, Margin = new Thickness(16, 0, 16, 0) };
         DockPanel.SetDock(queueHeading, Dock.Right); queueHeader.Children.Add(queueHeading);
-        queueHeader.Children.Add(new TextBlock { Text = "Up next", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        jumpToCurrent.Style = (Style)owner.FindResource("GhostButton");
+        jumpToCurrent.ToolTip = "Scroll to the current song";
+        jumpToCurrent.Click += (_, _) => CenterCurrentRow();
+        DockPanel.SetDock(jumpToCurrent, Dock.Right);
+        queueHeader.Children.Add(jumpToCurrent);
+        queueHeader.Children.Add(new TextBlock { Text = "Queue", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var queueRule = new Border { Height = 1 }; queueRule.SetResourceReference(Border.BackgroundProperty, "Divider");
         var queueBody = new DockPanel();
         DockPanel.SetDock(queueHeader, Dock.Top); DockPanel.SetDock(queueRule, Dock.Top); DockPanel.SetDock(upNextNote, Dock.Top);
@@ -289,7 +296,7 @@ public sealed class NowPlayingStage : Grid
         Waveform.Height = ActualHeight >= 780 ? 72 : 52;
         words.Height = side;
         // The sequence gets what the words leave beside the cover: two title lines, artist and details.
-        queuePanel.Visibility = queueEntries.Length > 0 && side - (large ? 150 : 110) >= QueueMinimumHeight ? Visibility.Visible : Visibility.Collapsed;
+        queuePanel.Visibility = queueEntries.Count > 0 && side - (large ? 150 : 110) >= QueueMinimumHeight ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>The arrow keys seek from anywhere on the stage, unless a control has a use for them.</summary>
@@ -350,13 +357,14 @@ public sealed class NowPlayingStage : Grid
     }
 
     /// <summary>Shows the whole sequence with the current song marked and brought into the middle of the list.</summary>
-    public void SetQueue(StageQueueEntry[] entries, int current, string note)
+    public void SetQueue(IReadOnlyList<StageQueueEntry> entries, int current, string note)
     {
-        if (queueCurrent >= 0 && queueCurrent < queueEntries.Length) queueEntries[queueCurrent].IsCurrent = false;
+        if (queueCurrent >= 0 && queueCurrent < queueEntries.Count) queueEntries[queueCurrent].IsCurrent = false;
         if (!ReferenceEquals(queueEntries, entries)) { queueEntries = entries; queueList.ItemsSource = entries; }
-        queueCurrent = current >= 0 && current < entries.Length ? current : -1;
+        queueCurrent = current >= 0 && current < entries.Count ? current : -1;
         if (queueCurrent >= 0) entries[queueCurrent].IsCurrent = true;
-        queueHeading.Text = queueCurrent >= 0 ? $"Song {queueCurrent + 1:N0} of {entries.Length:N0}" : $"{entries.Length:N0} {(entries.Length == 1 ? "song" : "songs")}";
+        jumpToCurrent.Visibility = Visibility.Collapsed;
+        queueHeading.Text = queueCurrent >= 0 ? $"Song {queueCurrent + 1:N0} of {entries.Count:N0}" : $"{entries.Count:N0} {(entries.Count == 1 ? "song" : "songs")}";
         upNextNote.Text = note; upNextNote.Visibility = note.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         FitToSize();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { CenterCurrentRow(); RequestVisibleRows(); });
@@ -381,9 +389,12 @@ public sealed class NowPlayingStage : Grid
 
     void RequestVisibleRows()
     {
-        if (!IsOpen || queueEntries.Length == 0 || QueueScroller() is not { } scroller) return;
+        if (!IsOpen || queueEntries.Count == 0 || QueueScroller() is not { } scroller) return;
+        var offscreen = queueCurrent >= 0 && (queueCurrent < scroller.VerticalOffset ||
+            queueCurrent >= scroller.VerticalOffset + scroller.ViewportHeight);
+        jumpToCurrent.Visibility = offscreen ? Visibility.Visible : Visibility.Collapsed;
         var first = Math.Max(0, (int)scroller.VerticalOffset - QueueLoadBefore);
-        var last = Math.Min(queueEntries.Length - 1, (int)(scroller.VerticalOffset + Math.Max(scroller.ViewportHeight, 1)) + QueueLoadAfter);
+        var last = Math.Min(queueEntries.Count - 1, (int)(scroller.VerticalOffset + Math.Max(scroller.ViewportHeight, 1)) + QueueLoadAfter);
         var needed = new List<StageQueueEntry>();
         for (var i = first; i <= last; i++) if (!queueEntries[i].LoadRequested) { queueEntries[i].LoadRequested = true; needed.Add(queueEntries[i]); }
         if (needed.Count > 0) QueueRowsNeeded?.Invoke(needed);

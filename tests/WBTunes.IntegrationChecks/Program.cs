@@ -25,7 +25,29 @@ try
     var store = new LibraryStore(Path.Combine(root, "library.db"));
     var adjustmentStore = new LibraryStore(Path.Combine(root, "play-adjustment.db"));
     var adjustmentId = adjustmentStore.AddTrack(new Track { Title = "Adjustment", PlayCount = 7, Location = Path.Combine(root,"adjustment.mp3") });
+    var initialViews = adjustmentStore.GetViewVersions();
+    adjustmentStore.CreatePlaylist("Unrelated");
+    adjustmentStore.SetSetting("sample", "value");
+    Check(adjustmentStore.GetViewVersions() == initialViews, "Playlist and settings writes preserve search and Discover");
+    using (var db = new SqliteConnection($"Data Source={adjustmentStore.DatabasePath}"))
+    {
+        db.Open();
+        db.CreateCollation("WBTUNES_NOCASE", StringComparer.InvariantCultureIgnoreCase.Compare);
+        using var change = db.CreateCommand();
+        change.CommandText = "UPDATE tracks SET title='New title', album=album";
+        change.ExecuteNonQuery();
+        var renamed = adjustmentStore.GetViewVersions();
+        Check(renamed.Search > initialViews.Search && renamed.Discover == initialViews.Discover, "A title edit refreshes only search");
+        change.CommandText = "UPDATE tracks SET year=1998, title=title";
+        change.ExecuteNonQuery();
+        var dated = adjustmentStore.GetViewVersions();
+        Check(dated.Search == renamed.Search && dated.Discover > renamed.Discover, "A year edit refreshes only Discover");
+        initialViews = dated;
+    }
     adjustmentStore.RecordPlay(adjustmentId);
+    var playedViews = adjustmentStore.GetViewVersions();
+    Check(playedViews.Search > initialViews.Search && playedViews.Discover > initialViews.Discover, "Plays refresh ranking and Discover");
+
     Check(adjustmentStore.ReducePlayCounts(new[] { adjustmentId, adjustmentId }, 3) == 1 && adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 5, "Play-count reduction applies once per track and includes local plays");
     adjustmentStore.ReducePlayCounts(new[] { adjustmentId }, 100);
     Check(adjustmentStore.GetTrack(adjustmentId)!.PlayCount == 0, "Play-count reduction stops at zero");
@@ -90,6 +112,16 @@ try
     var largeArtistPage = largeVisualStore.QueryVisualArtists(new TrackQuery(), 420, 61);
     var largeAlbumPage = largeVisualStore.QueryVisualAlbums(new TrackQuery(), 4900, 61, false, sortBy: "Album");
     visualBenchTimer.Stop();
+    var albumTimer = Stopwatch.StartNew();
+    var cachedAlbums = largeVisualStore.GroupVisualAlbums(new TrackQuery(), false);
+    var groupedMs = albumTimer.Elapsed.TotalMilliseconds;
+    albumTimer.Restart();
+    var sorted = cachedAlbums.Order("Album", offset: 4900, limit: 61);
+    var sortedMs = albumTimer.Elapsed.TotalMilliseconds;
+    Check(sorted.SequenceEqual(largeAlbumPage) && cachedAlbums.Order("RecentlyAdded", "2099-01-01").Count == 0,
+        "Reused album groups preserve late pages and apply date cutoffs");
+    Console.WriteLine($"INFO 100k tracks: grouping {groupedMs:F1} ms, sorting cached groups {sortedMs:F1} ms");
+
     Check(largeArtistPage.Count == 61 && largeAlbumPage.Count == 61, "Album and artist visual paging reaches late pages in a synthetic 100k-track catalog");
     Console.WriteLine($"INFO Synthetic 100k visual artist/album page queries: {visualBenchTimer.ElapsedMilliseconds} ms; not a benchmark of the user's full library.");
     using (var share = new HomeShareServer(store))

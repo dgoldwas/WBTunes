@@ -770,6 +770,12 @@ try
         new SearchRow(7, "Together", "Nobody", "", "Other", false, 0, 1000),
     };
     var searchIndex = new LibrarySearchIndex(searchRows, groupCompilations: true);
+    try
+    {
+        searchIndex.Search("beatles", cancellationToken: new CancellationToken(true));
+        throw new Exception("Canceled search returned results");
+    }
+    catch (OperationCanceledException) { Check(true, "Jump: canceled searches stop before scanning"); }
     Check(searchIndex.Search("beatles").Artists.Single().Albums == 1 && searchIndex.Search("buck").Artists.Single().Albums == 0, "Jump: artist album counts group songs and exclude missing albums");
     Check(searchIndex.Search("  ").Songs.Count == 0, "Jump: a blank search finds nothing");
     Check(searchIndex.Search("beyonce").Artists.Single().Name == "Beyoncé", "Jump: accents are optional");

@@ -99,6 +99,10 @@ public sealed class TrackGroupStyleSelector : System.Windows.Controls.StyleSelec
 internal sealed class AlbumArtLoader
 {
     const int Capacity = 400;
+    // Estimate four bytes per displayed pixel. At high DPI the pixel budget wins.
+    const long MaxPixels = 8 * 1024 * 1024;
+    long cachedPixels;
+    static long Pixels(BitmapSource? cover) => cover == null ? 0 : (long)cover.PixelWidth * cover.PixelHeight;
     readonly Dispatcher dispatcher;
     readonly Func<double> displayScale;
     readonly CancellationToken lifetime;
@@ -114,7 +118,7 @@ internal sealed class AlbumArtLoader
     /// <summary>The size covers are shown at in the song list, in device-independent pixels.</summary>
     public const double CoverSize = 112;
     /// <summary>Forgets every cover, for when artwork has been edited.</summary>
-    public void Clear() { cache.Clear(); recent.Clear(); generation++; }
+    public void Clear() { cache.Clear(); recent.Clear(); cachedPixels = 0; generation++; }
 
     /// <summary>Hands <paramref name="apply"/> the album's cover, decoded for <paramref name="size"/> device-independent pixels, or null when it has none.</summary>
     public void Request(string key, string path, double size, Action<BitmapSource?> apply)
@@ -139,8 +143,15 @@ internal sealed class AlbumArtLoader
             if (lifetime.IsCancellationRequested) return;
             if (requestGeneration == generation)
             {
+                if (cache.TryGetValue(key, out var previous)) cachedPixels -= Pixels(previous.Cover);
                 cache[key] = (cover, pixels); Touch(key);
-                while (cache.Count > Capacity && recent.Last is { } oldest) { cache.Remove(oldest.Value); recent.RemoveLast(); }
+                cachedPixels += Pixels(cover);
+                while ((cache.Count > Capacity || cachedPixels > MaxPixels) && recent.Last is { } oldest)
+                {
+                    cachedPixels -= Pixels(cache[oldest.Value].Cover);
+                    cache.Remove(oldest.Value);
+                    recent.RemoveLast();
+                }
             }
             apply(cover);
         });
@@ -153,9 +164,11 @@ internal sealed class AlbumArtLoader
         return bytes == null ? null : DecodeImage(bytes, pixels);
     }
     /// <summary>Decodes a cover, <paramref name="pixels"/> wide or at its own size when zero, frozen so any thread can decode it for the window to show.</summary>
-    internal static BitmapSource DecodeImage(byte[] bytes, int pixels)
+    internal static BitmapImage DecodeImage(byte[] bytes, int pixels)
     {
-        using var stream = new MemoryStream(bytes);
+        // BitmapImage keeps its StreamSource even with OnLoad. A disposed MemoryStream
+        // retains its byte array, while disposing BufferedStream detaches the inner stream.
+        using var stream = new BufferedStream(new MemoryStream(bytes, writable: false));
         var image = new BitmapImage();
         image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = pixels; image.StreamSource = stream; image.EndInit(); image.Freeze();
         return image;

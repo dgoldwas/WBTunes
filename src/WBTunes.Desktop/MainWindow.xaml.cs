@@ -217,6 +217,11 @@ public partial class MainWindow : Window
         if (SearchField.Items.Count > 0) SearchField.SelectedIndex = Math.Clamp(Array.FindIndex(SearchField.Items.Cast<ComboBoxItem>().ToArray(), item => (string?)item.Tag == settings.SearchField), 0, SearchField.Items.Count - 1);
         UpdateSearchPlaceholder();
         RebuildFacets();
+        idleCacheTimer.Tick += (_, _) => ReleaseIdleCaches();
+        VisualLibraryHost.IsVisibleChanged += (_, _) =>
+        {
+            if (visualLibrary != null && VisualLibraryHost.Visibility != Visibility.Visible) ScheduleCacheRelease();
+        };
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
         playerTimer.Tick += (_, _) => UpdatePlayingMarkers();
         playerTimer.Tick += (_, _) => { NoteBookPosition(); if (!isSeeking && !SeekBar.IsMouseCaptureWithin) { SeekBar.Maximum = Math.Max(1, player.Duration.TotalSeconds); SeekBar.Value = player.Position.TotalSeconds; } var position = player.Position; var duration = player.Duration; ElapsedText.Text = FormatTime(position); RemainingText.Text = "−" + FormatTime(duration > position ? duration - position : TimeSpan.Zero); PauseButton.Content = player.WantsPlayback ? PauseGlyph : PlayGlyph; if (NowPlayingOpen) nowPlayingStage!.UpdatePlayback(position, duration, player.WantsPlayback); };
@@ -280,6 +285,7 @@ public partial class MainWindow : Window
             Width = settings.WindowWidth;
         if (!placementRestored && settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight)
             Height = settings.WindowHeight;
+        if (settings.Columns.Count == 0) SetSongColumns(compact: true);
         foreach (var layout in settings.Columns.OrderBy(c => c.Index))
         {
             var column = TracksGrid.Columns.FirstOrDefault(c => c != ArtworkGutterColumn && c.SortMemberPath == layout.Field);
@@ -323,9 +329,6 @@ public partial class MainWindow : Window
             SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
             if (restoreDiscover) ShowDiscover();
         }
-        // Ready before the first keystroke, but out of the way of the library view loading.
-        await Task.Delay(TimeSpan.FromSeconds(3));
-        if (!closing && settings.FloatingSearch) await RefreshSearchIndexAsync();
     }
     TrackQuery Query(bool paged = true)
     {
@@ -1004,10 +1007,37 @@ public partial class MainWindow : Window
         };
         header.ContextMenu = menu;
     }
+    void SetSongColumns(bool compact)
+    {
+        foreach (var column in SongColumns)
+        {
+            if (column.SortMemberPath == "PlaylistOrder") continue;
+            var visible = column.SortMemberPath switch
+            {
+                "Title" or "Artist" or "Album" or "TrackNumber" or "DurationMs" or "Genre" or "Year" or "PlayCount" or "Rating" => true,
+                "DiscNumber" or "FileSizeBytes" or "Composer" or "Grouping" or "AlbumArtist" or "DateAdded" or "LastPlayed" or "Location" => !compact,
+                _ => false
+            };
+            column.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     void PopulateColumnMenu(ItemsControl? parent, bool clear = true)
     {
         if (parent == null) return;
         if (clear) parent.Items.Clear();
+        foreach (var compact in new[] { true, false })
+        {
+            var preset = new MenuItem
+            {
+                Header = compact ? "Compact columns" : "Detailed columns",
+                ToolTip = compact ? "Show nine common song fields" : "Also show disc, file size, composer, grouping, album artist, dates and location",
+                Style = (Style)FindResource("ColumnChecklistItem")
+            };
+            preset.Click += (_, _) => { SetSongColumns(compact); SaveSettings(); };
+            parent.Items.Add(preset);
+        }
+        parent.Items.Add(new Separator());
         var orderedPlaylist = playlists.Any(p => p.Id == playlistId && !p.IsFolder);
         foreach (var column in SongColumns.Where(c => c.SortMemberPath != "PlaylistOrder" || orderedPlaylist).OrderBy(c => Convert.ToString(c.Header), StringComparer.CurrentCultureIgnoreCase).ToArray())
         {
@@ -2370,7 +2400,7 @@ public partial class MainWindow : Window
             if (organize) await AutoOrganizeEditedTracksAsync(tracks);
             else if (changedFields.Contains("Title")) await RunJob("Renaming audio files…", RenameFiles);
         }
-        if (result.ArtworkChanged) { visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location)); albumArt.Clear(); _ = RefreshAsync(); }
+        if (result.ArtworkChanged) { visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location)); albumArt.Clear(); discover?.InvalidateArtwork(); _ = RefreshAsync(); }
         return true;
     }
     async Task RenameRetitledFilesAsync(IReadOnlyList<Track> tracks, IReadOnlyDictionary<long, string> previousTitles)
@@ -2478,7 +2508,7 @@ public partial class MainWindow : Window
         if (bytes == null) return (null, null);
         try { return (bytes, AlbumArtLoader.DecodeImage(bytes, 0)); } catch { return (bytes, null); }
     }
-    NowPlayingStage? nowPlayingStage; Track? stageTrack; object? stageQueueSource; StageQueueEntry[] stageQueueEntries = Array.Empty<StageQueueEntry>();
+    NowPlayingStage? nowPlayingStage; Track? stageTrack; object? stageQueueSource; IReadOnlyList<StageQueueEntry> stageQueueEntries = Array.Empty<StageQueueEntry>();
     bool NowPlayingOpen => nowPlayingStage?.IsOpen == true;
     NowPlayingStage EnsureNowPlayingStage()
     {
@@ -2526,6 +2556,10 @@ public partial class MainWindow : Window
     {
         if (!NowPlayingOpen) return;
         nowPlayingStage!.Close();
+        stageTrack = null;
+        stageQueueSource = null;
+        stageQueueEntries = Array.Empty<StageQueueEntry>();
+        nowPlayingStage.SetQueue(stageQueueEntries, -1, "");
         ThemePalette.ApplyTitleBar(this);
     }
     void NowPlaying_Click(object sender, RoutedEventArgs e) => OpenNowPlaying();
@@ -2553,7 +2587,7 @@ public partial class MainWindow : Window
             stageQueueSource = source;
             stageQueueEntries = shared
                 ? sharedPlaybackPage.Select((item, index) => { var entry = new StageQueueEntry(index, null); entry.Fill(item.Metadata.Title, item.Metadata.Artist, item.Metadata.Duration, item.Metadata.TrackNumber, item.Metadata.TrackCount, item.Metadata.DiscNumber, item.Metadata.DiscCount); return entry; }).ToArray()
-                : queue.Select((item, index) => new StageQueueEntry(index, item.TrackId)).ToArray();
+                : new StageQueueRows(queue);
         }
         var note = !shared && Shuffle.IsChecked == true ? "Shuffle is on, so the next song is picked at random." : "";
         nowPlayingStage!.SetQueue(stageQueueEntries, shared ? sharedPlaybackIndex : queueIndex, note);
@@ -2696,7 +2730,7 @@ public partial class MainWindow : Window
             var optimized = new Progress<ArtworkOptimizeProgress>(p => { if (operation2 == jobSerial) SetJobProgress("Optimize", p.Message, p.Completed, p.Total); });
             SetJobProgress("Optimize", "Optimizing artwork…", 0, chosen.Sum(c => c.Tracks.Count));
             var result = await service.OptimizeAsync(chosen, dialog.KeepBackup ? backupFolder : null, (path, change) => player.ReleaseSourceWhile(path, () => { change(); return null; }), optimized, JobToken);
-            visualLibrary?.InvalidateArtwork(chosen.SelectMany(c => c.Tracks.Select(t => t.Location))); albumArt.Clear();
+            visualLibrary?.InvalidateArtwork(chosen.SelectMany(c => c.Tracks.Select(t => t.Location))); albumArt.Clear(); discover?.InvalidateArtwork();
             var problems = result.Errors.Count == 0 ? "" : $" {result.Errors.Count:N0} problems: {string.Join("; ", result.Errors.Take(5))}";
             ShowNotice($"{(result.Cancelled ? "Artwork cleanup canceled" : "Artwork cleanup finished")}. Optimized {result.Covers:N0} covers in {result.Files:N0} songs, saving {FormatBytes(result.BytesSaved)}.{problems}", result.Errors.Count > 0);
         });
@@ -2850,6 +2884,26 @@ public partial class MainWindow : Window
     /// <summary>The song list is showing exactly one album: its name alone would also match every other "Greatest Hits".</summary>
     sealed record AlbumScope(string Album, string Owner, bool Compilation, bool InAlbumOrder = true);
     AlbumScope? albumScope;
+    // Retain recently used views for quick switching. The timer runs only after leaving a view.
+    readonly DispatcherTimer idleCacheTimer = new() { Interval = TimeSpan.FromMinutes(10) };
+    void ScheduleCacheRelease()
+    {
+        if (closing) return;
+        idleCacheTimer.Stop();
+        idleCacheTimer.Start();
+    }
+
+    void ReleaseIdleCaches()
+    {
+        idleCacheTimer.Stop();
+        if (!JumpOpen)
+        {
+            searchIndex = null;
+            jump?.ReleaseCaches();
+        }
+        if (VisualLibraryHost.Visibility != Visibility.Visible) visualLibrary?.ReleaseCaches();
+    }
+
     JumpOverlay? jump;
     LibrarySearchIndex? searchIndex;
     Task? searchIndexTask;
@@ -2861,9 +2915,9 @@ public partial class MainWindow : Window
     {
         JumpMenu.Visibility = JumpMenuSeparator.Visibility = settings.FloatingSearch ? Visibility.Visible : Visibility.Collapsed;
         SearchShortcutHint.Tag = settings.FloatingSearch ? "On" : "Off";
-        if (settings.FloatingSearch) { _ = RefreshSearchIndexAsync(); return; }
+        if (settings.FloatingSearch) return;
         jump?.Close();
-        if (jump != null) jump.Index = null;
+        jump?.ReleaseCaches();
         searchIndex = null;
     }
     void OpenJump(string text = "")
@@ -2872,6 +2926,7 @@ public partial class MainWindow : Window
         if (jump == null)
         {
             jump = new JumpOverlay(id => store.GetTrack(id)?.Location is { Length: > 0 } location && File.Exists(location) ? AudioTagWriter.ReadArtwork(location) : null);
+            jump.Closed += ScheduleCacheRelease;
             jump.Activated += (item, showInLibrary) => _ = RunJumpAsync(item, showInLibrary);
             JumpHost.Children.Add(jump);
         }
@@ -2883,17 +2938,31 @@ public partial class MainWindow : Window
     /// <summary>Rebuilt in the background when the library has changed; until then searches answer from the previous copy.</summary>
     Task RefreshSearchIndexAsync()
     {
-        if (searchIndexTask is { IsCompleted: false } running) return running;
-        var state = (xmlMonitor?.Version ?? -1, GroupCompilations.IsChecked == true);
-        if (searchIndex != null && state == searchIndexState) return Task.CompletedTask;
-        return searchIndexTask = BuildSearchIndexAsync(state);
+        if (searchIndexTask is { IsCompleted: false } running)
+        {
+            searchRefreshPending = true;
+            return running;
+        }
+        return searchIndexTask = RefreshPendingSearchesAsync();
     }
-    async Task BuildSearchIndexAsync((long Version, bool Compilations) state)
+    bool searchRefreshPending;
+    async Task RefreshPendingSearchesAsync()
+    {
+        do
+        {
+            searchRefreshPending = false;
+            await BuildSearchIndexAsync();
+        } while (searchRefreshPending && !closing && settings.FloatingSearch);
+    }
+    async Task BuildSearchIndexAsync()
     {
         try
         {
             var token = lifetime.Token;
-            var built = await Task.Run(() => new LibrarySearchIndex(store.ReadSearchRows(token), state.Compilations), token);
+            var versions = await Task.Run(store.GetViewVersions, token);
+            var state = (Version: versions.Search, Compilations: GroupCompilations.IsChecked == true);
+            if (closing || !settings.FloatingSearch || (searchIndex != null && state == searchIndexState)) return;
+            var built = await Task.Run(() => store.BuildSearchIndex(state.Compilations, token), token);
             if (closing || !settings.FloatingSearch) return;
             searchIndex = built; searchIndexState = state;
             if (jump != null) jump.Index = built;
@@ -3099,7 +3168,7 @@ public partial class MainWindow : Window
         TitleArea.Visibility = Visibility.Visible; VisualHeaderHost.Visibility = Visibility.Collapsed;
         settings.LastViewDiscover = true; SaveSettings();
         SelectLibrarySection("Discover");
-        _ = discover.ShowAsync(GroupCompilations.IsChecked == true, xmlMonitor?.Version ?? -1);
+        _ = discover.ShowAsync(GroupCompilations.IsChecked == true);
     }
     /// <summary>Back to the songs or albums view that was showing before Discover.</summary>
     void LeaveDiscover()
@@ -3674,7 +3743,7 @@ public partial class MainWindow : Window
             return;
         }
         SaveBookPosition();
-        closing = true; xmlTimer.Stop();
+        closing = true; idleCacheTimer.Stop(); xmlTimer.Stop();
         var message = new TextBlock { Text = "Finishing the current library export…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         var progress = new ProgressBar { IsIndeterminate = true, Height = 14, Minimum = 0, Maximum = 100 };
         var panel = new StackPanel { Margin = new Thickness(20) };

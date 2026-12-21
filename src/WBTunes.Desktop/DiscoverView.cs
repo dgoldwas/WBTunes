@@ -26,7 +26,11 @@ internal sealed class DiscoverView : UserControl
     IReadOnlyList<AlbumSummary>? albums;
     long neverPlayedSongs;
     (long Version, bool Compilations) loadedFor = (long.MinValue, false);
-    int neverPlayedDeal, notHeardDeal, generation;
+    int neverPlayedDeal, notHeardDeal, generation, renderGeneration;
+    int showRequest;
+    DateTime renderedDay;
+    (long Version, bool Compilations)? loading;
+    public void InvalidateArtwork() => renderedDay = default;
     bool groupCompilations;
 
     public DiscoverView(LibraryStore store, AlbumArtLoader art, Actions actions, CancellationToken lifetime)
@@ -39,37 +43,57 @@ internal sealed class DiscoverView : UserControl
     internal DiscoverPicks? Picks { get; private set; }
 
     /// <summary>Shows the last picks at once and reads the library again when it has changed since.</summary>
-    public async Task ShowAsync(bool compilations, long version)
+    public async Task ShowAsync(bool compilations)
     {
-        groupCompilations = compilations;
-        if (albums != null && loadedFor.Compilations == compilations) Render(); else Message("Looking through your library…");
-        if (albums != null && loadedFor == (version, compilations)) return;
+        (long Version, bool Compilations) state;
+        var show = ++showRequest;
+        try { state = ((await Task.Run(store.GetViewVersions, lifetime)).Discover, compilations); }
+        catch (OperationCanceledException) { return; }
+        catch (Microsoft.Data.Sqlite.SqliteException e)
+        {
+            if (show == showRequest) Message("Discover couldn't read your library: " + e.Message);
+            return;
+        }
+        if (show != showRequest || loading == state) return;
         var request = ++generation;
+        loading = null;
+        groupCompilations = compilations;
+        if (albums != null && loadedFor == state)
+        {
+            if (renderedDay != DateTime.Today) Render();
+            return;
+        }
+        if (albums == null || loadedFor.Compilations != compilations) Message("Looking through your library...");
+        loading = state;
         try
         {
             var (loaded, unheard) = await Task.Run(() => (store.ReadAlbumSummaries(compilations, lifetime), store.CountTracks(new TrackQuery { MaximumPlayCount = 0, MediaCategory = MediaCategories.Music })), lifetime);
             if (request != generation) return;
-            albums = loaded; neverPlayedSongs = unheard; loadedFor = (version, compilations);
+            albums = loaded; neverPlayedSongs = unheard; loadedFor = state;
+            locations.Clear();
             Render();
         }
         catch (OperationCanceledException) { }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or IOException) { if (request == generation) Message("Discover couldn't read your library: " + e.Message); }
+        finally { if (request == generation) loading = null; }
     }
 
     void Message(string text)
     {
+        renderedDay = default;
+        renderGeneration++;
         content.Children.Clear();
-        content.Children.Add(Heading());
         content.Children.Add(Muted(text, 13, new Thickness(0, 18, 0, 0)));
     }
 
     void Render()
     {
         if (albums == null) return;
+        renderGeneration++;
+        renderedDay = DateTime.Today;
         var picks = DiscoverPicks.Choose(albums, DateTime.Now, neverPlayedDeal, notHeardDeal);
         Picks = picks;
         content.Children.Clear(); pendingCovers.Clear();
-        content.Children.Add(Heading());
         if (albums.Count == 0) { content.Children.Add(Muted("Add music to your library and your picks will appear here.", 13, new Thickness(0, 18, 0, 0))); return; }
         content.Children.Add(Muted("Picks from your library, based on what you've played and when. They change every day.", 13, new Thickness(0, 4, 0, 20)));
         content.Children.Add(TopRow(picks));
@@ -82,14 +106,7 @@ internal sealed class DiscoverView : UserControl
         Shelf("On this day", picks.OnThisDayAlbums == 0 ? "" : $"Added on {today.ToString("MMMM d", CultureInfo.CurrentCulture)} in earlier years · {Albums(picks.OnThisDayAlbums)}", picks.OnThisDay, a => a.AddedAt is { } added ? $"Added {added.ToLocalTime().Year} · {YearsAgo(added, today)}" : "",
             new[] { ("Shuffle these", (Action)(() => _ = actions.ShuffleAlbums(picks.OnThisDay))) });
         Shelf("Recently added", "", picks.RecentlyAdded, a => "Added " + Day(a.AddedAt, today), new[] { ("See all", actions.ShowRecentlyAdded) });
-        _ = LoadArtworkPathsAsync(picks);
-    }
-
-    static TextBlock Heading()
-    {
-        var heading = new TextBlock { Text = "Discover", FontSize = 28, FontWeight = FontWeights.Bold };
-        heading.SetResourceReference(ForegroundProperty, "TextPrimary");
-        return heading;
+        _ = LoadArtworkPathsAsync();
     }
 
     /// <summary>The album played last, to pick up again, beside the button that shuffles everything not yet heard.</summary>
@@ -160,7 +177,7 @@ internal sealed class DiscoverView : UserControl
     /// <summary>The cover sets the hero's backdrop and the colour of its Play button, as on the Now Playing stage.</summary>
     async Task LoadHeroAsync(AlbumSummary album, Image cover, ImageBrush backdrop, Button play)
     {
-        var request = generation;
+        var request = renderGeneration;
         try
         {
             var path = await Task.Run(() => store.GetTrack(album.FirstTrackId)?.Location ?? "", lifetime);
@@ -169,11 +186,10 @@ internal sealed class DiscoverView : UserControl
             {
                 var bytes = File.Exists(path) ? AudioTagWriter.ReadArtwork(path) : null;
                 if (bytes == null) return ((BitmapSource?)null, ArtworkAmbience.Analyze(null));
-                var bitmap = new BitmapImage(); using (var stream = new MemoryStream(bytes)) { bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelWidth = pixels; bitmap.StreamSource = stream; bitmap.EndInit(); }
-                bitmap.Freeze();
+                var bitmap = AlbumArtLoader.DecodeImage(bytes, pixels);
                 return ((BitmapSource?)bitmap, ArtworkAmbience.Analyze(bytes));
             }, lifetime);
-            if (request != generation || image == null) return;
+            if (request != renderGeneration || image == null) return;
             cover.Source = image; backdrop.ImageSource = ambience.Backdrop; backdrop.Opacity = 1;
             play.Background = new SolidColorBrush(ambience.Accent);
         }
@@ -266,20 +282,21 @@ internal sealed class DiscoverView : UserControl
     }
 
     /// <summary>Finds each shown album's first song, whose file holds the cover, then asks the shared loader for the covers.</summary>
-    async Task LoadArtworkPathsAsync(DiscoverPicks picks)
+    async Task LoadArtworkPathsAsync()
     {
-        var request = generation;
+        var request = renderGeneration;
         var wanted = pendingCovers.Values.Select(v => v.Album.FirstTrackId).Where(id => !locations.ContainsKey(id)).Distinct().ToArray();
         try
         {
             if (wanted.Length > 0)
             {
                 var found = await Task.Run(() => wanted.Select(id => (id, store.GetTrack(id)?.Location ?? "")).ToArray(), lifetime);
+                if (request != renderGeneration) return;
                 foreach (var (id, location) in found) locations[id] = location;
             }
         }
         catch (Exception e) when (e is OperationCanceledException or Microsoft.Data.Sqlite.SqliteException) { return; }
-        if (request != generation) return;
+        if (request != renderGeneration) return;
         foreach (var (image, (album, size)) in pendingCovers.ToArray())
         {
             if (!locations.TryGetValue(album.FirstTrackId, out var path)) continue;

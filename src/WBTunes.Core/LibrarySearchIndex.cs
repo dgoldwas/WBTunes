@@ -65,8 +65,9 @@ public sealed class LibrarySearchIndex
         songs = songList.ToArray(); artists = artistMap.Values.ToArray(); albums = albumMap.Values.ToArray();
     }
 
-    public SearchResults Search(string text, int artistLimit = 5, int albumLimit = 8, int songLimit = 8)
+    public SearchResults Search(string text, int artistLimit = 5, int albumLimit = 8, int songLimit = 8, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var timer = Stopwatch.StartNew();
         var phrase = Fold(text ?? "").Trim();
         var words = phrase.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -75,25 +76,27 @@ public sealed class LibrarySearchIndex
         var artistHits = artistMatches
             .OrderByDescending(x => x.Score).ThenBy(x => x.Item.Name, StringComparer.OrdinalIgnoreCase).Take(artistLimit)
             .Select(x => new ArtistHit(x.Item.Name, x.Item.Albums, x.Item.FirstTrackId, x.Score)).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
         var albumMatches = albums.Select(x => (Item: x, Score: ScoreAcross(x.Key, phrase, words, x.Plays, x.OwnerKey))).Where(x => x.Score > 0).ToArray();
         var albumHits = albumMatches
             .OrderByDescending(x => x.Score).ThenBy(x => x.Item.Name, StringComparer.OrdinalIgnoreCase).Take(albumLimit)
             .Select(x => new AlbumHit(x.Item.Name, x.Item.Owner, x.Item.Compilation, x.Item.Songs, x.Item.FirstTrackId, x.Score)).ToArray();
-        var songHits = TopSongs(phrase, words, songLimit, out var songTotal);
+        var songHits = TopSongs(phrase, words, songLimit, cancellationToken, out var songTotal);
         return new(artistHits, artistMatches.Length, albumHits, albumMatches.Length, songHits, songTotal, timer.Elapsed);
     }
 
-    SongHit[] TopSongs(string phrase, string[] words, int limit, out long total)
+    SongHit[] TopSongs(string phrase, string[] words, int limit, CancellationToken cancellationToken, out long total)
     {
         long matched = 0;
         // Each thread keeps only its own best few, so a one-letter search costs no more memory than a precise one.
         var best = new ConcurrentBag<(double Score, Song Song)>();
         if (songs.Length > 0)
-            Parallel.ForEach(Partitioner.Create(0, songs.Length), range =>
+            Parallel.ForEach(Partitioner.Create(0, songs.Length), new ParallelOptions { CancellationToken = cancellationToken }, range =>
             {
                 var top = new PriorityQueue<Song, double>(); long found = 0;
                 for (var i = range.Item1; i < range.Item2; i++)
                 {
+                    if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                     var song = songs[i];
                     var score = ScoreAcross(song.TitleKey, phrase, words, song.Plays, song.ArtistKey, song.AlbumKey);
                     if (score <= 0) continue;

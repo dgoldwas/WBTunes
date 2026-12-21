@@ -1,5 +1,13 @@
 # Update log
 
+## 2026.12.21.01 — 2026-12-21
+
+- **Lower idle memory use.** Floating search builds its index on first use. You can keep typing while it loads. WBTunes releases unused search and album caches after ten minutes and limits how much artwork it keeps in memory.
+- **Faster browsing.** Changing album sorts or Recently Added ranges reuses album groups. Discover keeps its shelves between visits, and playlist or settings changes no longer force a full search index rebuild.
+- **Now Playing.** Large queues load rows as you browse. Choose **Show current** to return to the playing song after scrolling away.
+- **Songs.** Right-click a column heading to switch between nine compact columns and 17 detailed columns. Existing layouts are preserved.
+- **Windows setup.** The Start menu shortcut now appears in the WarmButter folder.
+
 ## 2026.12.07.02 — 2026-12-07
 
 - **Select every song in a list, not just the 500 on the page.** After **Ctrl+A**, a **Select all N songs** link appears at the bottom of the list whenever the search, album, composer, playlist or filter holds more than one page. Edit details, Find and replace, Convert, Organize, Add to playlist, Copy, play counts and Remove then act on all of them. It stays on while you page through the list or after an edit, and ends when you click a song, change the search or filters, or choose **Select only this page**. Writing tags to many files shows a progress bar.

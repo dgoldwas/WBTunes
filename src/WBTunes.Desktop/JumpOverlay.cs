@@ -47,6 +47,7 @@ public sealed class JumpOverlay : Grid
     int? selectAfterRender;
     IReadOnlyList<JumpPlaylist> playlists = Array.Empty<JumpPlaylist>();
     LibrarySearchIndex? index;
+    CancellationTokenSource? activeSearch;
     int selected = -1, searchVersion, renderVersion, previewVersion;
     long? previewTrack = -1;
     Point lastMouse;
@@ -180,14 +181,30 @@ public sealed class JumpOverlay : Grid
         return true;
     }
 
+    public event Action? Closed;
+
+    internal void ReleaseCaches()
+    {
+        if (IsOpen) return;
+        index = null;
+        thumbs.Clear(); previews.Clear();
+        rows.Children.Clear(); shown.Clear(); selected = -1;
+        playlists = Array.Empty<JumpPlaylist>();
+        previewTrack = -1;
+        foreach (var image in covers.Concat(backdrops)) image.Source = null;
+    }
+
     public void Close()
     {
         if (!IsOpen) return;
-        searchVersion++; previewVersion++; previewTimer.Stop();
+        activeSearch?.Cancel();
+        searchVersion++; renderVersion++; previewVersion++; previewTimer.Stop();
         Visibility = Visibility.Collapsed;
         BeginAnimation(OpacityProperty, null);
         if (returnFocus is UIElement { IsVisible: true } element) element.Focus();
         else Keyboard.ClearFocus();
+        returnFocus = null;
+        Closed?.Invoke();
     }
 
     void FitToWindow()
@@ -241,12 +258,21 @@ public sealed class JumpOverlay : Grid
     /// <summary>The search runs off the UI thread so that typing never waits for it. Awaitable for checks.</summary>
     public async Task SearchAsync()
     {
+        activeSearch?.Cancel();
         var version = ++searchVersion; var text = input.Text; var library = index;
         if (text.Trim().Length == 0) { RenderIdle(); return; }
         if (library == null) { Render(Array.Empty<(string, JumpItem[])>(), text, "Getting your library ready…", ""); return; }
         int Limit(string section, int usual) => expanded.Contains(section) ? ExpandedLimit : usual;
         int artistLimit = Limit("ARTISTS", 5), albumLimit = Limit("ALBUMS", 8), songLimit = Limit("SONGS", 8);
-        var found = await Task.Run(() => library.Search(text, artistLimit, albumLimit, songLimit));
+        using var request = new CancellationTokenSource();
+        activeSearch = request;
+        SearchResults found;
+        try
+        {
+            found = await Task.Run(() => library.Search(text, artistLimit, albumLimit, songLimit, request.Token), request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
+        finally { if (activeSearch == request) activeSearch = null; }
         if (version != searchVersion || !IsOpen) return;
         var sections = BuildSections(found, MatchingPlaylists(text));
         Render(sections, text, sections.Length == 0 ? $"Nothing in your library matches “{text.Trim()}”." : "", $"Searched {library.SongCount:N0} songs in {Math.Max(1, found.Elapsed.TotalMilliseconds):N0} ms");
@@ -409,7 +435,7 @@ public sealed class JumpOverlay : Grid
                     bitmap = await Task.Run(() => Decode(readArtwork(trackId), pixels));
                 }
                 finally { thumbGate.Release(); }
-                if (bitmap == null) return;
+                if (bitmap == null || version != renderVersion) return;
                 if (thumbs.Count >= ThumbCacheSize) thumbs.Clear();
                 thumbs[trackId] = bitmap;
             }
@@ -436,9 +462,9 @@ public sealed class JumpOverlay : Grid
                 });
             }
             catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { art = none; }
+            if (version != previewVersion || !IsOpen) return;
             if (previews.Count >= PreviewCacheSize) previews.Clear();
             previews[id] = art;
-            if (version != previewVersion || !IsOpen) return;
         }
         previewTrack = trackId;
         NowPlayingStage.Crossfade(covers, ref visibleCover, art.Cover);
@@ -452,9 +478,7 @@ public sealed class JumpOverlay : Grid
         if (bytes == null || bytes.Length == 0) return null;
         try
         {
-            using var stream = new MemoryStream(bytes);
-            var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = pixels; image.StreamSource = stream; image.EndInit(); image.Freeze();
-            return image;
+            return AlbumArtLoader.DecodeImage(bytes, pixels);
         }
         catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or InvalidOperationException) { return null; }
     }

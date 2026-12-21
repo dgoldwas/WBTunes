@@ -128,6 +128,7 @@ public sealed partial class LibraryStore
         MigrateEditedFields(c);
         MigrateMediaCategory(c, DatabasePath);
         MigrateAudioRates(c);
+        InitializeViewVersions(c);
         // Only rows this would actually change: update triggers fire even for no-op updates, which marked the library changed on every launch.
         // The kind index lets both checks read Kind alone instead of scanning the whole table at every launch.
         using (var kindMigration = c.CreateCommand())
@@ -363,6 +364,48 @@ public sealed partial class LibraryStore
         cmd.CommandText = "SELECT value FROM catalog_generation WHERE id=1";
         return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
+    // Keep these dependencies aligned with ReadSearchRows and ReadAlbumSummaries.
+    // Persistent triggers also see imports and edits made by other processes.
+    static void InitializeViewVersions(SqliteConnection connection)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS view_versions(id INTEGER PRIMARY KEY CHECK(id=1), search INTEGER NOT NULL, discover INTEGER NOT NULL);
+            INSERT OR IGNORE INTO view_versions VALUES(1,0,0);
+            CREATE TRIGGER IF NOT EXISTS views_insert AFTER INSERT ON tracks BEGIN
+              UPDATE view_versions SET search=search+1, discover=discover+1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS views_delete AFTER DELETE ON tracks BEGIN
+              UPDATE view_versions SET search=search+1, discover=discover+1;
+            END;
+            """;
+        cmd.ExecuteNonQuery();
+        const string common = "id,artist,album_artist,album,compilation,imported_plays,local_plays";
+        AddTrigger("search", common + ",title,duration_ms");
+        AddTrigger("discover", common + ",last_played,local_last_played,date_added,year,media_category,location");
+
+        void AddTrigger(string view, string fields)
+        {
+            // Metadata writes can include unchanged columns. Compare values before invalidating.
+            var changed = string.Join(" OR ", fields.Split(',').Select(field => $"old.{field} IS NOT new.{field}"));
+            cmd.CommandText = $"""
+                CREATE TRIGGER IF NOT EXISTS views_{view}_update AFTER UPDATE OF {fields} ON tracks
+                WHEN {changed} BEGIN UPDATE view_versions SET {view}={view}+1; END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public (long Search, long Discover) GetViewVersions()
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT search,discover FROM view_versions WHERE id=1";
+        using var row = cmd.ExecuteReader();
+        if (!row.Read()) throw new InvalidOperationException("Missing library view versions.");
+        return (row.GetInt64(0), row.GetInt64(1));
+    }
+
     public string? GetSetting(string key)
     {
         using var c = Open();
@@ -887,6 +930,9 @@ public sealed partial class LibraryStore
 
     /// <param name="limit">The number of albums, or -1 for all of them.</param>
     private IReadOnlyList<VisualAlbum> ReadVisualAlbums(TrackQuery query, int offset, int limit, bool groupCompilations, CancellationToken cancellationToken, string sortBy, string? addedSince)
+        => GroupVisualAlbums(query, groupCompilations, cancellationToken).Order(sortBy, addedSince, offset, limit, cancellationToken);
+
+    public VisualAlbumGroups GroupVisualAlbums(TrackQuery query, bool groupCompilations, CancellationToken cancellationToken = default)
     {
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested();
@@ -916,18 +962,32 @@ public sealed partial class LibraryStore
                 merged[key] = (album, firstId, year);
             }
         cancellationToken.ThrowIfCancellationRequested();
-        var text = StringComparer.InvariantCultureIgnoreCase;
-        var found = addedSince == null ? merged.Values : merged.Values.Where(x => string.CompareOrdinal(x.Album.DateAdded, addedSince) >= 0);
-        var ordered = sortBy switch
+        return new VisualAlbumGroups(merged.Values.ToArray());
+    }
+
+    public sealed class VisualAlbumGroups
+    {
+        readonly (VisualAlbum Album, long FirstId, long Year)[] groups;
+        internal VisualAlbumGroups((VisualAlbum Album, long FirstId, long Year)[] groups) => this.groups = groups;
+
+        public IReadOnlyList<VisualAlbum> Order(string sortBy, string? addedSince = null, int offset = 0, int limit = -1, CancellationToken cancellationToken = default)
         {
-            "Album" => found.OrderBy(x => x.Album.Album, text).ThenBy(x => x.Album.Artist, text),
-            "Tracks" => found.OrderByDescending(x => x.Album.TrackCount).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
-            "Year" => found.OrderByDescending(x => x.Year).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
-            "RecentlyAdded" => found.OrderByDescending(x => x.Album.DateAdded, StringComparer.Ordinal).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
-            _ => found.OrderBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text)
-        };
-        var rows = ordered.ThenBy(x => x.Album.Compilation).ThenBy(x => x.FirstId).Select(x => x.Album).Skip(offset);
-        return (limit < 0 ? rows : rows.Take(limit)).ToList();
+            cancellationToken.ThrowIfCancellationRequested();
+            var text = StringComparer.InvariantCultureIgnoreCase;
+            var found = addedSince == null ? groups : groups.Where(x => string.CompareOrdinal(x.Album.DateAdded, addedSince) >= 0);
+            var ordered = sortBy switch
+            {
+                "Album" => found.OrderBy(x => x.Album.Album, text).ThenBy(x => x.Album.Artist, text),
+                "Tracks" => found.OrderByDescending(x => x.Album.TrackCount).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
+                "Year" => found.OrderByDescending(x => x.Year).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
+                "RecentlyAdded" => found.OrderByDescending(x => x.Album.DateAdded, StringComparer.Ordinal).ThenBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text),
+                _ => found.OrderBy(x => x.Album.Artist, text).ThenBy(x => x.Album.Album, text)
+            };
+            var rows = ordered.ThenBy(x => x.Album.Compilation).ThenBy(x => x.FirstId).Select(x => x.Album).Skip(offset);
+            var result = (limit < 0 ? rows : rows.Take(limit)).ToList();
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
     }
     /// <summary>Albums are one when their names and owners match as WBTUNES_NOCASE matches them.</summary>
     private sealed class AlbumGroupComparer : IEqualityComparer<(string Album, string Owner, bool Compilation)>
@@ -997,6 +1057,14 @@ public sealed partial class LibraryStore
 
     /// <summary>Everything the search index needs from every track, read in one pass.</summary>
     public IReadOnlyList<SearchRow> ReadSearchRows(CancellationToken cancellationToken = default)
+        => EnumerateSearchRows(cancellationToken).ToList();
+
+    // Let the index share repeated artist and album names as SQLite yields them.
+    // Materializing all rows first would keep a second copy alive throughout the build.
+    public LibrarySearchIndex BuildSearchIndex(bool groupCompilations, CancellationToken cancellationToken = default)
+        => new(EnumerateSearchRows(cancellationToken), groupCompilations);
+
+    IEnumerable<SearchRow> EnumerateSearchRows(CancellationToken cancellationToken)
     {
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested();
@@ -1004,10 +1072,8 @@ public sealed partial class LibraryStore
         using var cmd = c.CreateCommand();
         cmd.CommandText = "SELECT id,title,artist,album_artist,album,compilation,imported_plays+local_plays,duration_ms FROM tracks";
         using var r = cmd.ExecuteReader();
-        var rows = new List<SearchRow>();
         string Text(int column) => r.IsDBNull(column) ? "" : r.GetString(column);
-        while (r.Read()) rows.Add(new SearchRow(r.GetInt64(0), Text(1), Text(2), Text(3), Text(4), !r.IsDBNull(5) && r.GetInt64(5) != 0, r.IsDBNull(6) ? 0 : r.GetInt64(6), r.IsDBNull(7) ? 0 : r.GetInt64(7)));
-        return rows;
+        while (r.Read()) yield return new SearchRow(r.GetInt64(0), Text(1), Text(2), Text(3), Text(4), !r.IsDBNull(5) && r.GetInt64(5) != 0, r.IsDBNull(6) ? 0 : r.GetInt64(6), r.IsDBNull(7) ? 0 : r.GetInt64(7));
     }
 
     /// <summary>Builds a lightweight playback queue for the entire matching view, independent of page offset/size.</summary>

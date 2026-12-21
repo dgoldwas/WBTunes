@@ -21,7 +21,9 @@ internal sealed class VisualAlbumsWindow : UserControl
     /// <summary>What an album list for the query depends on, so the list is read again only once that changes; null when it can't be told and each page reads it.</summary>
     public Func<TrackQuery, string?>? ListVersion { get; set; }
     // The albums of the last few lists shown, so paging and switching between Albums and Recently Added don't group the library again.
+    readonly List<(string Key, LibraryStore.VisualAlbumGroups Groups)> albumGroups = new();
     readonly List<(string Key, IReadOnlyList<LibraryStore.VisualAlbum> Albums)> albumLists = new();
+    CancellationTokenSource? albumRequest;
     /// <summary>What the window shows of its place in the list, for the page controls in the main window's footer.</summary>
     public string PageLabel { get; private set; } = "";
     public bool CanPreviousPage => canPrevious;
@@ -146,11 +148,22 @@ internal sealed class VisualAlbumsWindow : UserControl
         if (item != null && sortBox.SelectedItem != item) sortBox.SelectedItem = item;
         else { albumSortBy = sort; saveRecentlyAdded(value); offset = 0; SaveNavigation(); _ = ShowAlbumsAsync(); }
     }
-    public void Shutdown() { lifetime.Cancel(); lifetime.Dispose(); }
+    internal void ReleaseCaches()
+    {
+        albumRequest?.Cancel();
+        generation++;
+        albumLists.Clear(); albumGroups.Clear(); artworkCache.Clear();
+        visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); sections.Children.Clear(); playlistRows.Children.Clear();
+        shownTrackList = null; shownTracks = Array.Empty<Track>();
+    }
+    public void Shutdown() { lifetime.Cancel(); albumRequest?.Dispose(); lifetime.Dispose(); }
     void SaveNavigation() => saveNavigation(selectedArtist, artistMode, offset);
     async Task ShowAlbumsAsync()
     {
-        var token = lifetime.Token; var request = ++generation;
+        albumRequest?.Cancel();
+        albumRequest?.Dispose();
+        albumRequest = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var token = albumRequest.Token; var request = ++generation;
         heading.Text = playlistMode ? playlistHeading : artistMode ? "Your artists" : selectedArtist ?? (recentlyAddedMode ? "Recently Added" : "Your albums");
         visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); sections.Children.Clear(); playlistRows.Children.Clear();
         shownTrackList = null; shownTracks = Array.Empty<Track>();
@@ -223,13 +236,25 @@ internal sealed class VisualAlbumsWindow : UserControl
             var addedSince = grouped ? RecentlyAdded.AddedSince(recentlyAddedRange, today) : null;
             var groupAlbums = groupCompilations && selectedArtist == null;
             var version = ListVersion?.Invoke(browseQuery);
-            var key = version == null ? null : string.Join("\n", version, System.Text.Json.JsonSerializer.Serialize(browseQuery), groupAlbums, albumSortBy, addedSince);
+            var groupKey = version == null ? null : string.Join("\n", version, System.Text.Json.JsonSerializer.Serialize(browseQuery), groupAlbums);
+            var sort = albumSortBy;
+            var key = groupKey == null ? null : string.Join("\n", groupKey, sort, addedSince);
             var kept = key == null ? -1 : albumLists.FindIndex(list => list.Key == key);
             IReadOnlyList<LibraryStore.VisualAlbum> all;
             if (kept >= 0) { all = albumLists[kept].Albums; albumLists.RemoveAt(kept); }
             else
             {
-                all = await Task.Run(() => store.QueryAllVisualAlbums(browseQuery, groupAlbums, token, albumSortBy, addedSince), token);
+                var cached = albumGroups.FindIndex(entry => entry.Key == groupKey);
+                var groups = cached >= 0 ? albumGroups[cached].Groups :
+                    await Task.Run(() => store.GroupVisualAlbums(browseQuery, groupAlbums, token), token);
+                if (token.IsCancellationRequested || request != generation) return;
+                if (groupKey != null)
+                {
+                    if (cached >= 0) albumGroups.RemoveAt(cached);
+                    albumGroups.Insert(0, (groupKey, groups));
+                    if (albumGroups.Count > 2) albumGroups.RemoveAt(2);
+                }
+                all = await Task.Run(() => groups.Order(sort, addedSince, cancellationToken: token), token);
                 if (token.IsCancellationRequested || request != generation) return;
             }
             if (key != null) { albumLists.Insert(0, (key, all)); if (albumLists.Count > 4) albumLists.RemoveAt(4); }
@@ -301,7 +326,7 @@ internal sealed class VisualAlbumsWindow : UserControl
             BitmapImage? bitmap;
             try { bitmap = await Task.Run(() => {
                 token.ThrowIfCancellationRequested(); var bytes = AudioTagWriter.ReadArtwork(path); if (bytes == null) return null;
-                using var stream = new MemoryStream(bytes); var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = pixels; image.StreamSource = stream; image.EndInit(); image.Freeze(); return image;
+                return AlbumArtLoader.DecodeImage(bytes, pixels);
             }, token); } finally { artworkGate.Release(); }
             if (!token.IsCancellationRequested && request == generation && bitmap != null && pixels == ArtworkPixels(target))
             {
@@ -479,6 +504,7 @@ internal sealed class VisualAlbumsWindow : UserControl
     }
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
+        albumRequest?.Cancel();
         var token = lifetime.Token; var request = ++generation;
         heading.Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
         visibleArtwork.Clear(); root.Children.Clear(); SetPaging("", false, false);

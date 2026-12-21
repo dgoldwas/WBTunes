@@ -90,6 +90,16 @@ internal static class Program
                 window.Width = originalWindowWidth; window.Height = originalWindowHeight; window.UpdateLayout();
                 Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");
                 var grid = (DataGrid)window.FindName("TracksGrid");
+                var presets = new ContextMenu();
+                typeof(MainWindow).GetMethod("PopulateColumnMenu", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { presets, true });
+                int VisibleFields() => grid.Columns.Count(c => !string.IsNullOrEmpty(c.SortMemberPath) && c.Visibility == Visibility.Visible);
+                if (VisibleFields() != 9) throw new Exception("A new library should start with nine song fields");
+                foreach (var (label, expected) in new[] { ("Detailed columns", 17), ("Compact columns", 9) })
+                {
+                    presets.Items.OfType<MenuItem>().Single(item => Equals(item.Header, label)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    if (VisibleFields() != expected) throw new Exception(label + " showed the wrong fields");
+                }
+                Console.WriteLine("PASS Song column presets switch between nine and seventeen fields");
                 var header = Descendants(grid).OfType<DataGridColumnHeader>().FirstOrDefault(h => h.Column is { CanUserResize: true });
                 if (header?.ContextMenu == null || ReferenceEquals(header.ContextMenu, grid.ContextMenu)) throw new Exception("Column header did not get its own context menu");
                 Console.WriteLine("PASS Column headers have a dedicated context menu separate from track actions");
@@ -103,9 +113,27 @@ internal static class Program
                 if (tracksView.Visibility != Visibility.Collapsed || visualHost.Visibility != Visibility.Visible || visualHost.Content is not UserControl || songsView.IsEnabled == false)
                     throw new Exception("Albums view did not replace the song table with an embedded visual browser");
                 Console.WriteLine("PASS Albums view is embedded beside the existing song table");
+                {
+                    const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+                    var gallery = visualHost.Content;
+                    var sortBox = (ComboBox)gallery.GetType().GetField("sortBox", fields)!.GetValue(gallery)!;
+                    var cache = (System.Collections.IList)gallery.GetType().GetField("albumGroups", fields)!.GetValue(gallery)!;
+                    for (int retry = 0; retry < 40 && cache.Count == 0; retry++) await Task.Delay(50);
+                    typeof(MainWindow).GetMethod("ReleaseIdleCaches", fields)!.Invoke(window, null);
+                    var groups = cache[0];
+                    var original = sortBox.SelectedItem;
+                    sortBox.SelectedItem = sortBox.Items.OfType<ComboBoxItem>().First(i => Equals(i.Tag, "Year"));
+                    await Task.Delay(150);
+                    if (cache.Count != 1 || !Equals(groups, cache[0])) throw new Exception("Album sort repeated grouping");
+                    sortBox.SelectedItem = original;
+                    Console.WriteLine("PASS Changing album sort reuses the existing groups");
+                }
                 songsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); window.UpdateLayout();
                 if (tracksView.Visibility != Visibility.Visible || visualHost.Visibility != Visibility.Collapsed || albumsView.IsEnabled == false)
                     throw new Exception("Songs view did not restore the song table");
+                typeof(MainWindow).GetMethod("ReleaseIdleCaches", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+                if (((System.Collections.IList)visualHost.Content.GetType().GetField("albumGroups", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(visualHost.Content)!).Count != 0)
+                    throw new Exception("Hidden album groups remained cached after idle cleanup");
                 Console.WriteLine("PASS Songs and Albums view selection restores the matching library pane");
                 header.ApplyTemplate();
                 var gripper = (Thumb?)header.Template.FindName("PART_RightHeaderGripper", header);
@@ -451,6 +479,7 @@ internal static class Program
                 }
                 await InlineEdit("Inline before", "Title", "Inline after");
                 if (liveStore.GetTrack(inlineId)!.Title != "Inline after" || (await WBTunes.Audio.AudioMetadata.ReadAsync(inlineFile)).Title != "Inline after") throw new Exception("Inline title edit did not reach the library and file");
+                grid.Columns.First(c => c.SortMemberPath == "Composer").Visibility = Visibility.Visible;
                 await InlineEdit("Inline after", "Composer", "Inline composer");
                 if (liveStore.GetTrack(inlineId)!.Composer != "Inline composer") throw new Exception("Inline composer edit did not save");
                 await InlineEdit("Inline missing", "Title", "Should not save");
@@ -670,6 +699,8 @@ internal static class Program
                     var playingField = windowType.GetField("current", BindingFlags.NonPublic | BindingFlags.Instance)!; var markers = windowType.GetMethod("UpdatePlayingMarkers", BindingFlags.NonPublic | BindingFlags.Instance)!;
                     var savedCurrent = playingField.GetValue(window);
                     playingField.SetValue(window, liveStore.GetTrack(blockTracks[2])); markers.Invoke(window, new object[] { true });
+                    // Starting playback can refresh the list and replace its album headings.
+                    blocks = Blocks();
                     var rowsNow = grid.Items.Cast<MainWindow.TrackRow>().ToArray();
                     if (rowsNow.Count(r => r.IsPlaying) != 1 || !rowsNow.Single(r => r.IsPlaying).Track.Id.Equals(blockTracks[2]) || !blocks[0].IsPlaying || blocks[1].IsPlaying) throw new Exception("The playing song or its album was not marked");
                     playingField.SetValue(window, savedCurrent); markers.Invoke(window, new object[] { true });
@@ -719,6 +750,14 @@ internal static class Program
                         throw new Exception("Discover did not replace the song list and its filters with its picks");
                     if (shown.LastPlayed == null || shown.NeverPlayedAlbums == 0) throw new Exception("Discover did not show the last-played album or the never-played albums");
                     discoverHost.UpdateLayout();
+                    liveStore.SetSetting("unrelated", "value");
+                    windowType.GetMethod("ShowDiscover", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+                    await Task.Delay(200);
+                    if (!ReferenceEquals(shown, discoverHost.Content!.GetType().GetProperty("Picks", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(discoverHost.Content)))
+                        throw new Exception("Unchanged Discover rebuilt its shelves");
+                    if (((TextBlock)window.FindName("ViewTitle")).Text != "Discover" ||
+                        Descendants(discoverHost).OfType<TextBlock>().Any(x => x.Text == "Discover"))
+                        throw new Exception("Discover should have one heading in the main window");
                     var shuffleUnheard = Descendants(discoverHost).OfType<Button>().First(b => Descendants(b).OfType<TextBlock>().Any(t => t.Text == "Shuffle unplayed songs"));
                     shuffleUnheard.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await Task.Delay(800);
                     var unheardQueue = ((IReadOnlyList<QueueEntry>)windowType.GetField("queue", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!).Select(e => e.TrackId).ToArray();
@@ -955,6 +994,17 @@ internal static class Program
                     using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
                 }
                 static double Luma(Color color) => (.2126 * color.R + .7152 * color.G + .0722 * color.B) / 255;
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+                static (WeakReference Original, System.Windows.Media.Imaging.BitmapImage Thumbnail) Thumbnail()
+                {
+                    var bytes = SolidPng(0xC0, 0x20, 0x20);
+                    var decode = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.AlbumArtLoader")!.GetMethod("DecodeImage", BindingFlags.Static | BindingFlags.NonPublic)!;
+                    return (new WeakReference(bytes), (System.Windows.Media.Imaging.BitmapImage)decode.Invoke(null, new object[] { bytes, 24 })!);
+                }
+                var decoded = Thumbnail();
+                GC.Collect();
+                if (decoded.Original.IsAlive || decoded.Thumbnail.PixelWidth != 24) throw new Exception("The thumbnail retained the original artwork or failed to decode");
+                Console.WriteLine("PASS A cached thumbnail releases its original artwork bytes");
                 var redAccent = ArtworkAmbience.Analyze(SolidPng(0xC0, 0x20, 0x20)).Accent;
                 if (redAccent.R <= redAccent.G || redAccent.R <= redAccent.B || Luma(redAccent) < .3) throw new Exception($"A red cover gave the accent {redAccent}");
                 if (ArtworkAmbience.Analyze(SolidPng(0x80, 0x80, 0x80)).Accent != ArtworkAmbience.NeutralAccent) throw new Exception("A grey cover was given a colour");
@@ -972,12 +1022,19 @@ internal static class Program
                     var jumpOpener = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Jump opener", Artist = "Jump artist", Album = "Jump album", TrackNumber = 1, Location = System.IO.Path.Combine(App.DataDirectory, "jump-opener.mp3") });
                     var jumpStranger = liveStore.AddTrack(new WBTunes.Core.Track { Title = "Jump stranger", Artist = "Someone else", Album = "Jump album", TrackNumber = 1, Location = System.IO.Path.Combine(App.DataDirectory, "jump-stranger.mp3") });
                     await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
-                    await (Task)windowType.GetMethod("BuildSearchIndexAsync", stageFlags)!.Invoke(window, new object[] { ((long)-2, true) })!;
+                    var indexField = windowType.GetField("searchIndex", stageFlags)!;
+                    var beforeSetting = indexField.GetValue(window);
+                    liveStore.SetSetting("unrelated", "again");
+                    await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
+                    if (beforeSetting == null || !ReferenceEquals(beforeSetting, indexField.GetValue(window)))
+                        throw new Exception("An unrelated setting rebuilt the search index");
+                    liveStore.RecordPlay(jumpTrack);
                     var openJump = windowType.GetMethod("OpenJump", stageFlags)!; var jumpField = windowType.GetField("jump", stageFlags)!;
                     openJump.Invoke(window, new object[] { "jump tar" });
                     var overlay = (JumpOverlay)jumpField.GetValue(window)!;
                     // Opening Jump rebuilds the index when the library has changed, and the rebuild searches again; wait for it so this search is the last.
                     await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
+                    if (ReferenceEquals(beforeSetting, indexField.GetValue(window))) throw new Exception("Jump did not update play ranking");
                     await overlay.SearchAsync(); window.UpdateLayout();
                     if (!overlay.IsOpen || overlay.Text != "jump tar") throw new Exception("Jump did not open with the typed text");
                     if (overlay.SelectedItem is not { Kind: JumpKind.Song, Title: "Jump target" }) throw new Exception("Jump did not highlight the matching song: " + overlay.SelectedItem);
@@ -987,6 +1044,18 @@ internal static class Program
                     if (!overlay.TakeStrayText("g") || overlay.Text != "jump targ") throw new Exception("A letter typed before Jump had focus was lost");
                     PressJumpKey(window, Key.Escape);
                     if (overlay.IsOpen) throw new Exception("Esc did not close Jump");
+                    var expire = windowType.GetMethod("ReleaseIdleCaches", stageFlags)!;
+                    if (overlay.Index == null) throw new Exception("Closing Jump discarded the warm index immediately");
+                    expire.Invoke(window, null);
+                    if (indexField.GetValue(window) != null || overlay.Index != null || overlay.Results.Count != 0)
+                        throw new Exception("Idle search retained its index or results");
+                    openJump.Invoke(window, new object[] { "jump tar" });
+                    await (Task)windowType.GetMethod("RefreshSearchIndexAsync", stageFlags)!.Invoke(window, null)!;
+                    expire.Invoke(window, null);
+                    await overlay.SearchAsync();
+                    if (overlay.SelectedItem?.Title != "Jump target") throw new Exception("Cold search lost its query or idle cleanup interrupted an active search");
+                    overlay.Close();
+                    Console.WriteLine("PASS Idle cleanup releases hidden search results and preserves an open search");
                     var hit = new WBTunes.Core.AlbumHit("Jump album", "Jump artist", false, 1, jumpTrack, 1);
                     var albumEntries = liveStore.QueryQueue(typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.VisualAlbumsWindow")!.GetMethod("AlbumQuery", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object?[] { new WBTunes.Core.TrackQuery(), hit.Album, hit.Owner, false, null, true }) as WBTunes.Core.TrackQuery ?? throw new Exception("No album query"));
                     if (albumEntries.Count != 2 || albumEntries.All(x => x.TrackId != jumpTrack)) throw new Exception("A Jump album does not resolve to its songs");
@@ -1105,6 +1174,7 @@ internal static class Program
                     if (!positionTexts.Any(text => text.Text == "3 of 12" && text.Visibility == Visibility.Visible) || positionTexts.Any(text => text.Text == "" && text.Visibility == Visibility.Visible)) throw new Exception("The album position is not shown under the song, or an empty one still takes up room");
                     windowType.GetField("queueIndex", stageFlags)!.SetValue(window, 4); refreshStageQueue.Invoke(window, null);
                     if (!ReferenceEquals(stage.QueueEntries, firstRows) || !rows[4].IsCurrent || rows[2].IsCurrent || stage.QueueHeading != "Song 5 of 5") throw new Exception("Moving on a song should only move the marker");
+                    await CheckLargeQueue(window, stage, ids[0]);
                     windowType.GetField("queue", stageFlags)!.SetValue(window, Array.Empty<WBTunes.Core.QueueEntry>()); windowType.GetField("queueIndex", stageFlags)!.SetValue(window, -1); refreshStageQueue.Invoke(window, null);
                     Console.WriteLine("PASS Now Playing lists the whole sequence and marks the current song");
                 }
@@ -1217,6 +1287,34 @@ internal static class Program
         if (UpdateService.ParseLatestRelease(release.Replace("\"prerelease\":false", "\"prerelease\":true"), "2026.11.07.02") != null) throw new Exception("A prerelease was offered as an update");
         if (UpdateService.ParseLatestRelease(release.Replace("-Setup.exe", "-Other.exe"), "2026.11.07.02") != null) throw new Exception("A release without an installer was offered as an update");
     }
+    private static async Task CheckLargeQueue(MainWindow window, NowPlayingStage stage, long trackId)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var source = Enumerable.Repeat(new QueueEntry(trackId, null), 321464).ToArray();
+        typeof(MainWindow).GetField("queueIndex", flags)!.SetValue(window, 300000);
+        typeof(MainWindow).GetField("queue", flags)!.SetValue(window, source);
+        var refresh = typeof(MainWindow).GetMethod("RefreshNowPlayingQueue", flags)!;
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        refresh.Invoke(window, null);
+        if (GC.GetAllocatedBytesForCurrentThread() - start > 1024 * 1024)
+            throw new Exception("Refreshing the queue allocated more than 1 MiB before layout");
+        var rows = stage.QueueEntries;
+        if (rows.Count != source.Length || !rows[300000].IsCurrent || rows[299999].IsCurrent ||
+            !ReferenceEquals(rows[300000], rows[300000]) || ((System.Collections.IList)rows).IndexOf(rows[299999]) != 299999)
+            throw new Exception("Repeated tracks lost their position in the queue");
+        await Task.Delay(500);
+        var list = Descendants(stage).OfType<ListBox>().Single();
+        var scroller = Descendants(list).OfType<ScrollViewer>().First();
+        var jump = Descendants(stage).OfType<Button>().Single(b => Equals(b.Content, "Show current"));
+        scroller.ScrollToTop();
+        for (int i = 0; i < 40 && !jump.IsVisible; i++) await Task.Delay(50);
+        if (!jump.IsVisible) throw new Exception("Cannot return to the current song after scrolling away");
+        jump.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 40 && jump.IsVisible; i++) await Task.Delay(50);
+        if (jump.IsVisible || scroller.VerticalOffset > 300000 || scroller.VerticalOffset + scroller.ViewportHeight <= 300000)
+            throw new Exception("Show current did not bring the playing row back into view");
+    }
+
     private static int RunIsolated()
     {
         var dataDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes.DesktopChecks-" + Guid.NewGuid().ToString("N"));
