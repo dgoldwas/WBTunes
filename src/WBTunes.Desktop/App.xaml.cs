@@ -15,6 +15,12 @@ public partial class App : Application
     }
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (!HasDataOverride) LegacyInstallation.Repair();
+        if (e.Args is ["--repair-legacy-install"])
+        {
+            Shutdown();
+            return;
+        }
         try
         {
             if (!HasDataOverride) LibraryDataMigration.MigrateIfNeeded(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WBTunes"), DataDirectory);

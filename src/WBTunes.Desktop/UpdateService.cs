@@ -119,7 +119,7 @@ public static class UpdateService
         File.WriteAllText(script, HelperScript);
         try { File.Delete(ResultPath); } catch (IOException) { }
         var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WarmButter", "WBTunes", "WBTunes.exe");
-        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = WorkDirectory };
         foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
             "-ProcessId", Environment.ProcessId.ToString(), "-Setup", setupPath, "-Version", version,
             "-Installed", installed, "-Current", Environment.ProcessPath ?? installed, "-Result", ResultPath })
@@ -148,12 +148,15 @@ public static class UpdateService
         $outcome = "failed: setup did not run"
         try {
             $process = Start-Process -FilePath $Setup -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS' -Verb RunAs -Wait -PassThru -ErrorAction Stop
-            if ($process.ExitCode -eq 0) { $outcome = "installed $Version" } else { $outcome = "failed: setup exited with code $($process.ExitCode)" }
+            if ($process.ExitCode -ne 0) { throw "Setup exited with code $($process.ExitCode)" }
+            $actual = (Get-Item -LiteralPath $Installed -ErrorAction Stop).VersionInfo.ProductVersion
+            if ($actual -ne $Version) { throw "Expected WBTunes $Version at $Installed but found $actual" }
+            $outcome = "installed $Version"
         } catch { $outcome = "failed: $($_.Exception.Message)" }
         Set-Content -LiteralPath $Result -Value $outcome -Encoding utf8
         $app = if ($outcome -like 'installed*' -and (Test-Path -LiteralPath $Installed)) { $Installed } else { $Current }
         # Started from this unelevated helper, WBTunes runs as the user rather than as administrator.
-        if (Test-Path -LiteralPath $app) { Start-Process -FilePath $app }
+        if (Test-Path -LiteralPath $app) { Start-Process -FilePath $app -WorkingDirectory (Split-Path -Parent $app) }
         if ($outcome -like 'installed*') { Remove-Item -LiteralPath $Setup -ErrorAction SilentlyContinue }
         """;
 

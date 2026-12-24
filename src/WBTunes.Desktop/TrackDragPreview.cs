@@ -2,18 +2,22 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using WBTunes.Core;
 
 namespace WBTunes.Desktop;
 
-/// <summary>Noninteractive chip that follows the cursor during an in-app drag: a count in the tint, the first title, and how many more.
+/// <summary>Noninteractive chip that follows the cursor while songs are dragged: a count in the tint, the first title, and how many more.
 /// One small chip rather than a picture of the rows, so the drag stays light however much is selected.</summary>
 internal sealed class TrackDragPreview : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)] private struct ScreenPoint { public int X; public int Y; }
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out ScreenPoint point);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(IntPtr window, int index, int value);
+    private const int ExtendedStyle = -20, Transparent = 0x20;
     private readonly Window owner;
     private readonly Popup popup;
     private readonly DispatcherTimer timer;
@@ -39,6 +43,8 @@ internal sealed class TrackDragPreview : IDisposable
         popup = new Popup { PlacementTarget = owner, Placement = PlacementMode.Relative, AllowsTransparency = true, StaysOpen = true, IsHitTestVisible = false, Child = chip };
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         timer.Tick += UpdatePosition; UpdatePosition(null, EventArgs.Empty); popup.IsOpen = true; timer.Start();
+        // At a screen edge the chip is pushed back under the pointer, where it would take the drop from the folder below it.
+        if (PresentationSource.FromVisual(chip) is HwndSource window) SetWindowLong(window.Handle, ExtendedStyle, GetWindowLong(window.Handle, ExtendedStyle) | Transparent);
     }
     private void UpdatePosition(object? sender, EventArgs e)
     {

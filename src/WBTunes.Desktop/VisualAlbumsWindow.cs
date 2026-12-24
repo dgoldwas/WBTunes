@@ -370,20 +370,20 @@ internal sealed class VisualAlbumsWindow : UserControl
             start = null; begin();
         };
     }
-    /// <summary>Drags an album's songs to a playlist, the same payload a drag from the song list carries.</summary>
+    /// <summary>Drags an album's songs to a playlist or a folder in Explorer, the same payload a drag from the song list carries.</summary>
     internal static void BeginAlbumDrag(LibraryStore store, FrameworkElement source, TrackQuery albumQuery, string heading, string detail)
     {
-        var ids = store.QueryTracks(albumQuery).Select(track => track.Id).ToArray();
-        if (ids.Length > 0) BeginTrackDrag(source, ids, ids.Length == 1 ? "1 track" : $"{ids.Length:N0} tracks", $"{heading} · {detail}");
+        var tracks = store.QueryTracks(albumQuery);
+        if (tracks.Count > 0) BeginTrackDrag(source, tracks, tracks.Count == 1 ? "1 track" : $"{tracks.Count:N0} tracks", $"{heading} · {detail}");
     }
-    internal static void BeginTrackDrag(FrameworkElement source, long[] ids, string heading, string detail)
+    internal static void BeginTrackDrag(FrameworkElement source, IReadOnlyList<Track> tracks, string heading, string detail)
     {
         if (Window.GetWindow(source) is not { } owner) return;
-        var data = new DataObject(); data.SetData("WBTunesTracks", ids);
+        var data = new DataObject(); data.SetData("WBTunesTracks", tracks.Select(track => track.Id).ToArray());
         using var preview = new TrackDragPreview(owner, heading, detail);
-        DragDrop.DoDragDrop(source, data, DragDropEffects.Copy);
+        DragDrop.DoDragDrop(source, TrackFileDrag.Create(data, () => tracks.Select(track => track.Location)), DragDropEffects.Copy);
     }
-    /// <summary>Lets the selected songs of an album be dragged to a playlist. Pressing one of several selected songs waits for the release, so the drag keeps the whole selection.</summary>
+    /// <summary>Lets the selected songs of an album be dragged to a playlist or a folder in Explorer. Pressing one of several selected songs waits for the release, so the drag keeps the whole selection.</summary>
     static void TrackListDrag(ListBox list)
     {
         ListBoxItem? pressed = null; Point start = default; bool deferred = false;
@@ -408,7 +408,7 @@ internal sealed class VisualAlbumsWindow : UserControl
             pressed = null; deferred = false;
             var tracks = list.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray();
             if (tracks.Length == 0) return;
-            BeginTrackDrag(list, tracks.Select(track => track.Id).ToArray(), tracks.Length == 1 ? "1 track" : $"{tracks.Length:N0} tracks", tracks[0].Title + (tracks.Length > 1 ? "  + more" : ""));
+            BeginTrackDrag(list, tracks, tracks.Length == 1 ? "1 track" : $"{tracks.Length:N0} tracks", tracks[0].Title + (tracks.Length > 1 ? "  + more" : ""));
         };
         static ListBoxItem? ItemAt(object? source)
         {
@@ -540,7 +540,7 @@ internal sealed class VisualAlbumsWindow : UserControl
             shuffleAlbum.Click += async (_, _) => await play(query, new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), true);
             var albumActions = new StackPanel { Orientation = Orientation.Horizontal };
             albumActions.Children.Add(playAll); albumActions.Children.Add(shuffleAlbum); root.Children.Add(albumActions);
-            var trackList = new ListBox { SelectionMode = SelectionMode.Extended, ToolTip = "Select tracks to copy or drag to a playlist; double-click to play" };
+            var trackList = new ListBox { SelectionMode = SelectionMode.Extended, ToolTip = "Select tracks to copy, or drag to a playlist or a folder; double-click to play" };
             foreach (var track in tracks) trackList.Items.Add(new ListBoxItem { Tag = track, Content = $"{(track.TrackNumber > 0 ? track.TrackNumber.ToString() : "?")}    {track.Title}   ·   {track.Artist}", Padding = new Thickness(10, 8, 10, 8) });
             IReadOnlyList<Track> Selected() => trackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray();
             shownTrackList = trackList; shownTracks = tracks;

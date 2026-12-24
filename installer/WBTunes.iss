@@ -72,6 +72,9 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WBTunes media server"""; Flags: runhidden waituntilterminated; StatusMsg: "Allowing the DLNA media server through Windows Firewall..."
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WBTunes media server"" dir=in action=allow program=""{app}\WBTunes.exe"" protocol=TCP profile=private enable=yes"; Flags: runhidden waituntilterminated
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WBTunes media server"" dir=in action=allow program=""{app}\WBTunes.exe"" protocol=UDP localport=1900 profile=private enable=yes"; Flags: runhidden waituntilterminated
+; Repair the original user's shortcuts on both silent and interactive installs.
+; A normal startup also covers Setup launched from an already elevated process.
+Filename: "{app}\WBTunes.exe"; Parameters: "--repair-legacy-install"; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\WBTunes.exe"; Description: "Launch WBTunes"; Flags: nowait postinstall skipifsilent
 [UninstallDelete]
 ; Shared with other Warm Butter apps, so it goes only once the last one is uninstalled.

@@ -26,6 +26,7 @@ internal static class Program
         // without an explicit --data, relaunch against a disposable library and remove it afterwards.
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "--data") < 0) return RunIsolated();
         CheckUpdateParsing();
+        CheckLegacyInstallation();
         var application = new Application();
         // Load the same app-wide styles the real App merges, so checks exercise them.
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/WBTunes;component/Theme.xaml") });
@@ -271,6 +272,27 @@ internal static class Program
                 windowType.GetMethod("Playlist_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { tree, smartDrop });
                 if (smartDrop.Effects != DragDropEffects.None) throw new Exception("Smart playlist incorrectly accepted manually dropped tracks");
                 Console.WriteLine("PASS Library, regular playlist and song list accept Explorer file drops; smart playlists reject them");
+                // Songs dragged out carry their files for Explorer, but WBTunes' own targets must not take them for an import.
+                var payload = new DataObject(); payload.SetData("WBTunesTracks", new[] { firstPlaylistTrack });
+                var lookups = 0;
+                IEnumerable<string> DraggedFiles() { lookups++; return new[] { firstPlaylistFile, secondPlaylistFile, firstPlaylistFile, "", System.IO.Path.Combine(App.DataDirectory, "missing.mp3") }; }
+                dropData = (DataObject)windowType.Assembly.GetType("WBTunes.Desktop.TrackFileDrag")!.GetMethod("Create")!.Invoke(null, new object[] { payload, (Func<IEnumerable<string>>)DraggedFiles })!;
+                var ownLibraryDrop = DragArgs((Button)window.FindName("LibraryRootButton"));
+                windowType.GetMethod("Library_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, ownLibraryDrop });
+                var ownGridDrop = DragArgs(grid);
+                windowType.GetMethod("Tracks_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { grid, ownGridDrop });
+                var ownPlaylistDrop = DragArgs(Node(playlistA));
+                windowType.GetMethod("Playlist_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { tree, ownPlaylistDrop });
+                if (ownLibraryDrop.Effects != DragDropEffects.None || ownGridDrop.Effects != DragDropEffects.None || ownPlaylistDrop.Effects != DragDropEffects.Copy)
+                    throw new Exception("Songs dragged within WBTunes were treated as files from Explorer");
+                if (lookups != 0) throw new Exception("A drag within WBTunes looked up the songs' files");
+                // Read the files the way Explorer does, through OLE.
+                var hdrop = new System.Runtime.InteropServices.ComTypes.FORMATETC { cfFormat = 15, dwAspect = System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL };
+                ((System.Runtime.InteropServices.ComTypes.IDataObject)dropData).GetData(ref hdrop, out var medium);
+                var fileList = System.Runtime.InteropServices.Marshal.PtrToStringUni(GlobalLock(medium.unionmember) + 20, (firstPlaylistFile + secondPlaylistFile).Length + 3)!;
+                GlobalUnlock(medium.unionmember); ReleaseStgMedium(ref medium);
+                if (fileList != firstPlaylistFile + "\0" + secondPlaylistFile + "\0\0") throw new Exception("Explorer was not given exactly the songs' existing files: " + fileList.Replace('\0', '|'));
+                Console.WriteLine("PASS Songs dragged out give Explorer their audio files, and drags within WBTunes are not taken for imports");
                 var orderColumn = grid.Columns.First(x => x.SortMemberPath == "PlaylistOrder");
                 if (orderColumn.Visibility != Visibility.Visible || (string)sortField.GetValue(window)! != "Album") throw new Exception("Playlist order column or default sort did not appear");
                 var sorting = windowType.GetMethod("Tracks_Sorting", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -1271,6 +1293,61 @@ internal static class Program
         Console.WriteLine($"PASS Help shows {topics.Length} topics from the README and FAQ, finds topics by anchor, and narrows them by search");
     }
 
+    private static void CheckLegacyInstallation()
+    {
+        var root = System.IO.Directory.CreateTempSubdirectory("WBTunes-links-").FullName;
+        try
+        {
+            string At(string name) => System.IO.Path.Combine(root, name);
+            var old = System.IO.Directory.CreateDirectory(At("old")).FullName;
+            var installed = System.IO.Directory.CreateDirectory(At("installed")).FullName;
+            var prior = System.IO.Path.Combine(old, "WBTunes.exe");
+            var current = System.IO.Path.Combine(installed, "WBTunes.exe");
+            var binary = typeof(MainWindow).Assembly.Location;
+            System.IO.File.Copy(binary, prior);
+            System.IO.File.Copy(binary, current);
+            foreach (var name in new[] { "WBTunes.dll", "WBTunes.Core.dll", "VERSION.txt" })
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(old, name), "");
+                System.IO.File.WriteAllText(System.IO.Path.Combine(installed, name), "");
+            }
+            System.IO.File.WriteAllText(System.IO.Path.Combine(old, "coreclr.dll"), "");
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
+            void Shortcut(string name, string target, string arguments = "")
+            {
+                dynamic link = shell.CreateShortcut(At(name));
+                link.TargetPath = target;
+                link.Arguments = arguments;
+                link.WorkingDirectory = old;
+                link.Save();
+            }
+            var migrate = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.LegacyInstallation")!
+                .GetMethod("Migrate", BindingFlags.Static | BindingFlags.NonPublic)!;
+            void Repair() => migrate.Invoke(null, new object[] { old, current, At("backup"), At("common.lnk"), At("menu.lnk"), At("desktop.lnk"), At("pin.lnk") });
+            Shortcut("common.lnk", current);
+            Shortcut("menu.lnk", prior);
+            Shortcut("pin.lnk", prior);
+            Shortcut("desktop.lnk", prior, "--data custom");
+            Repair();
+            dynamic pin = shell.CreateShortcut(At("pin.lnk"));
+            if (System.IO.File.Exists(At("menu.lnk")) || pin.TargetPath != current || pin.WorkingDirectory != installed ||
+                shell.CreateShortcut(At("desktop.lnk")).TargetPath != prior || !System.IO.File.Exists(prior))
+                throw new Exception("The old shortcuts were not repaired safely");
+            var personal = System.IO.Path.Combine(old, "library.db");
+            System.IO.File.WriteAllText(personal, "keep");
+            Shortcut("desktop.lnk", prior);
+            Repair();
+            if (System.IO.File.ReadAllText(personal) != "keep") throw new Exception("Personal files moved during migration");
+            System.IO.File.Delete(personal);
+            Shortcut("pin.lnk", prior);
+            Repair();
+            if (System.IO.Directory.Exists(old) || !System.IO.Directory.EnumerateFiles(At("backup"), "WBTunes.exe", System.IO.SearchOption.AllDirectories).Any())
+                throw new Exception("The portable copy was not moved to a recoverable backup");
+            Console.WriteLine("PASS Setup repairs legacy shortcuts and only archives a recognized portable copy");
+        }
+        finally { System.IO.Directory.Delete(root, true); }
+    }
+
     private static void CheckUpdateParsing()
     {
         if (!UpdateService.IsNewer("2026.11.07.10", "2026.11.07.09") || UpdateService.IsNewer("2026.11.07.01", "2026.11.07.02") || UpdateService.IsNewer("2026.11.07.02", "2026.11.07.02"))
@@ -1315,6 +1392,9 @@ internal static class Program
             throw new Exception("Show current did not bring the playing row back into view");
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr handle);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr handle);
+    [System.Runtime.InteropServices.DllImport("ole32.dll")] private static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
     private static int RunIsolated()
     {
         var dataDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes.DesktopChecks-" + Guid.NewGuid().ToString("N"));

@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.12.24.01 — 2026-12-24
+
+- **Drag songs out to a folder.** Drag selected songs, a whole album from Albums, Recently Added or Discover, or a column-browser selection to a folder in Explorer or to the desktop to copy the audio files there. Files are always copied, never moved, so the library stays as it is.
+- **Upgrading an older per-user copy.** Setup and WBTunes point desktop and taskbar shortcuts that still open the old copy in `%LOCALAPPDATA%\Programs\WBTunes` at the installed one, and move a recognized old copy to `%LOCALAPPDATA%\WarmButter\Previous installations`.
+- **Updates.** After installing an update, WBTunes checks that the installed version is the expected one before reporting success.
+
 ## 2026.12.21.01 — 2026-12-21
 
 - **Lower idle memory use.** Floating search builds its index on first use. You can keep typing while it loads. WBTunes releases unused search and album caches after ten minutes and limits how much artwork it keeps in memory.

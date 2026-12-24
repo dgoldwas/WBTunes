@@ -42,6 +42,10 @@ Use **Edit → Preferences → Advanced → Back up library database**. Copying 
 
 Drag files or folders from Explorer onto the window, onto the library or onto a playlist. Or use **File → Add audio files…** or **Import audio folder…**. Folders are searched all the way down, and songs already in the library aren't added twice.
 
+### How do I copy songs or an album to a folder or USB drive?
+
+Drag them from WBTunes to the folder in Explorer. Select the songs first to take several, or drag an album's cover from Albums to take the whole album. The files are copied, never moved, so your library stays as it is.
+
 ### Will WBTunes move or rename my files?
 
 Only files in its own media folder, and only when you change the details they're named after (artist, album, title, track number). Songs imported from an iTunes XML stay where they are. **File → Consolidate Library…** copies everything into the media folder if you'd like it all in one place, checking each copy before the old file is removed.
