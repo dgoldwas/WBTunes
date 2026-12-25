@@ -82,6 +82,12 @@ internal sealed class VisualAlbumsWindow : UserControl
 
     readonly StackPanel root = new();
     readonly WrapPanel cards = new();
+    readonly Button albumBack = new()
+    {
+        Content = "← Back", Visibility = Visibility.Collapsed, Height = 32,
+        Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 12, 0)
+    };
+    double galleryScrollOffset;
     readonly TextBlock heading = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock status = new() { Margin = new Thickness(0, 8, 0, 12), FontSize = 12 };
     /// <summary>The gallery's heading and its Sort and Show choices, which the main window shows in its own header.</summary>
@@ -130,6 +136,10 @@ internal sealed class VisualAlbumsWindow : UserControl
         sortBox.SetResourceReference(StyleProperty, "QuietComboBox"); rangeBox.SetResourceReference(StyleProperty, "QuietComboBox");
         var viewButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var headerBar = new DockPanel { LastChildFill = true };
+        System.Windows.Automation.AutomationProperties.SetName(albumBack, "Back");
+        albumBack.Click += async (_, _) => await ShowAlbumsAsync();
+        DockPanel.SetDock(albumBack, Dock.Left);
+        headerBar.Children.Add(albumBack);
         DockPanel.SetDock(viewButtons, Dock.Right); headerBar.Children.Add(viewButtons); headerBar.Children.Add(heading);
         HeaderBar = headerBar;
         foreach (var (value, label) in new[] { ("Artist", "Artist"), ("Album", "Album"), ("Tracks", "Most tracks"), ("Year", "Newest year"), ("RecentlyAdded", "Recently added") })
@@ -203,6 +213,8 @@ internal sealed class VisualAlbumsWindow : UserControl
     void SaveNavigation() => saveNavigation(selectedArtist, artistMode, offset);
     async Task ShowAlbumsAsync()
     {
+        var returning = albumBack.Visibility == Visibility.Visible;
+        albumBack.Visibility = Visibility.Collapsed;
         albumRequest?.Cancel();
         albumRequest?.Dispose();
         albumRequest = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -353,6 +365,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 target.Children.Add(button);
                 _ = LoadArtworkAsync(album.ArtworkPath, cover, request, token);
             }
+            if (returning) scroll.ScrollToVerticalOffset(galleryScrollOffset);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) status.Text = "Could not load albums: " + ex.Message; }
@@ -560,16 +573,61 @@ internal sealed class VisualAlbumsWindow : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(Command("Remove from library…", songs => Actions!.RemoveAsync(songs, albumName)));
     }
+    static ListBoxItem AlbumTrackItem(Track track, bool showDisc)
+    {
+        var row = new DockPanel();
+        TextBlock Label(string text, double size, string color)
+        {
+            var label = new TextBlock { Text = text, FontSize = size, VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis };
+            label.SetResourceReference(ForegroundProperty, color);
+            return label;
+        }
+        var disc = showDisc && track.DiscNumber > 0 ? $"Disc {track.DiscNumber}" : "";
+        if (showDisc)
+        {
+            var discLabel = Label(disc, 12, "AccentInk");
+            discLabel.FontWeight = FontWeights.SemiBold;
+            discLabel.Width = 52;
+            row.Children.Add(discLabel);
+        }
+        var number = Label(track.TrackNumber > 0 ? track.TrackNumber.ToString() : "–", 13, "TextSecondary");
+        number.TextAlignment = TextAlignment.Right;
+        number.Width = 30;
+        number.Margin = new Thickness(0, 0, 14, 0);
+        row.Children.Add(number);
+        var duration = Label(track.DurationMs > 0 ? track.Duration : "", 12, "TextMuted");
+        duration.Margin = new Thickness(12, 0, 0, 0);
+        DockPanel.SetDock(duration, Dock.Right);
+        row.Children.Add(duration);
+        var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var title = Label(track.Title, 14, "TextPrimary");
+        title.FontWeight = FontWeights.SemiBold;
+        details.Children.Add(title);
+        if (!string.IsNullOrWhiteSpace(track.Artist)) details.Children.Add(Label(track.Artist, 12, "TextSecondary"));
+        row.Children.Add(details);
+        var line = new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(4, 7, 6, 7) };
+        line.SetResourceReference(Border.BorderBrushProperty, "Divider");
+        var description = string.Join(" · ", new[] { disc, number.Text, track.Title, track.Artist, duration.Text }.Where(s => s.Length > 0));
+        var item = new ListBoxItem { Tag = track, Content = line, Padding = new Thickness(0), ToolTip = description };
+        System.Windows.Automation.AutomationProperties.SetName(item, description);
+        return item;
+    }
+
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
+        galleryScrollOffset = scroll.VerticalOffset;
         albumRequest?.Cancel();
         ShowWall(false);
+        scroll.ScrollToTop();
+        sortBox.Visibility = rangeBox.Visibility = Visibility.Collapsed;
+        albumBack.ToolTip = ShowingSpectrum ? "Back to Spectrum" : selectedArtist != null ? $"Back to {selectedArtist}" :
+            recentlyAddedMode ? "Back to Recently Added" : "Back to Albums";
+        albumBack.Visibility = Visibility.Visible;
         var token = lifetime.Token; var request = ++generation;
         heading.Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
         visibleArtwork.Clear(); root.Children.Clear(); SetPaging("", false, false);
         shownTrackList = null; shownTracks = Array.Empty<Track>();
-        var back = new Button { Content = new TextBlock { Text = ShowingSpectrum ? "\u2190 Spectrum" : selectedArtist == null ? "← All albums" : "← " + selectedArtist }, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) }; back.SetResourceReference(StyleProperty, "GhostButton");
-        back.Click += async (_, _) => await ShowAlbumsAsync(); root.Children.Add(back);
         var albumHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 16) };
         var albumCover = new Image { Width = 160, Height = 160, Stretch = Stretch.UniformToFill };
         var albumPlaceholder = new TextBlock { Text = "♫", FontSize = 48, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -600,7 +658,16 @@ internal sealed class VisualAlbumsWindow : UserControl
             var albumActions = new StackPanel { Orientation = Orientation.Horizontal };
             albumActions.Children.Add(playAll); albumActions.Children.Add(shuffleAlbum); root.Children.Add(albumActions);
             var trackList = new ListBox { SelectionMode = SelectionMode.Extended, ToolTip = "Select tracks to copy, or drag to a playlist or a folder; double-click to play" };
-            foreach (var track in tracks) trackList.Items.Add(new ListBoxItem { Tag = track, Content = $"{(track.TrackNumber > 0 ? track.TrackNumber.ToString() : "?")}    {track.Title}   ·   {track.Artist}", Padding = new Thickness(10, 8, 10, 8) });
+            trackList.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(AlbumTrackPanel)));
+            // The outer page owns scrolling. The ListBox's internal viewer otherwise consumes the wheel.
+            trackList.PreviewMouseWheel += (_, e) =>
+            {
+                if (e.Delta == 0) return;
+                e.Handled = true;
+                scroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent });
+            };
+            bool showDisc = tracks.Any(t => t.DiscNumber > 1 || t.DiscCount > 1);
+            foreach (var track in tracks) trackList.Items.Add(AlbumTrackItem(track, showDisc));
             IReadOnlyList<Track> Selected() => trackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray();
             shownTrackList = trackList; shownTracks = tracks;
             var menu = new ContextMenu();

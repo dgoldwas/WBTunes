@@ -64,7 +64,7 @@ The left sidebar holds the library, shared libraries (Home Sharing), **Recently 
 
 ### Albums and Recently Added
 
-Albums and Recently Added show covers, follow the Light or Dark theme, and honor the active search and browser filters. Albums are grouped as in Songs and can be sorted by album/artist, album title, track count, or year; you can browse by artist. The footer pages through albums 60 at a time. They remember their view, artist, page, and sort. An album page shows artwork (or a placeholder) and its songs in disc and track order, with **Play album** and **Shuffle album**; double-click a song to play it, and select several with Ctrl or Shift.
+Albums and Recently Added show covers, follow the Light or Dark theme, and honor the active search and browser filters. Albums are grouped as in Songs and can be sorted by album/artist, album title, track count, or year; you can browse by artist. The footer pages through albums 60 at a time. They remember their view, artist, page, and sort. Use **Back** beside the album title to return to where you were browsing. Songs flow down each column in disc and track order, then continue at the top of the next column. The layout adjusts as you resize the window. Scroll over the songs with the mouse wheel, double-click a song to play it, or select several with Ctrl or Shift.
 
 **Spectrum** in Albums arranges covers by color, then grayscale from dark to light. Click the color strip to jump, or use Ctrl+wheel or the size slider to zoom. Hover over a cover or focus it with the keyboard to see the title, artist, and Play button. Click a cover for its tracks. Choose **Grid** to return to the paged view.
 
@@ -178,6 +178,7 @@ WBTunes checks GitHub for a newer release shortly after it opens and every six h
 | Ctrl+K, or start typing | Floating search |
 | Ctrl+Enter | In floating search, play the highlighted result |
 | F11 | Now Playing; Esc goes back |
+| Alt+F4 | Quit WBTunes from the main window (File → Quit) |
 | Left, Right | In Now Playing, seek 5 seconds |
 | Ctrl+I | Get Info |
 | Ctrl+H | Find and Replace |

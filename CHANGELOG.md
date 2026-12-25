@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.12.25.04 — 2026-12-25
+
+- **Album navigation.** The Back button stays beside the album title as you scroll and returns you to your place in the gallery. The mouse wheel now scrolls the album page even over the tracklist.
+- **Tracklists.** Songs flow down columns as the window widens. Disc labels, aligned track numbers, prominent titles, artist names, and durations make long albums easier to browse.
+- **Artwork.** WBTunes can now display JPEG covers with damaged EXIF metadata without changing the music files. If Spectrum still shows a placeholder, right-click the album and choose **Refresh cover color**.
+- **File → Quit** closes WBTunes and saves the library, just like Alt+F4.
+
 ## 2026.12.25.03 — 2026-12-25
 
 - **Find Missing Artwork** checks only selected songs or the album you open. Right-click an album or selected songs, or choose **Library → Find Missing Artwork**. With no selection or open album, no scan runs. Covers still fit within 800 × 800 pixels.

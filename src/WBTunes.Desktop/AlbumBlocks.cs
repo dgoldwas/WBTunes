@@ -166,6 +166,19 @@ internal sealed class AlbumArtLoader
     /// <summary>Decodes a cover, <paramref name="pixels"/> wide or at its own size when zero, frozen so any thread can decode it for the window to show.</summary>
     internal static BitmapImage DecodeImage(byte[] bytes, int pixels)
     {
+        try { return DecodeOnce(bytes, pixels); }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+        {
+            // WIC can reject a valid picture when its EXIF directory is truncated.
+            // Retry in memory only, leaving the embedded artwork and its color profile intact.
+            var stripped = ImageHeader.WithoutJpegMetadata(bytes);
+            if (stripped == null || stripped.Length == bytes.Length) throw;
+            return DecodeOnce(stripped, pixels);
+        }
+    }
+
+    static BitmapImage DecodeOnce(byte[] bytes, int pixels)
+    {
         // BitmapImage keeps its StreamSource even with OnLoad. A disposed MemoryStream
         // retains its byte array, while disposing BufferedStream detaches the inner stream.
         using var stream = new BufferedStream(new MemoryStream(bytes, writable: false));

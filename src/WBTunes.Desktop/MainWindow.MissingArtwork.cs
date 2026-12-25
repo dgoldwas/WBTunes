@@ -43,7 +43,9 @@ public partial class MainWindow
             token.ThrowIfCancellationRequested();
             if (albums.Length == 0)
             {
-                ShowNotice($"No missing artwork found in the selection. Skipped {skipped:N0} missing or unreadable files.", skipped > 0);
+                ShowNotice(skipped > 0
+                    ? $"No missing artwork found in the files checked. Skipped {skipped:N0} missing or unreadable files."
+                    : "All selected songs already have embedded artwork.", skipped > 0);
                 return;
             }
             var dialog = new MissingArtworkWindow(this, albums, skipped, SaveMissingArtworkAsync);

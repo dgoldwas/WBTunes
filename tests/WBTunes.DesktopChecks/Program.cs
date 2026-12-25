@@ -38,6 +38,15 @@ internal static class Program
                 throw new Exception("Missing artwork did not fit within 800 pixels at its original aspect ratio");
         }
         Console.WriteLine("PASS Missing artwork fits without cropping or enlarging");
+        var cleanJpeg = ArtworkCleanupWindow.Encode(SolidPng(80, 90, 100, 320, 160), 800, 90)!;
+        // The EXIF header points to a directory just beyond the end of its segment.
+        byte[] brokenExif = [0xFF, 0xD8, 0xFF, 0xE1, 0, 16, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, .. cleanJpeg[2..]];
+        var originalBytes = brokenExif.ToArray();
+        if (AlbumArtLoader.DecodeImage(brokenExif, 192) is not { PixelWidth: 192, PixelHeight: 96, IsFrozen: true } ||
+            AlbumArtLoader.DecodeImage(brokenExif, 0) is not { PixelWidth: 320, PixelHeight: 160 } ||
+            !brokenExif.SequenceEqual(originalBytes))
+            throw new Exception("Broken EXIF prevented display or changed the original artwork");
+        Console.WriteLine("PASS Truncated EXIF is ignored for thumbnails and full-size covers without changing the original");
         var window = new MainWindow { ShowActivated = false, Opacity = 0, ShowInTaskbar = false };
         int exitCode = 1;
         window.Loaded += async (_, _) =>
@@ -123,7 +132,10 @@ internal static class Program
                 if (mainMenu.TranslatePoint(new Point(mainMenu.ActualWidth, 0), titleBar).X > titleLabel.TranslatePoint(new Point(), titleBar).X)
                     throw new Exception($"Main menu overlaps title at minimum width ({mainMenu.ActualWidth})");
                 var menus = mainMenu.Items.OfType<MenuItem>().ToDictionary(m => m.Header.ToString()!);
-                if (menus["_File"].Items.Count != 3 || !menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
+                var fileItems = menus["_File"].Items;
+                if (fileItems.Count != 5 || fileItems[3] is not Separator || fileItems[4] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)
+                    throw new Exception("File should end with a separator and Quit (Alt+F4)");
+                if (!menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
                     !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")))
                     throw new Exception("Library, playlist or sharing commands are misplaced");
                 Console.WriteLine("PASS Main menu fits and groups library, playlist and sharing commands");
@@ -1249,6 +1261,11 @@ internal static class Program
                 if (memosSection.Visibility == Visibility.Visible) throw new Exception("Voice Memos showed in the sidebar for a library without memos");
                 liveStore.AddTrack(new WBTunes.Core.Track { Title = "Section chapter", Album = "Section book", Location = System.IO.Path.Combine(App.DataDirectory, "section-chapter.m4b") });
                 liveStore.AddTrack(new WBTunes.Core.Track { Title = "Section song", Album = "Section album", Location = System.IO.Path.Combine(App.DataDirectory, "section-song.mp3") });
+                for (int i = 0; i < 20; i++)
+                    liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Browse {i}", Album = $"Browse {i}", Location = System.IO.Path.Combine(App.DataDirectory, $"browse-{i}.mp3") });
+                for (int i = 0; i < 48; i++)
+                    liveStore.AddTrack(new WBTunes.Core.Track { Title = $"Song {i}", Album = "Browse discs", Artist = "Band", DiscNumber = i / 24 + 1, TrackNumber = i % 24 + 1,
+                        DurationMs = 125000, Location = System.IO.Path.Combine(App.DataDirectory, $"disc-{i}.mp3") });
                 await (Task)windowType.GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null)!; await Task.Delay(600);
                 if (booksSection.Visibility != Visibility.Visible) throw new Exception("Audiobooks did not appear in the sidebar once the library had one");
                 string[] Titles() => grid.Items.OfType<MainWindow.TrackRow>().Select(x => x.Title).ToArray();
@@ -1260,6 +1277,45 @@ internal static class Program
                 Console.WriteLine("PASS Audiobooks get their own sidebar section, and Songs leaves them out");
                 NavItem("Albums").IsSelected = true;
                 await Task.Delay(250);
+                var galleryHeader = (ContentControl)window.FindName("VisualHeaderHost");
+                var albumBack = Descendants(galleryHeader).OfType<Button>().Single(b => Equals(b.Content, "← Back"));
+                var galleryScroll = Descendants(visualHost).OfType<ScrollViewer>().First(v => v.IsVisible && v.Content is StackPanel);
+                galleryScroll.ScrollToVerticalOffset(320);
+                await Task.Delay(150);
+                var beforeAlbum = galleryScroll.VerticalOffset;
+                if (beforeAlbum <= 0 || albumBack.IsVisible) throw new Exception("Expected a scrolled album grid without Back");
+                var gridAlbum = Descendants(galleryScroll).OfType<Button>().First(b => b.Tag is LibraryStore.VisualAlbum { Album: "Browse discs" });
+                gridAlbum.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(200);
+                if (!albumBack.IsVisible || galleryScroll.VerticalOffset != 0) throw new Exception("Album should open at the top with Back in the header");
+                var detailList = Descendants(galleryScroll).OfType<ListBox>().Single();
+                detailList.Width = 950;
+                window.UpdateLayout();
+                var firstSong = (ListBoxItem)detailList.Items[0];
+                var discTwo = (ListBoxItem)detailList.Items[24];
+                var secondStart = discTwo.TranslatePoint(new Point(), firstSong);
+                if (secondStart.X < 400 || Math.Abs(secondStart.Y) > 1 ||
+                    !Descendants(discTwo).OfType<TextBlock>().Select(t => t.Text).Contains("Disc 2"))
+                    throw new Exception("The second disc should start in the next column with a disc label");
+                firstSong.IsSelected = discTwo.IsSelected = true;
+                detailList.Width = 500;
+                window.UpdateLayout();
+                if (discTwo.TranslatePoint(new Point(), firstSong).Y < 800 || detailList.SelectedItems.Count != 2)
+                    throw new Exception("Track list did not reflow to one column with selection intact");
+                void WheelOverSong(int delta) => firstSong.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+                WheelOverSong(-120);
+                await Task.Delay(120);
+                if (galleryScroll.VerticalOffset <= 0 || !albumBack.IsVisible) throw new Exception("Wheel over a song did not scroll the album page");
+                WheelOverSong(120);
+                await Task.Delay(120);
+                if (galleryScroll.VerticalOffset > 1) throw new Exception("Wheel up did not return to the album header");
+                Console.WriteLine("PASS Album tracks reflow in disc order, retain selection and forward wheel scrolling");
+                albumBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(250);
+                if (albumBack.IsVisible || Math.Abs(galleryScroll.VerticalOffset - beforeAlbum) > 1)
+                    throw new Exception($"Back lost the album grid position: {beforeAlbum} to {galleryScroll.VerticalOffset}");
+                Console.WriteLine("PASS Album Back restores the scrolled grid");
                 var spectrumButton = (RadioButton)window.FindName("SpectrumViewButton");
                 spectrumButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(650);
@@ -1271,17 +1327,23 @@ internal static class Program
                 albumTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(250);
                 if (spectrum.IsVisible) throw new Exception("Opening a Spectrum tile did not show album details");
-                Descendants(visualHost).OfType<Button>().Single(b => b.Content is TextBlock text && text.Text.EndsWith("Spectrum")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!albumBack.IsVisible) throw new Exception("Spectrum album has no Back button");
+                albumBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(300);
                 if (!spectrum.IsVisible || spectrum.Wall.Children.Count == 0) throw new Exception("Back did not return to Spectrum");
                 albumsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(200);
                 if (spectrum.IsVisible || spectrumButton.IsChecked == true) throw new Exception("Grid did not close Spectrum");
                 Console.WriteLine("PASS Albums switches to Spectrum, opens a cover and returns to Spectrum or Grid");
+                var closing = new TaskCompletionSource();
+                window.Closing += (_, _) => closing.TrySetResult();
+                quit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Console.WriteLine("PASS File > Quit starts normal window shutdown");
                 exitCode = 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); }
-            finally { window.Close(); }
+            finally { if (exitCode != 0) window.Close(); }
         };
         application.Run(window);
         return exitCode;

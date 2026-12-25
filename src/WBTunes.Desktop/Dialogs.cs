@@ -284,7 +284,7 @@ internal static class Dialogs
                 if (shared)
                 {
                     artwork = first; artworkVaries = false;
-                    if (first != null) { var bitmap = new System.Windows.Media.Imaging.BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = new System.IO.MemoryStream(first); bitmap.EndInit(); bitmap.Freeze(); cover.Source = bitmap; }
+                    if (first != null) cover.Source = AlbumArtLoader.DecodeImage(first, 0);
                 }
             }
             catch { /* Artwork is optional and must not prevent editing metadata. */ }
@@ -418,7 +418,7 @@ internal static class Dialogs
         void SetArtwork(byte[]? bytes)
         {
             System.Windows.Media.Imaging.BitmapImage? bitmap = null;
-            if (bytes != null) { bitmap = new System.Windows.Media.Imaging.BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bitmap.StreamSource = new System.IO.MemoryStream(bytes); bitmap.EndInit(); bitmap.Freeze(); }
+            if (bytes != null) bitmap = AlbumArtLoader.DecodeImage(bytes, 0);
             artwork = bytes; artworkChanged = true; artworkPreview.Source = bitmap; cover.Source = bitmap; UpdateArtworkPage();
         }
         void LoadArtwork(string path)

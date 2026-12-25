@@ -153,6 +153,8 @@
      <MenuItem Header="Add audio files…" Click="AddFiles_Click"/>
      <MenuItem Header="Import audio folder…" Click="ImportFolder_Click"/>
      <MenuItem Header="Import external iTunes/WBTunes XML…" Click="ImportXml_Click"/>
+     <Separator/>
+     <MenuItem Header="Quit" InputGestureText="Alt+F4" Click="CloseWindow_Click"/>
     </MenuItem>
     <MenuItem Header="_Edit"><MenuItem Header="Preferences…" InputGestureText="Ctrl+," Click="Settings_Click"/><Separator/><MenuItem Header="Get Info…" InputGestureText="Ctrl+I" Click="Edit_Click"/><MenuItem Header="Find and Replace…" InputGestureText="Ctrl+H" Click="FindReplace_Click"/><MenuItem Header="Clear filters" Click="ClearFilters_Click"/></MenuItem>
     <MenuItem Header="_View"><MenuItem x:Name="JumpMenu" Header="Jump to…" InputGestureText="Ctrl+K" Click="Jump_Click"/><Separator x:Name="JumpMenuSeparator"/><MenuItem Header="All audio" Click="AllAudio_Click"/><MenuItem x:Name="NowPlayingMenu" Header="Now Playing" InputGestureText="F11" IsEnabled="False" Click="NowPlaying_Click"/><Separator/><MenuItem x:Name="ColumnBrowserMenu" Header="Column browser" IsCheckable="True" IsChecked="True" Click="ColumnBrowserMenu_Click"/><MenuItem x:Name="AlbumArtworkMenu" Header="Album artwork in song list" IsCheckable="True" IsChecked="True" Click="AlbumArtworkMenu_Click" ToolTip="Show each album's cover beside its songs when the song list is sorted by album or album artist"/><MenuItem x:Name="SidebarMenu" Header="Show sidebar" IsCheckable="True" IsChecked="True" Click="SidebarMenu_Click"/><Separator/><MenuItem x:Name="DarkModeMenu" Header="Dark mode" IsCheckable="True" Click="DarkMode_Click"/></MenuItem>
