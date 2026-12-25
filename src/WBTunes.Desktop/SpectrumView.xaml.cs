@@ -17,6 +17,8 @@ internal partial class SpectrumView : UserControl
     readonly Dictionary<Album, Button> visible = new();
     readonly Dictionary<string, double> colors = new(StringComparer.OrdinalIgnoreCase);
     Album[] ordered = [];
+    internal IReadOnlyList<Album> AlbumOrder => ordered;
+    internal IEnumerable<Button> VisibleCards => visible.Values;
     string[] missingPaths = [];
     string[] unavailable = [];
     CancellationTokenSource? session;
@@ -24,6 +26,7 @@ internal partial class SpectrumView : UserControl
     int columns = 1;
     bool moving;
     Album? returnTo;
+    internal void RememberAlbum(Album album) => returnTo = album;
 
     public SpectrumView(SpectrumCache cache, Action<Button, Album> configure, Func<Album, Task> play, Func<bool> playing)
     {
@@ -202,7 +205,6 @@ internal partial class SpectrumView : UserControl
                 tile = new Button { Tag = album, Content = cover, ToolTip = label, Margin = new Thickness(0),
                     Padding = new Thickness(0), Template = (ControlTemplate)Resources["Cover"] };
                 AutomationProperties.SetName(tile, label);
-                tile.Click += (_, _) => returnTo = album;
                 configure(tile, album);
                 if (tile.ContextMenu != null && !string.IsNullOrWhiteSpace(album.ArtworkPath))
                 {

@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.25.07 — 2026-12-25
+
+- **Select multiple albums** in Albums, Recently Added, and Spectrum. Choose **Select** and click covers, Ctrl-click individual albums, or Shift-click a range. Checkmarks and a count show your selection. Press Esc to clear it.
+- **Right-click a selected album** to find missing artwork, play, queue, copy, share, edit, or add the group to a playlist. Selections carry across grid pages.
+
 ## 2026.12.25.06 — 2026-12-25
 
 - **Find Missing Artwork** now tries the iTunes album catalog when MusicBrainz or Cover Art Archive is unavailable or has no cover. Searches handle composer names written last name first and alternate season labels.

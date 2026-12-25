@@ -11,7 +11,7 @@ using WBTunes.Core;
 namespace WBTunes.Desktop;
 
 // The gallery holds a snapshot of the filters active when it was opened.
-internal sealed class VisualAlbumsWindow : UserControl
+internal sealed partial class VisualAlbumsWindow : UserControl
 {
     /// <summary>Carries out the context menus' commands; without it the menus offer only playing.</summary>
     public IAlbumActions? Actions { get; set; }
@@ -33,8 +33,8 @@ internal sealed class VisualAlbumsWindow : UserControl
     {
         PageLabel = label; canPrevious = hasPrevious; canNext = hasNext; PagingChanged?.Invoke();
     }
-    public async void PreviousPage() { if (!canPrevious) return; offset = Math.Max(0, offset - PageSize); SaveNavigation(); await ShowAlbumsAsync(); }
-    public async void NextPage() { if (!canNext) return; offset += PageSize; SaveNavigation(); await ShowAlbumsAsync(); }
+    public async void PreviousPage() { if (!canPrevious) return; offset = Math.Max(0, offset - PageSize); SaveNavigation(); await ShowAlbumsAsync(paging: true); }
+    public async void NextPage() { if (!canNext) return; offset += PageSize; SaveNavigation(); await ShowAlbumsAsync(paging: true); }
     readonly LibraryStore store;
     TrackQuery baseQuery;
     bool groupCompilations;
@@ -140,6 +140,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         albumBack.Click += async (_, _) => await ShowAlbumsAsync();
         DockPanel.SetDock(albumBack, Dock.Left);
         headerBar.Children.Add(albumBack);
+        InitializeSelection(viewButtons);
         DockPanel.SetDock(viewButtons, Dock.Right); headerBar.Children.Add(viewButtons); headerBar.Children.Add(heading);
         HeaderBar = headerBar;
         foreach (var (value, label) in new[] { ("Artist", "Artist"), ("Album", "Album"), ("Tracks", "Most tracks"), ("Year", "Newest year"), ("RecentlyAdded", "Recently added") })
@@ -202,6 +203,7 @@ internal sealed class VisualAlbumsWindow : UserControl
     }
     internal void ReleaseCaches()
     {
+        ResetAlbumSelection();
         albumRequest?.Cancel();
         spectrum?.Stop();
         generation++;
@@ -211,8 +213,11 @@ internal sealed class VisualAlbumsWindow : UserControl
     }
     public void Shutdown() { spectrum?.Stop(); lifetime.Cancel(); albumRequest?.Dispose(); lifetime.Dispose(); }
     void SaveNavigation() => saveNavigation(selectedArtist, artistMode, offset);
-    async Task ShowAlbumsAsync()
+    async Task ShowAlbumsAsync(bool paging = false)
     {
+        if (!paging) ResetAlbumSelection();
+        pageButtons.Clear();
+        selectAlbums.Visibility = playlistMode || artistMode ? Visibility.Collapsed : Visibility.Visible;
         var returning = albumBack.Visibility == Visibility.Visible;
         albumBack.Visibility = Visibility.Collapsed;
         albumRequest?.Cancel();
@@ -321,6 +326,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 await spectrum.ShowAsync(all, token);
                 return;
             }
+            galleryOrder = all;
             if (offset > 0 && offset >= all.Count) { offset = Math.Max(0, (all.Count - 1) / PageSize * PageSize); SaveNavigation(); }
             var albums = all.Skip(offset).Take(PageSize + 1).ToList(); var albumTotal = all.Count;
             status.Text = albums.Count == 0 ? (addedSince != null ? "No albums were added in this period." : "No albums match these filters.") : "";
@@ -362,6 +368,7 @@ internal sealed class VisualAlbumsWindow : UserControl
                 button.SetResourceReference(StyleProperty, "DiscoverCard");
                 System.Windows.Automation.AutomationProperties.SetName(button, $"{album.Album}, {album.Artist}, {album.TrackCount} tracks");
                 ConfigureAlbum(button, album);
+                pageButtons.Add(button);
                 target.Children.Add(button);
                 _ = LoadArtworkAsync(album.ArtworkPath, cover, request, token);
             }
@@ -372,15 +379,18 @@ internal sealed class VisualAlbumsWindow : UserControl
     }
     void ConfigureAlbum(Button button, LibraryStore.VisualAlbum album)
     {
-        button.Click += async (_, _) => await ShowAlbumAsync(album);
+        button.Click += async (_, _) =>
+        {
+            if (!SelectAlbum(album, Keyboard.Modifiers)) await ShowAlbumAsync(album);
+        };
         button.Tag = album;
-        button.ContextMenu = AlbumMenu(album);
+        ConfigureSelectionMenu(button, album);
         button.PreviewKeyDown += async (_, e) =>
         {
             if (e.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || Actions == null) return;
             e.Handled = true; Actions.Copy(await AlbumTracksAsync(album));
         };
-        AttachDrag(button, () => BeginAlbumDrag(store, button, AlbumQuery(baseQuery, album.Album, album.Artist, album.Compilation, selectedArtist, groupCompilations), string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist));
+        AttachDrag(button, () => DragAlbums(button, album));
     }
     async Task LoadArtworkAsync(string path, Image target, int request, CancellationToken token)
     {
@@ -495,6 +505,8 @@ internal sealed class VisualAlbumsWindow : UserControl
     /// <summary>The songs Get Info edits from the keyboard: the album page's selected songs (all of them when none is selected), or the focused album card.</summary>
     public async Task<IReadOnlyList<Track>?> FocusedTracksAsync()
     {
+        if (selectedAlbums.Count > 0) return await SelectedAlbumTracksAsync();
+        if (selecting) return null;
         if (shownTrackList != null)
             return shownTrackList.SelectedItems.Count > 0 ? shownTrackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray() : shownTracks;
         // Opening the main menu takes keyboard focus but leaves logical focus on the card.
@@ -511,7 +523,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         return menu;
     }
     /// <summary>Fills a context menu whose commands act on the songs <paramref name="tracks"/> reads once one is chosen. With an <paramref name="album"/> it also offers Shuffle and ways to find the album elsewhere.</summary>
-    void FillMenu(ContextMenu menu, Func<Task<IReadOnlyList<Track>>> tracks, Func<IReadOnlyList<Track>, bool, Task> playTracks, string? albumName, LibraryStore.VisualAlbum? album, bool onAlbumPage = false)
+    void FillMenu(ContextMenu menu, Func<Task<IReadOnlyList<Track>>> tracks, Func<IReadOnlyList<Track>, bool, Task> playTracks, string? albumName, LibraryStore.VisualAlbum? album, bool onAlbumPage = false, bool multipleAlbums = false)
     {
         // Headers are plain text, so an underscore in a name isn't taken as an access key.
         static object Plain(string text) => new TextBlock { Text = text };
@@ -527,8 +539,8 @@ internal sealed class VisualAlbumsWindow : UserControl
             if (needsActions) menu.Opened += (_, _) => item.IsEnabled = Actions != null;
             return item;
         }
-        menu.Items.Add(Command("Play", songs => playTracks(songs, false), needsActions: false));
-        if (album != null) menu.Items.Add(Command("Shuffle", songs => playTracks(songs, true), needsActions: false));
+        menu.Items.Add(Command("Play", songs => playTracks(songs, false), needsActions: multipleAlbums));
+        if (album != null || multipleAlbums) menu.Items.Add(Command("Shuffle", songs => playTracks(songs, true), needsActions: multipleAlbums));
         menu.Items.Add(Command("Play next", songs => Actions!.EnqueueAsync(songs, next: true)));
         menu.Items.Add(Command("Add to queue", songs => Actions!.EnqueueAsync(songs, next: false)));
         menu.Items.Add(new Separator());
@@ -616,6 +628,9 @@ internal sealed class VisualAlbumsWindow : UserControl
 
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
+        if (ShowingSpectrum) spectrum?.RememberAlbum(album);
+        ResetAlbumSelection();
+        selectAlbums.Visibility = Visibility.Collapsed;
         galleryScrollOffset = scroll.VerticalOffset;
         albumRequest?.Cancel();
         ShowWall(false);

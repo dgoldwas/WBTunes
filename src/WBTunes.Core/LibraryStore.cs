@@ -902,6 +902,34 @@ public sealed partial class LibraryStore
     }
     public sealed record VisualAlbum(string Album, string Artist, bool Compilation, string ArtworkPath, string DateAdded, long TrackCount);
 
+    /// <summary>Read selected cards together in display order, keeping the gallery's filters and album identities.</summary>
+    public IReadOnlyList<Track> QueryAlbumSelection(TrackQuery query, bool groupCompilations, IReadOnlyList<VisualAlbum> albums, CancellationToken token = default)
+    {
+        if (albums.Count == 0) return [];
+        using var c = Open();
+        token.ThrowIfCancellationRequested();
+        using var cancellation = token.Register(() => SQLitePCL.raw.sqlite3_interrupt(c.Handle));
+        using var cmd = c.CreateCommand();
+        var where = Filter(ExpandSmart(query, c), cmd);
+        var names = albums.Select(a => a.Album).Distinct().ToArray();
+        var collation = names.All(n => n.All(char.IsAscii)) ? "NOCASE" : "WBTUNES_NOCASE";
+        cmd.Parameters.AddWithValue("$selectedAlbums", System.Text.Json.JsonSerializer.Serialize(names));
+        cmd.CommandText = $"""
+            SELECT {TrackColumns}, {AlbumOwner(groupCompilations)} AS owner, {AlbumCompilation(groupCompilations)} AS grouped
+            FROM tracks t WHERE ({where}) AND t.album COLLATE {collation} IN (SELECT value FROM json_each($selectedAlbums))
+            ORDER BY t.disc_number, t.track_number, t.title COLLATE WBTUNES_NOCASE, t.id
+            """;
+        var groups = new Dictionary<(string, string, bool), List<Track>>(AlbumGroupComparer.Instance);
+        foreach (var album in albums) groups.Add((album.Album, album.Artist, album.Compilation), []);
+        using var reader = cmd.ExecuteReader();
+        var read = TrackReader(reader);
+        int title = reader.GetOrdinal("album"), owner = reader.GetOrdinal("owner"), grouped = reader.GetOrdinal("grouped");
+        while (reader.Read())
+            if (groups.TryGetValue((reader.GetString(title), reader.GetString(owner), reader.GetBoolean(grouped)), out var songs))
+                songs.Add(read(reader));
+        return albums.SelectMany(a => groups[(a.Album, a.Artist, a.Compilation)]).ToArray();
+    }
+
     public IReadOnlyList<string> QueryVisualArtists(TrackQuery query, int offset, int limit, CancellationToken cancellationToken = default)
     {
         using var c = Open();

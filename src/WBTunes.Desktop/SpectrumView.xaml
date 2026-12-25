@@ -25,8 +25,12 @@
         FontSize="11" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
      </StackPanel>
     </Grid>
+    <Border x:Name="Selection" Visibility="Collapsed" BorderBrush="{DynamicResource AccentInk}" BorderThickness="3" IsHitTestVisible="False">
+     <TextBlock Text="✓" HorizontalAlignment="Right" VerticalAlignment="Top" Background="{DynamicResource AccentInk}" Foreground="{DynamicResource TrackBackground}" Padding="6,1" FontWeight="Bold"/>
+    </Border>
    </Grid>
    <ControlTemplate.Triggers>
+    <Trigger Property="Selector.IsSelected" Value="True"><Setter TargetName="Selection" Property="Visibility" Value="Visible"/></Trigger>
     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Details" Property="Visibility" Value="Visible"/></Trigger>
     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Details" Property="Visibility" Value="Visible"/></Trigger>
    </ControlTemplate.Triggers>

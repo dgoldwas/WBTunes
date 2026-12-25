@@ -32,7 +32,24 @@
   <!-- An album card in Discover: no chrome until hovered or focused. -->
   <Style x:Key="DiscoverCard" TargetType="Button">
    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="8"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="VerticalAlignment" Value="Top"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentInk}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectedBackground}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Grid>
+     <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+     <Border x:Name="SelectedMark" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="12" Background="{DynamicResource AccentFill}" Margin="0,14,14,0" IsHitTestVisible="False">
+      <TextBlock Text="&#x2713;" Foreground="{DynamicResource AccentText}" Padding="6,2" FontWeight="Bold"/>
+     </Border>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentInk}"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectedBackground}"/></Trigger>
+     <Trigger Property="Selector.IsSelected" Value="True">
+      <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectedBackground}"/>
+      <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentInk}"/>
+      <Setter TargetName="SelectedMark" Property="Visibility" Value="Visible"/>
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="AlbumCoverSecondaryButton" TargetType="Button" BasedOn="{StaticResource AlbumCoverButton}"><Setter Property="Width" Value="30"/><Setter Property="Height" Value="30"/><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#33000000"/><Setter Property="BorderBrush" Value="#CCFFFFFF"/></Style>
   <!-- A song list grouped by a Group by field: a collapsible heading over each group. -->

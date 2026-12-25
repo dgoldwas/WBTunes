@@ -2891,6 +2891,10 @@ public partial class MainWindow : Window
         var request = ++playRequest;
         var matching = await Task.Run(() => store.QueryQueue(query));
         if (request != playRequest || closing) return;
+        await StartQueueAsync(matching, entry, shuffle);
+    }
+    async Task StartQueueAsync(IReadOnlyList<QueueEntry> matching, QueueEntry entry, bool shuffle)
+    {
         if (shuffle && matching.Count > 0)
         {
             matching = matching.OrderBy(_ => Random.Shared.Next()).ToArray();

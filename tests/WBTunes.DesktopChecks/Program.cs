@@ -74,6 +74,7 @@ internal static class Program
                 missingDialog.Close();
                 Console.WriteLine("PASS Missing artwork requires a separate preview for each album");
                 await CheckCoverSearch();
+                CheckAlbumIdentities();
                 await CheckSpectrum();
                 window.UpdateLayout();
                 await Task.Delay(200);
@@ -1281,6 +1282,7 @@ internal static class Program
                 var galleryHeader = (ContentControl)window.FindName("VisualHeaderHost");
                 var albumBack = Descendants(galleryHeader).OfType<Button>().Single(b => Equals(b.Content, "← Back"));
                 var galleryScroll = Descendants(visualHost).OfType<ScrollViewer>().First(v => v.IsVisible && v.Content is StackPanel);
+                await CheckAlbumSelection((VisualAlbumsWindow)visualHost.Content, galleryHeader, galleryScroll);
                 galleryScroll.ScrollToVerticalOffset(320);
                 await Task.Delay(150);
                 var beforeAlbum = galleryScroll.VerticalOffset;
@@ -1325,6 +1327,13 @@ internal static class Program
                 if (spectrumButton.IsChecked != true || !spectrum.IsVisible || spectrum.Wall.Children.Count == 0)
                     throw new Exception("Spectrum did not open from Albums: " + spectrum.Status.Text);
                 var albumTile = (Button)spectrum.Wall.Children[0];
+                var spectrumGallery = (VisualAlbumsWindow)visualHost.Content;
+                var visibleTiles = spectrum.VisibleCards.Take(2).ToArray();
+                foreach (var tile in visibleTiles) spectrumGallery.SelectAlbum((LibraryStore.VisualAlbum)tile.Tag, ModifierKeys.Control);
+                if (visibleTiles.Length != 2 || !visibleTiles.All(Selector.GetIsSelected) ||
+                    (await spectrumGallery.FocusedTracksAsync())?.Count != visibleTiles.Sum(t => ((LibraryStore.VisualAlbum)t.Tag).TrackCount))
+                    throw new Exception("Spectrum did not select the two albums");
+                Descendants(galleryHeader).OfType<Button>().Single(b => Equals(b.Content, "Clear (2)")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 albumTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Task.Delay(250);
                 if (spectrum.IsVisible) throw new Exception("Opening a Spectrum tile did not show album details");
@@ -1356,6 +1365,55 @@ internal static class Program
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4)));
         using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
+    }
+
+    static void CheckAlbumIdentities()
+    {
+        var store = new LibraryStore(System.IO.Path.Combine(App.DataDirectory, "multi-album.db"));
+        void Add(string artist, int track, bool compilation = false, string genre = "Pop") =>
+            store.AddTrack(new WBTunes.Core.Track { Album = "Hits", Artist = artist, TrackNumber = track,
+                Compilation = compilation, Genre = genre, Title = $"{artist} {track}", Location = $"{artist}-{track}.mp3" });
+        Add("First", 2); Add("Second", 1); Add("First", 1); Add("Third", 1, true); Add("First", 3, genre: "Jazz");
+        var songs = store.QueryAlbumSelection(new TrackQuery { Genres = ["Pop"] }, true,
+            [new("Hits", "Compilations", true, "", "", 1), new("Hits", "First", false, "", "", 2)]);
+        if (!songs.Select(s => s.Title).SequenceEqual(["Third 1", "First 1", "First 2"]))
+            throw new Exception("Album selection leaked another owner or ignored filters or track order");
+        Console.WriteLine("PASS Album selection respects filters, compilations and same-titled albums");
+    }
+
+    static async Task CheckAlbumSelection(VisualAlbumsWindow gallery, ContentControl header, ScrollViewer scroll)
+    {
+        var select = Descendants(header).OfType<Button>().Single(b => Equals(b.Content, "Select"));
+        var cards = Descendants(scroll).OfType<Button>().Where(b => b.Tag is LibraryStore.VisualAlbum).ToArray();
+        var albums = cards.Select(c => (LibraryStore.VisualAlbum)c.Tag).ToArray();
+        select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        foreach (var i in new[] { 3, 1 }) cards[i].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!Equals(select.Content, "Done (2)") || !Selector.GetIsSelected(cards[1]) || !Selector.GetIsSelected(cards[3]))
+            throw new Exception("Select mode did not mark both albums");
+        scroll.UpdateLayout();
+        if (cards[1].Template.FindName("SelectedMark", cards[1]) is not Border { IsVisible: true })
+            throw new Exception("Selected album has no checkmark");
+        var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),
+            BindingFlags.NonPublic | BindingFlags.Instance, null, [cards[1], true], null)!;
+        cards[1].RaiseEvent(opening);
+        var menu = cards[1].ContextMenu!;
+        if (!Equals(((MenuItem)menu.Items[0]).Header, "2 albums selected") ||
+            !menu.Items.OfType<MenuItem>().Any(i => i.Header is TextBlock { Text: "Find Missing Artwork…" }))
+            throw new Exception("Selected albums do not offer a shared artwork action");
+        var songs = await gallery.FocusedTracksAsync();
+        if (songs == null || songs.Count != albums[1].TrackCount + albums[3].TrackCount ||
+            songs[0].Album != albums[1].Album || songs[^1].Album != albums[3].Album)
+            throw new Exception("Album commands did not resolve the selected songs in gallery order");
+        gallery.SelectAlbum(albums[4], ModifierKeys.Shift);
+        if (!cards.Where(Selector.GetIsSelected).SequenceEqual(cards.Skip(1).Take(4)))
+            throw new Exception("Shift did not select the inclusive range");
+        gallery.SelectAlbum(albums[2], ModifierKeys.Control);
+        if (Selector.GetIsSelected(cards[2]) || cards.Count(Selector.GetIsSelected) != 3)
+            throw new Exception("Ctrl did not toggle just one album");
+        select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (cards.Any(Selector.GetIsSelected) || !Equals(select.Content, "Select"))
+            throw new Exception("Done did not clear the selection");
+        Console.WriteLine("PASS Multiple album selection, Ctrl toggles, Shift ranges and gallery order");
     }
 
     static async Task CheckCoverSearch()

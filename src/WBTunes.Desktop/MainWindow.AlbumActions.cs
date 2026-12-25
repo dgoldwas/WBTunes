@@ -6,6 +6,7 @@ namespace WBTunes.Desktop;
 /// <summary>What the album gallery's context menus can do with an album's or a selection's songs, carried out the same way as from the song list.</summary>
 internal interface IAlbumActions
 {
+    Task PlayAlbumsAsync(IReadOnlyList<Track> tracks, bool shuffle);
     /// <summary>Puts the songs after the one playing (<paramref name="next"/>) or at the end of the queue; starts them when nothing is playing.</summary>
     Task EnqueueAsync(IReadOnlyList<Track> tracks, bool next);
     IReadOnlyList<Playlist> PlaylistTargets { get; }
@@ -25,6 +26,13 @@ internal interface IAlbumActions
 
 public partial class MainWindow : IAlbumActions
 {
+    Task IAlbumActions.PlayAlbumsAsync(IReadOnlyList<Track> tracks, bool shuffle)
+    {
+        if (tracks.Count == 0) return Task.CompletedTask;
+        sharedPlaybackClient = null; sharedPlaybackId = 0; ++playRequest;
+        var entries = tracks.Select(t => new QueueEntry(t.Id, null)).ToArray();
+        return StartQueueAsync(entries, entries[0], shuffle);
+    }
     async Task IAlbumActions.EnqueueAsync(IReadOnlyList<Track> tracks, bool next)
     {
         try { await EnqueueTracksAsync(tracks, next); }
