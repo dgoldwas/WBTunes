@@ -15,6 +15,12 @@ internal sealed class MissingArtworkWindow : Window
     readonly Button apply = new() { IsEnabled = false };
     readonly Button reuse = new() { Content = "Use another song’s cover" };
     readonly StackPanel actions = new();
+    readonly DockPanel navigation = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
+    readonly TextBlock position = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+    readonly Button previous = new() { Content = "Previous" };
+    readonly Button next = new() { Content = "Next" };
+    CoverSearch.Results? results;
+    int index;
     CancellationTokenSource? request;
     byte[]? image;
     bool writing;
@@ -41,10 +47,16 @@ internal sealed class MissingArtworkWindow : Window
         DockPanel.SetDock(scroll, Dock.Right);
         panel.Children.Add(scroll);
         panel.Children.Add(list);
-        var online = new Button { Content = "Search online", ToolTip = "Send this album title and artist to MusicBrainz and fetch a preview from Cover Art Archive" };
+        var online = new Button { Content = "Search online", ToolTip = "Search MusicBrainz and Cover Art Archive, then try the iTunes album catalog if needed" };
         var local = new Button { Content = "Choose image…" };
         foreach (var button in new[] { reuse, online, local, apply }) button.Margin = new Thickness(0, 0, 0, 6);
-        foreach (var child in new UIElement[] { reuse, online, local, preview, caption, apply }) actions.Children.Add(child);
+        DockPanel.SetDock(next, Dock.Right);
+        navigation.Children.Add(previous);
+        navigation.Children.Add(next);
+        navigation.Children.Add(position);
+        previous.Click += async (_, _) => await BrowseAsync(index - 1);
+        next.Click += async (_, _) => await BrowseAsync(index + 1);
+        foreach (var child in new UIElement[] { reuse, online, local, navigation, preview, caption, apply }) actions.Children.Add(child);
         var remaining = new System.Collections.ObjectModel.ObservableCollection<MissingAlbum>(albums);
         list.ItemsSource = remaining;
         list.SelectionChanged += (_, _) =>
@@ -62,7 +74,14 @@ internal sealed class MissingArtworkWindow : Window
         online.Click += async (_, _) =>
         {
             if (list.SelectedItem is MissingAlbum album)
-                await LoadAsync(token => CoverSearch.FindAsync(album.Album, album.Artist, token));
+                await LoadAsync(async token =>
+                {
+                    var found = await CoverSearch.FindAsync(album.Album, album.Artist, token);
+                    token.ThrowIfCancellationRequested();
+                    results = found;
+                    ShowPosition(0, found.Choices.Length);
+                    return (found.Image, found.Choices[0].Caption);
+                });
         };
         reuse.Click += async (_, _) =>
         {
@@ -101,18 +120,40 @@ internal sealed class MissingArtworkWindow : Window
         };
     }
 
-    void Reset()
+    void ShowPosition(int at, int count)
+    {
+        index = at;
+        navigation.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        previous.IsEnabled = at > 0;
+        next.IsEnabled = at + 1 < count;
+        position.Text = $"{at + 1} of {count}";
+    }
+
+    async Task BrowseAsync(int at)
+    {
+        if (results is not { } found || at < 0 || at >= found.Choices.Length) return;
+        ShowPosition(at, found.Choices.Length);
+        var choice = found.Choices[at];
+        await LoadAsync(async token => (at == 0 ? found.Image : await CoverSearch.DownloadAsync(choice, token), choice.Caption), browsing: true);
+    }
+
+    void Reset(bool browsing = false)
     {
         request?.Cancel();
+        if (!browsing)
+        {
+            results = null;
+            navigation.Visibility = Visibility.Collapsed;
+        }
         apply.IsEnabled = false;
         image = null;
         preview.Source = null;
         caption.Text = "";
     }
 
-    internal async Task LoadAsync(Func<CancellationToken, Task<(byte[] Image, string Caption)>> source)
+    internal async Task LoadAsync(Func<CancellationToken, Task<(byte[] Image, string Caption)>> source, bool browsing = false)
     {
-        Reset();
+        Reset(browsing);
         using var load = new CancellationTokenSource();
         request = load;
         caption.Text = "Loading preview…";
@@ -127,6 +168,10 @@ internal sealed class MissingArtworkWindow : Window
             caption.Text = $"{label} · {bitmap.PixelWidth} × {bitmap.PixelHeight}";
             image = encoded;
             apply.IsEnabled = true;
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException)
+        {
+            if (!load.IsCancellationRequested) caption.Text = "Could not load this cover. Try another result or choose a local image.";
         }
         catch (Exception ex) { if (!load.IsCancellationRequested) caption.Text = ex.Message; }
         finally { if (request == load) request = null; }

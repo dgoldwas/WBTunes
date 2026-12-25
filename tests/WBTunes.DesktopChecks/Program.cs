@@ -73,6 +73,7 @@ internal static class Program
                     throw new Exception("Missing artwork did not advance safely to the next album");
                 missingDialog.Close();
                 Console.WriteLine("PASS Missing artwork requires a separate preview for each album");
+                await CheckCoverSearch();
                 await CheckSpectrum();
                 window.UpdateLayout();
                 await Task.Delay(200);
@@ -1355,6 +1356,41 @@ internal static class Program
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4)));
         using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
+    }
+
+    static async Task CheckCoverSearch()
+    {
+        var preview = SolidPng(50, 100, 150);
+        var calls = new List<string>();
+        Task<byte[]> Fetch(string url, CancellationToken token)
+        {
+            calls.Add(Uri.UnescapeDataString(url));
+            if (url.StartsWith("https://musicbrainz.org/"))
+                throw new System.Net.Http.HttpRequestException("503", null, System.Net.HttpStatusCode.ServiceUnavailable);
+            if (url.StartsWith("https://itunes.apple.com/"))
+                return Task.FromResult(System.Text.Encoding.UTF8.GetBytes("""
+                    {"results":[
+                        {"collectionName":"Episodes 1-4","artistName":"Kevin Kiner","trackCount":14,"artworkUrl100":"https://is1.mzstatic.com/a/100x100bb.jpg"},
+                        {"collectionName":"Episodes 5-8","artistName":"Kevin Kiner","trackCount":14,"artworkUrl100":"https://is1.mzstatic.com/b/100x100bb.jpg"}
+                    ]}
+                    """));
+            return Task.FromResult(preview);
+        }
+        var result = await CoverSearch.FindAsync("Star Wars: The Clone Wars - Series 7", "Kiner, Kevin", CancellationToken.None, Fetch);
+        if (calls.Count != 3 || !calls[0].Contains("Kevin Kiner") || !calls[1].Contains("Star Wars The Clone Wars Season 7 Kevin Kiner") ||
+            calls[2] != "https://is1.mzstatic.com/a/800x800bb.jpg" || result.Choices.Length != 2 ||
+            !result.Choices[1].Caption.Contains("Episodes 5-8") || !result.Image.SequenceEqual(preview))
+            throw new Exception("Artwork fallback lost soundtrack matches or fetched unrequested previews");
+        calls.Clear();
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        try
+        {
+            await CoverSearch.FindAsync("Canceled", "", canceled.Token, Fetch);
+            throw new Exception("Canceled artwork search completed");
+        }
+        catch (OperationCanceledException) when (calls.Count == 0) { }
+        Console.WriteLine("PASS Artwork search recovers from 503, normalizes soundtrack queries and preserves alternate previews");
     }
 
     static async Task CheckSpectrum()

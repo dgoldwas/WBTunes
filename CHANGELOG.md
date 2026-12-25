@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.25.06 — 2026-12-25
+
+- **Find Missing Artwork** now tries the iTunes album catalog when MusicBrainz or Cover Art Archive is unavailable or has no cover. Searches handle composer names written last name first and alternate season labels.
+- **Compare covers** with Previous and Next before saving. The preview shows the release title and, when available, the track count to help distinguish editions.
+
 ## 2026.12.25.05 — 2026-12-25
 
 - **Refresh missing artwork** in Spectrum rechecks embedded covers for albums with missing or unreadable artwork while keeping working thumbnails cached. It includes offscreen albums that match your filters. Clear filters first to check the whole library. Leave Spectrum to pause and return to resume.
