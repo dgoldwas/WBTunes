@@ -8,6 +8,18 @@ public static class AudioTagWriter
     public static byte[]? ReadArtwork(string path)
     {
         using var file = TagLib.File.Create(path);
+        return FrontCover(file);
+    }
+
+    // Spectrum only needs the picture. Skip reading stream properties during bulk indexing.
+    public static byte[]? ReadCoverOnly(string path)
+    {
+        using var file = TagLib.File.Create(path, TagLib.ReadStyle.None);
+        return FrontCover(file);
+    }
+
+    static byte[]? FrontCover(TagLib.File file)
+    {
         var picture = file.Tag.Pictures.FirstOrDefault(p => p.Type == TagLib.PictureType.FrontCover) ?? file.Tag.Pictures.FirstOrDefault();
         return picture?.Data?.Data;
     }

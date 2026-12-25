@@ -39,6 +39,47 @@ internal sealed class VisualAlbumsWindow : UserControl
     TrackQuery baseQuery;
     bool groupCompilations;
     readonly Func<TrackQuery, QueueEntry, bool, Task> play;
+    readonly ScrollViewer scroll;
+    SpectrumView? spectrum;
+    bool spectrumMode;
+    public bool ShowingSpectrum => spectrumMode && !playlistMode && !recentlyAddedMode && !artistMode;
+
+    public void EnableSpectrum(SpectrumCache cache, Func<bool> playing)
+    {
+        spectrum = new SpectrumView(cache, ConfigureAlbum, async album =>
+        {
+            var tracks = await AlbumTracksAsync(album);
+            if (tracks.Count > 0) await play(CardQuery(album), new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), false);
+        }, playing) { Visibility = Visibility.Collapsed };
+        spectrum.Reload += async () => await ShowAlbumsAsync();
+        ((Grid)Content).Children.Add(spectrum);
+    }
+
+    public void SelectSpectrum(bool enabled)
+    {
+        spectrumMode = enabled;
+        if (enabled)
+        {
+            artistMode = false;
+            selectedArtist = null;
+            if (recentlyAddedMode) SetRecentlyAdded(false);
+        }
+    }
+
+    public void PauseSpectrum()
+    {
+        if (ShowingSpectrum) albumRequest?.Cancel();
+        spectrum?.Stop();
+    }
+
+    void ShowWall(bool show)
+    {
+        spectrum?.Stop();
+        if (spectrum != null) spectrum.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        scroll.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        sortBox.Visibility = ShowingSpectrum ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     readonly StackPanel root = new();
     readonly WrapPanel cards = new();
     readonly TextBlock heading = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -115,7 +156,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         };
         viewButtons.Children.Add(rangeBox);
         status.SetResourceReference(ForegroundProperty, "TextMuted");
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root, Padding = new Thickness(0, 0, 8, 12) }; outer.Children.Add(scroll);
+        scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root, Padding = new Thickness(0, 0, 8, 12) }; outer.Children.Add(scroll);
         Loaded += async (_, _) => await ShowAlbumsAsync();
     }
     public void UpdateQuery(TrackQuery query, bool compilations, string currentHeading)
@@ -136,11 +177,12 @@ internal sealed class VisualAlbumsWindow : UserControl
     {
         foreach (var path in paths)
             if (!string.IsNullOrWhiteSpace(path)) artworkCache.Remove(path);
-        if (!playlistMode) _ = ShowAlbumsAsync();
+        if (!playlistMode && IsVisible) _ = ShowAlbumsAsync();
     }
     public void SetRecentlyAdded(bool value)
     {
         if (playlistMode) return;
+        if (value) spectrumMode = false;
         recentlyAddedMode = value;
         if (value) { selectedArtist = null; artistMode = false; }
         var sort = value ? "RecentlyAdded" : standardAlbumSortBy;
@@ -151,12 +193,13 @@ internal sealed class VisualAlbumsWindow : UserControl
     internal void ReleaseCaches()
     {
         albumRequest?.Cancel();
+        spectrum?.Stop();
         generation++;
         albumLists.Clear(); albumGroups.Clear(); artworkCache.Clear();
         visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); sections.Children.Clear(); playlistRows.Children.Clear();
         shownTrackList = null; shownTracks = Array.Empty<Track>();
     }
-    public void Shutdown() { lifetime.Cancel(); albumRequest?.Dispose(); lifetime.Dispose(); }
+    public void Shutdown() { spectrum?.Stop(); lifetime.Cancel(); albumRequest?.Dispose(); lifetime.Dispose(); }
     void SaveNavigation() => saveNavigation(selectedArtist, artistMode, offset);
     async Task ShowAlbumsAsync()
     {
@@ -164,7 +207,8 @@ internal sealed class VisualAlbumsWindow : UserControl
         albumRequest?.Dispose();
         albumRequest = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var token = albumRequest.Token; var request = ++generation;
-        heading.Text = playlistMode ? playlistHeading : artistMode ? "Your artists" : selectedArtist ?? (recentlyAddedMode ? "Recently Added" : "Your albums");
+        ShowWall(false);
+        heading.Text = ShowingSpectrum ? "Spectrum" : playlistMode ? playlistHeading : artistMode ? "Your artists" : selectedArtist ?? (recentlyAddedMode ? "Recently Added" : "Your albums");
         visibleArtwork.Clear(); root.Children.Clear(); cards.Children.Clear(); sections.Children.Clear(); playlistRows.Children.Clear();
         shownTrackList = null; shownTracks = Array.Empty<Track>();
         var grouped = recentlyAddedMode && !artistMode && !playlistMode;
@@ -258,6 +302,13 @@ internal sealed class VisualAlbumsWindow : UserControl
                 if (token.IsCancellationRequested || request != generation) return;
             }
             if (key != null) { albumLists.Insert(0, (key, all)); if (albumLists.Count > 4) albumLists.RemoveAt(4); }
+            if (ShowingSpectrum && spectrum != null)
+            {
+                ShowWall(true);
+                SetPaging($"{all.Count:N0} albums", false, false);
+                await spectrum.ShowAsync(all, token);
+                return;
+            }
             if (offset > 0 && offset >= all.Count) { offset = Math.Max(0, (all.Count - 1) / PageSize * PageSize); SaveNavigation(); }
             var albums = all.Skip(offset).Take(PageSize + 1).ToList(); var albumTotal = all.Count;
             status.Text = albums.Count == 0 ? (addedSince != null ? "No albums were added in this period." : "No albums match these filters.") : "";
@@ -298,22 +349,25 @@ internal sealed class VisualAlbumsWindow : UserControl
                 var button = new Button { Content = panel, Width = 200, Padding = new Thickness(8), Margin = new Thickness(0, 0, 8, 10), ToolTip = tip };
                 button.SetResourceReference(StyleProperty, "DiscoverCard");
                 System.Windows.Automation.AutomationProperties.SetName(button, $"{album.Album}, {album.Artist}, {album.TrackCount} tracks");
-                button.Click += async (_, _) => await ShowAlbumAsync(album);
-                var cardAlbum = album;
-                button.Tag = cardAlbum;
-                button.ContextMenu = AlbumMenu(cardAlbum);
-                button.PreviewKeyDown += async (_, e) =>
-                {
-                    if (e.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || Actions == null) return;
-                    e.Handled = true; Actions.Copy(await AlbumTracksAsync(cardAlbum));
-                };
-                AttachDrag(button, () => BeginAlbumDrag(store, button, AlbumQuery(baseQuery, cardAlbum.Album, cardAlbum.Artist, cardAlbum.Compilation, selectedArtist, groupCompilations), string.IsNullOrWhiteSpace(cardAlbum.Album) ? "Unknown album" : cardAlbum.Album, string.IsNullOrWhiteSpace(cardAlbum.Artist) ? "Unknown artist" : cardAlbum.Artist));
+                ConfigureAlbum(button, album);
                 target.Children.Add(button);
                 _ = LoadArtworkAsync(album.ArtworkPath, cover, request, token);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) status.Text = "Could not load albums: " + ex.Message; }
+    }
+    void ConfigureAlbum(Button button, LibraryStore.VisualAlbum album)
+    {
+        button.Click += async (_, _) => await ShowAlbumAsync(album);
+        button.Tag = album;
+        button.ContextMenu = AlbumMenu(album);
+        button.PreviewKeyDown += async (_, e) =>
+        {
+            if (e.Key != Key.C || Keyboard.Modifiers != ModifierKeys.Control || Actions == null) return;
+            e.Handled = true; Actions.Copy(await AlbumTracksAsync(album));
+        };
+        AttachDrag(button, () => BeginAlbumDrag(store, button, AlbumQuery(baseQuery, album.Album, album.Artist, album.Compilation, selectedArtist, groupCompilations), string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album, string.IsNullOrWhiteSpace(album.Artist) ? "Unknown artist" : album.Artist));
     }
     async Task LoadArtworkAsync(string path, Image target, int request, CancellationToken token)
     {
@@ -492,7 +546,7 @@ internal sealed class VisualAlbumsWindow : UserControl
             if (!onAlbumPage && selectedArtist == null && !string.IsNullOrWhiteSpace(album.Artist) && !(album.Compilation && groupCompilations))
             {
                 var byArtist = new MenuItem { Header = Plain($"Show albums by {album.Artist}") };
-                byArtist.Click += async (_, _) => { artistMode = false; selectedArtist = album.Artist; offset = 0; SaveNavigation(); await ShowAlbumsAsync(); };
+                byArtist.Click += async (_, _) => { spectrumMode = false; artistMode = false; selectedArtist = album.Artist; offset = 0; SaveNavigation(); await ShowAlbumsAsync(); };
                 menu.Items.Add(byArtist);
             }
         }
@@ -505,11 +559,12 @@ internal sealed class VisualAlbumsWindow : UserControl
     async Task ShowAlbumAsync(LibraryStore.VisualAlbum album)
     {
         albumRequest?.Cancel();
+        ShowWall(false);
         var token = lifetime.Token; var request = ++generation;
         heading.Text = string.IsNullOrWhiteSpace(album.Album) ? "Unknown album" : album.Album;
         visibleArtwork.Clear(); root.Children.Clear(); SetPaging("", false, false);
         shownTrackList = null; shownTracks = Array.Empty<Track>();
-        var back = new Button { Content = new TextBlock { Text = selectedArtist == null ? "← All albums" : "← " + selectedArtist }, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) }; back.SetResourceReference(StyleProperty, "GhostButton");
+        var back = new Button { Content = new TextBlock { Text = ShowingSpectrum ? "\u2190 Spectrum" : selectedArtist == null ? "← All albums" : "← " + selectedArtist }, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) }; back.SetResourceReference(StyleProperty, "GhostButton");
         back.Click += async (_, _) => await ShowAlbumsAsync(); root.Children.Add(back);
         var albumHeader = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 16) };
         var albumCover = new Image { Width = 160, Height = 160, Stretch = Stretch.UniformToFill };

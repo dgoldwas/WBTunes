@@ -51,6 +51,7 @@ public partial class MainWindow : Window
         SearchField.ToolTip = $"Searching: {field?.Content ?? "All fields"}";
     }
     readonly LibraryStore store;
+    readonly SpectrumCache spectrumCache;
     readonly AudioPlayer player = new();
     readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     readonly DispatcherTimer playerTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
@@ -170,6 +171,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         store = new LibraryStore(Path.Combine(App.DataDirectory, "library.db"));
+        spectrumCache = new SpectrumCache(store.DatabasePath);
         try
         {
             settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new();
@@ -220,7 +222,7 @@ public partial class MainWindow : Window
         idleCacheTimer.Tick += (_, _) => ReleaseIdleCaches();
         VisualLibraryHost.IsVisibleChanged += (_, _) =>
         {
-            if (visualLibrary != null && VisualLibraryHost.Visibility != Visibility.Visible) ScheduleCacheRelease();
+            if (visualLibrary != null && VisualLibraryHost.Visibility != Visibility.Visible) { visualLibrary.PauseSpectrum(); ScheduleCacheRelease(); }
         };
         searchTimer.Tick += async (_, _) => { searchTimer.Stop(); offset = 0; SaveViewSettings(); await RefreshAsync(); };
         playerTimer.Tick += (_, _) => UpdatePlayingMarkers();
@@ -2412,9 +2414,18 @@ public partial class MainWindow : Window
             if (organize) await AutoOrganizeEditedTracksAsync(tracks);
             else if (changedFields.Contains("Title")) await RunJob("Renaming audio files…", RenameFiles);
         }
-        if (result.ArtworkChanged) { visualLibrary?.InvalidateArtwork(tracks.Select(track => track.Location)); albumArt.Clear(); discover?.InvalidateArtwork(); _ = RefreshAsync(); }
+        if (result.ArtworkChanged) { await InvalidateCoversAsync(tracks.Select(track => track.Location)); albumArt.Clear(); discover?.InvalidateArtwork(); _ = RefreshAsync(); }
         return true;
     }
+    async Task InvalidateCoversAsync(IEnumerable<string> files)
+    {
+        var paths = files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        visualLibrary?.PauseSpectrum();
+        try { await spectrumCache.InvalidateAsync(paths); }
+        catch (Exception ex) { ShowNotice("Could not refresh Spectrum. " + ex.Message, true); }
+        visualLibrary?.InvalidateArtwork(paths);
+    }
+
     async Task RenameRetitledFilesAsync(IReadOnlyList<Track> tracks, IReadOnlyDictionary<long, string> previousTitles)
     {
         var problems = await Task.Run(() => tracks.Where(track => store.GetTrack(track.Id)?.Title == track.Title).Select(track => { string? problem = null; ChangeTrackFile(track, () => problem = ManagedFileRename.Apply(store, settings.MediaRoot, track, previousTitles[track.Id], Path.Combine(App.DataDirectory, "journals"))); return problem; }).OfType<string>().ToArray());
@@ -2742,7 +2753,7 @@ public partial class MainWindow : Window
             var optimized = new Progress<ArtworkOptimizeProgress>(p => { if (operation2 == jobSerial) SetJobProgress("Optimize", p.Message, p.Completed, p.Total); });
             SetJobProgress("Optimize", "Optimizing artwork…", 0, chosen.Sum(c => c.Tracks.Count));
             var result = await service.OptimizeAsync(chosen, dialog.KeepBackup ? backupFolder : null, (path, change) => player.ReleaseSourceWhile(path, () => { change(); return null; }), optimized, JobToken);
-            visualLibrary?.InvalidateArtwork(chosen.SelectMany(c => c.Tracks.Select(t => t.Location))); albumArt.Clear(); discover?.InvalidateArtwork();
+            await InvalidateCoversAsync(chosen.SelectMany(c => c.Tracks.Select(t => t.Location))); albumArt.Clear(); discover?.InvalidateArtwork();
             var problems = result.Errors.Count == 0 ? "" : $" {result.Errors.Count:N0} problems: {string.Join("; ", result.Errors.Take(5))}";
             ShowNotice($"{(result.Cancelled ? "Artwork cleanup canceled" : "Artwork cleanup finished")}. Optimized {result.Covers:N0} covers in {result.Files:N0} songs, saving {FormatBytes(result.BytesSaved)}.{problems}", result.Errors.Count > 0);
         });
@@ -3045,6 +3056,18 @@ public partial class MainWindow : Window
         if (selectTrack is not { } id || TracksGrid.Items.OfType<TrackRow>().FirstOrDefault(row => row.Track.Id == id) is not { } target) return;
         TracksGrid.SelectedItem = target; TracksGrid.ScrollIntoView(target);
     }
+    void UpdateAlbumButtons()
+    {
+        if (playlistId == null && visualLibrary != null && settings.VisualSpectrum != visualLibrary.ShowingSpectrum)
+        {
+            settings.VisualSpectrum = visualLibrary.ShowingSpectrum;
+            SaveSettings();
+        }
+        SpectrumViewButton.Visibility = playlistId == null ? Visibility.Visible : Visibility.Collapsed;
+        SpectrumViewButton.IsChecked = visualLibrary?.ShowingSpectrum == true;
+        AlbumsViewButton.IsChecked = SpectrumViewButton.IsChecked != true;
+    }
+
     void VisualAlbums_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Album browsing is available for the local library."; return; }
@@ -3055,12 +3078,20 @@ public partial class MainWindow : Window
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
             }, settings.VisualRecentlyAddedRange, range => { settings.VisualRecentlyAddedRange = range; SaveSettings(); });
+            visualLibrary.EnableSpectrum(spectrumCache, () => player.WantsPlayback);
+            if (settings.VisualSpectrum && !settings.VisualRecentlyAdded) visualLibrary.SelectSpectrum(true);
             visualLibrary.Actions = this;
             visualLibrary.ListVersion = LibraryVersionFor;
-            visualLibrary.PagingChanged += UpdatePageFooter;
+            visualLibrary.PagingChanged += () =>
+            {
+                UpdatePageFooter();
+                if (VisualLibraryHost.Visibility == Visibility.Visible) UpdateAlbumButtons();
+            };
             VisualLibraryHost.Content = visualLibrary;
             VisualHeaderHost.Content = visualLibrary.HeaderBar;
         }
+        if (sender == AlbumsViewButton || sender == SpectrumViewButton)
+            visualLibrary.SelectSpectrum(sender == SpectrumViewButton);
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
         SetLibraryView(true);
     }
@@ -3247,7 +3278,7 @@ public partial class MainWindow : Window
         TitleArea.Visibility = VisualHeaderHost.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         ViewModeSwitch.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
         SongsViewButton.IsChecked = !visual;
-        AlbumsViewButton.IsChecked = visual;
+        if (visual) UpdateAlbumButtons();
         SetColumnBrowserVisible(visual ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs);
         var songActions = visual ? Visibility.Collapsed : Visibility.Visible;
         PlaySelectionButton.Visibility = ShuffleViewButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = ColumnsButton.Visibility = songActions;
@@ -3821,6 +3852,7 @@ public partial class MainWindow : Window
         public bool FloatingSearch { get; set; } = true;
         public bool AlbumArtworkInSongList { get; set; } = true;
         public int VisualLayoutVersion { get; set; }
+        public bool VisualSpectrum { get; set; }
         public bool VisualRecentlyAdded { get; set; }
         public string VisualRecentlyAddedRange { get; set; } = RecentlyAdded.DefaultRange;
         public long? LastPlaylistId { get; set; }

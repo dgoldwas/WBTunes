@@ -37,6 +37,7 @@ internal static class Program
         {
             try
             {
+                await CheckSpectrum();
                 window.UpdateLayout();
                 await Task.Delay(200);
                 var updateDialogType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.UpdateDialog", throwOnError: true)!;
@@ -1007,14 +1008,6 @@ internal static class Program
                 gate.SetResult(); await running;
                 if (panel.Visibility != Visibility.Collapsed) throw new Exception("Progress panel remained visible after completion");
                 Console.WriteLine("PASS Progress panel closes after the operation");
-                static byte[] SolidPng(byte red, byte green, byte blue)
-                {
-                    const int side = 32; var pixels = new byte[side * side * 4];
-                    for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = blue; pixels[i + 1] = green; pixels[i + 2] = red; pixels[i + 3] = 255; }
-                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4)));
-                    using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
-                }
                 static double Luma(Color color) => (.2126 * color.R + .7152 * color.G + .0722 * color.B) / 255;
                 [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
                 static (WeakReference Original, System.Windows.Media.Imaging.BitmapImage Thumbnail) Thumbnail()
@@ -1228,6 +1221,26 @@ internal static class Program
                 NavItem("Songs").IsSelected = true; await Task.Delay(800);
                 if (Titles().Contains("Section chapter") || !Titles().Contains("Section song")) throw new Exception("Returning to Songs did not show music again");
                 Console.WriteLine("PASS Audiobooks get their own sidebar section, and Songs leaves them out");
+                NavItem("Albums").IsSelected = true;
+                await Task.Delay(250);
+                var spectrumButton = (RadioButton)window.FindName("SpectrumViewButton");
+                spectrumButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(650);
+                window.UpdateLayout();
+                var spectrum = Descendants(visualHost).OfType<SpectrumView>().Single();
+                if (spectrumButton.IsChecked != true || !spectrum.IsVisible || spectrum.Wall.Children.Count == 0)
+                    throw new Exception("Spectrum did not open from Albums: " + spectrum.Status.Text);
+                var albumTile = (Button)spectrum.Wall.Children[0];
+                albumTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(250);
+                if (spectrum.IsVisible) throw new Exception("Opening a Spectrum tile did not show album details");
+                Descendants(visualHost).OfType<Button>().Single(b => b.Content is TextBlock text && text.Text.EndsWith("Spectrum")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(300);
+                if (!spectrum.IsVisible || spectrum.Wall.Children.Count == 0) throw new Exception("Back did not return to Spectrum");
+                albumsView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(200);
+                if (spectrum.IsVisible || spectrumButton.IsChecked == true) throw new Exception("Grid did not close Spectrum");
+                Console.WriteLine("PASS Albums switches to Spectrum, opens a cover and returns to Spectrum or Grid");
                 exitCode = 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); }
@@ -1236,6 +1249,63 @@ internal static class Program
         application.Run(window);
         return exitCode;
     }
+    static byte[] SolidPng(byte red, byte green, byte blue)
+    {
+        const int side = 32; var pixels = new byte[side * side * 4];
+        for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = blue; pixels[i + 1] = green; pixels[i + 2] = red; pixels[i + 3] = 255; }
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4)));
+        using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
+    }
+
+    static async Task CheckSpectrum()
+    {
+        var path = System.IO.Path.Combine(App.DataDirectory, "spectrum-test");
+        var cache = new SpectrumCache(path);
+        var token = CancellationToken.None;
+        var files = Enumerable.Range(0, 128).Select(i => $"cover-{i}").ToArray();
+        byte[][] samples = [SolidPng(255,0,0), SolidPng(0,255,0), SolidPng(0,0,255), SolidPng(120,120,120)];
+        cache.Colors(token);
+        using var pause = new CancellationTokenSource();
+        try { await Task.Run(() => cache.ScanAsync(files, () => false, _ => pause.Cancel(), pause.Token, _ => samples[0])); }
+        catch (OperationCanceledException) { }
+        var partial = cache.Colors(token);
+        if (partial.Count == 0 || partial.Count == files.Length) throw new Exception("Scan did not pause between batches");
+        var pending = files.Where(f => !partial.ContainsKey(f)).ToArray();
+        await Task.Run(() => cache.ScanAsync(pending, () => false, _ => { }, token, f => samples[int.Parse(f[6..]) % 4]));
+        cache = new SpectrumCache(path);
+        var saved = cache.Colors(token);
+        if (saved.Count != files.Length || saved[files[16]] != 0 || Math.Abs(saved[files[17]] - 120) > .01 ||
+            Math.Abs(saved[files[18]] - 240) > .01 || saved[files[19]] < 360 || cache.Thumbnail(files[0], 96)?.PixelWidth != 96)
+            throw new Exception("Spectrum colors or thumbnails did not survive reopening");
+        var albums = Enumerable.Range(0, 30000).Select(i => new LibraryStore.VisualAlbum($"Album {i}", "Artist", false, files[i % files.Length], "", 10)).ToArray();
+        var view = new SpectrumView(cache, (_, _) => { }, _ => Task.CompletedTask, () => false);
+        var host = new Window { Content = view, Width = 960, Height = 560, ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
+        host.Show();
+        try
+        {
+            await view.ShowAsync(albums, token);
+            host.UpdateLayout();
+            await Task.Delay(350);
+            if (view.Wall.Children.Count is 0 or > 100 || !Descendants(view).OfType<Image>().Any(i => i.Source != null))
+                throw new Exception($"Spectrum viewport failed: {view.Status.Text}, {view.Wall.Children.Count} tiles");
+            view.Palette.Value = 240;
+            host.UpdateLayout();
+            await Task.Delay(100);
+            if (view.Scroll.VerticalOffset <= 0) throw new Exception("Color jump did not scroll");
+            view.Zoom.Value = 208;
+            host.UpdateLayout();
+            await Task.Delay(100);
+            if (view.Scroll.VerticalOffset <= 0 || view.Wall.Children.Count > 50) throw new Exception("Zoom lost the current color");
+            if (cache.Colors(token).Values.Any(c => c >= SpectrumCache.Missing)) throw new Exception("Reopening re-read fake source files");
+        }
+        finally { view.Stop(); host.Close(); }
+        await cache.InvalidateAsync([files[1]]);
+        var remaining = cache.Colors(token);
+        if (remaining.Count != 127 || remaining.ContainsKey(files[1])) throw new Exception("Wrong Spectrum invalidation");
+        Console.WriteLine("PASS Spectrum resumes, caches thumbnails, jumps and zooms across 30,000 albums, and invalidates one cover");
+    }
+
     /// <summary>The DLNA server's covers and icons are made with WPF's encoders: a cover fits within the size asked for, keeps its shape and is a JPEG.</summary>
     private static void CheckDlnaImages()
     {

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.12.25.01 — 2026-12-25
+
+- **Spectrum.** Open Albums and choose Spectrum to browse covers by color. Jump to a shade, zoom with Ctrl+wheel, and play an album from its cover. The first scan pauses when you leave and saves thumbnails locally for future visits.
+
 ## 2026.12.24.01 — 2026-12-24
 
 - **Drag songs out to a folder.** Drag selected songs, a whole album from Albums, Recently Added or Discover, or a column-browser selection to a folder in Explorer or to the desktop to copy the audio files there. Files are always copied, never moved, so the library stays as it is.

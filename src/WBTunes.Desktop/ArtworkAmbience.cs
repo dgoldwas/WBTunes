@@ -44,11 +44,19 @@ public static class ArtworkAmbience
     /// <summary>The most prominent vivid hue, at a lightness that reads on the stage. Greyscale covers stay neutral.</summary>
     static Color ChooseAccent(byte[] bgra, bool light)
     {
+        var (hue, saturation, _) = CoverColor(bgra);
+        return hue == null ? Neutral(light) : FromHsl(hue.Value, Math.Clamp(saturation, .5, light ? .65 : .7), light ? .32 : .76);
+    }
+
+    internal static (double? Hue, double Saturation, double Brightness) CoverColor(byte[] bgra)
+    {
+        double brightness = 0;
         var weights = new double[HueBins]; var hueX = new double[HueBins]; var hueY = new double[HueBins]; var saturations = new double[HueBins];
         var total = 0d;
         for (var i = 0; i + 3 < bgra.Length; i += 4)
         {
             var (hue, saturation, value) = ToHsv(bgra[i + 2], bgra[i + 1], bgra[i]);
+            brightness += value;
             // Near-black and near-grey pixels have no colour worth naming, however many of them there are.
             if (value < .25 || saturation < .2) continue;
             var weight = saturation * saturation * value * value;
@@ -56,12 +64,12 @@ public static class ArtworkAmbience
             weights[bin] += weight; saturations[bin] += saturation * weight; total += weight;
             hueX[bin] += Math.Cos(hue * Math.PI / 180) * weight; hueY[bin] += Math.Sin(hue * Math.PI / 180) * weight;
         }
-        if (total / (bgra.Length / 4d) < .003) return Neutral(light);
+        brightness /= bgra.Length / 4d;
+        if (total / (bgra.Length / 4d) < .003) return (null, 0, brightness);
         var best = 0;
         for (var bin = 1; bin < HueBins; bin++) if (weights[bin] > weights[best]) best = bin;
         var chosenHue = Math.Atan2(hueY[best], hueX[best]) * 180 / Math.PI;
-        var chosenSaturation = Math.Clamp(saturations[best] / weights[best], .5, light ? .65 : .7);
-        return FromHsl((chosenHue + 360) % 360, chosenSaturation, light ? .32 : .76);
+        return ((chosenHue + 360) % 360, saturations[best] / weights[best], brightness);
     }
 
     static byte[] BuildBackdrop(byte[] source, int width, int height, bool light)
