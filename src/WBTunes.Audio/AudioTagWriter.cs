@@ -49,7 +49,19 @@ public static class AudioTagWriter
     /// The change is made to a copy beside the file and checked before the copy replaces it, so a failure leaves the original untouched.
     /// Throws <see cref="InvalidDataException"/> when the cover is no longer the one with <paramref name="expectedHash"/>.
     /// </summary>
-    public static void ReplaceArtwork(string path, string expectedHash, byte[] image)
+    public static void ReplaceArtwork(string path, string expectedHash, byte[] image) =>
+        SaveCheckedCover(path, expectedHash, image);
+
+    public const int MissingCoverLimit = 800;
+
+    public static void AddMissingArtwork(string path, byte[] image)
+    {
+        if (ImageHeader.Read(image) is not { Width: > 0 and <= MissingCoverLimit, Height: > 0 and <= MissingCoverLimit })
+            throw new InvalidDataException("Choose artwork up to 800 x 800 pixels.");
+        SaveCheckedCover(path, null, image);
+    }
+
+    static void SaveCheckedCover(string path, string? expectedHash, byte[] image)
     {
         var full = Path.GetFullPath(path);
         // TagLib picks the format from the extension, so the copy keeps it.
@@ -68,15 +80,23 @@ public static class AudioTagWriter
             {
                 var pictures = file.Tag.Pictures.ToArray();
                 var index = CoverIndex(pictures);
-                if (index < 0 || pictures[index].Data?.Data is not { } data || HashPicture(data) != expectedHash)
-                    throw new InvalidDataException("The cover changed since the scan; scan again.");
-                var old = pictures[index];
-                pictures[index] = new TagLib.Picture(new TagLib.ByteVector(image)) { Type = old.Type, Description = old.Description, MimeType = DetectMime(image) };
+                if (expectedHash == null)
+                {
+                    if (pictures.Length != 0) throw new InvalidDataException("This song already has artwork.");
+                    pictures = [new TagLib.Picture(new TagLib.ByteVector(image)) { Type = TagLib.PictureType.FrontCover, MimeType = DetectMime(image) }];
+                }
+                else
+                {
+                    if (index < 0 || pictures[index].Data?.Data is not { } data || HashPicture(data) != expectedHash)
+                        throw new InvalidDataException("The cover changed since the scan; scan again.");
+                    var old = pictures[index];
+                    pictures[index] = new TagLib.Picture(new TagLib.ByteVector(image)) { Type = old.Type, Description = old.Description, MimeType = DetectMime(image) };
+                }
                 file.Tag.Pictures = pictures; count = pictures.Length;
                 file.Save();
             }
             // TagLib keeps the old tag's size as padding; take it out so the file actually gets smaller.
-            var result = TagCompactor.Compact(temporary, compacted) ? compacted : temporary;
+            var result = expectedHash != null && TagCompactor.Compact(temporary, compacted) ? compacted : temporary;
             using (var check = TagLib.File.Create(result, TagLib.ReadStyle.Average))
             {
                 var pictures = check.Tag.Pictures;

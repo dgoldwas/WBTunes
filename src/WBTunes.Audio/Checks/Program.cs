@@ -200,6 +200,25 @@ try
         Check(store.GetTrack(albumTracks[0])!.FileSizeBytes == new FileInfo(store.GetTrack(albumTracks[0])!.Location).Length, "The library records each file's new size");
         var after2 = await service.ScanAsync();
         Check(after2.Candidates.Count == 0 && after2.Reread == 0, "After optimizing, the scan finds nothing left and needn't reopen the files");
+
+        var empty = Path.Combine(root, "empty.mp3");
+        File.Copy(mp3, empty);
+        AudioTagWriter.WriteArtwork(empty, null);
+        store.AddTrack(new WBTunes.Core.Track { Title = "Missing", Album = "Big Cover", AlbumArtist = "Band", Location = empty });
+        var gaps = await service.FindMissingAsync();
+        Check(gaps.Albums is [{ Songs.Length: 1, ExistingCoverPath: not null }] && gaps.Albums[0].Songs[0].Location == empty,
+            "Only uncovered songs in a partial album are offered");
+        foreach (var invalid in new[] { FakeJpeg(801, 600, 20000), FakeJpeg(600, 801, 20000) })
+        {
+            try { AudioTagWriter.AddMissingArtwork(empty, invalid); throw new Exception("Oversized artwork accepted"); }
+            catch (InvalidDataException) { }
+        }
+        var addedCover = FakeJpeg(800, 640, 20000);
+        AudioTagWriter.AddMissingArtwork(empty, addedCover);
+        try { AudioTagWriter.AddMissingArtwork(empty, back); throw new Exception("Existing artwork overwritten"); }
+        catch (InvalidDataException) { }
+        Check(AudioTagWriter.ReadArtwork(empty)!.SequenceEqual(addedCover) && (await service.FindMissingAsync()).Albums.Length == 0,
+            "Adding a missing cover respects both bounds, preserves existing art and clears the album from the scan");
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
     var accented = Path.Combine(root, "12 Cello Étude Suite.flac");

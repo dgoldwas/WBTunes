@@ -31,12 +31,39 @@ internal static class Program
         // Load the same app-wide styles the real App merges, so checks exercise them.
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/WBTunes;component/Theme.xaml") });
         CheckDlnaImages();
+        foreach (var (w, h, expectedW, expectedH) in new[] { (1600, 900, 800, 450), (900, 1600, 450, 800), (32, 32, 32, 32) })
+        {
+            var jpeg = ArtworkCleanupWindow.Encode(SolidPng(80, 90, 100, w, h), AudioTagWriter.MissingCoverLimit, 90);
+            if (jpeg == null || ImageHeader.Read(jpeg) is not { } info || info.Width != expectedW || info.Height != expectedH)
+                throw new Exception("Missing artwork did not fit within 800 pixels at its original aspect ratio");
+        }
+        Console.WriteLine("PASS Missing artwork fits without cropping or enlarging");
         var window = new MainWindow { ShowActivated = false, Opacity = 0, ShowInTaskbar = false };
         int exitCode = 1;
         window.Loaded += async (_, _) =>
         {
             try
             {
+                var song = new ArtworkScanTrack(1, "sample.mp3", "Test", "Band", "Band", false, null);
+                var firstAlbum = new ArtworkCleanupService.MissingAlbum("Test", "Band", [song], null);
+                var secondAlbum = firstAlbum with { Album = "Next" };
+                var savedCovers = 0;
+                var missingDialog = new MissingArtworkWindow(window, [firstAlbum, secondAlbum], 0, (album, image) =>
+                {
+                    if (album == firstAlbum && ImageHeader.Read(image) is { Width: 800, Height: 400 }) savedCovers++;
+                    return Task.FromResult(new List<ArtworkScanTrack>());
+                }) { ShowActivated = false, Opacity = 0, ShowInTaskbar = false };
+                missingDialog.Show();
+                missingDialog.UpdateLayout();
+                var applyCover = Descendants(missingDialog).OfType<Button>().Single(b => b.Content?.ToString() == "Add artwork to 1 song");
+                if (applyCover.IsEnabled) throw new Exception("Artwork can be applied before preview");
+                await missingDialog.LoadAsync(_ => Task.FromResult((SolidPng(1, 2, 3, 1000, 500), "Test")));
+                if (!applyCover.IsEnabled) throw new Exception("Artwork preview failed");
+                applyCover.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (savedCovers != 1 || applyCover.IsEnabled || !ReferenceEquals(Descendants(missingDialog).OfType<ListBox>().Single().SelectedItem, secondAlbum))
+                    throw new Exception("Missing artwork did not advance safely to the next album");
+                missingDialog.Close();
+                Console.WriteLine("PASS Missing artwork requires a separate preview for each album");
                 await CheckSpectrum();
                 window.UpdateLayout();
                 await Task.Delay(200);
@@ -1249,12 +1276,12 @@ internal static class Program
         application.Run(window);
         return exitCode;
     }
-    static byte[] SolidPng(byte red, byte green, byte blue)
+    static byte[] SolidPng(byte red, byte green, byte blue, int width = 32, int height = 32)
     {
-        const int side = 32; var pixels = new byte[side * side * 4];
+        var pixels = new byte[width * height * 4];
         for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = blue; pixels[i + 1] = green; pixels[i + 2] = red; pixels[i + 3] = 255; }
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, pixels, side * 4)));
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4)));
         using var stream = new System.IO.MemoryStream(); encoder.Save(stream); return stream.ToArray();
     }
 

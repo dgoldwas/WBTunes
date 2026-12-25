@@ -52,7 +52,8 @@ public sealed class ArtworkCleanupService
     public ArtworkCleanupRules Rules { get; }
     public ArtworkCleanupService(LibraryStore store, ArtworkEncoder encoder, ArtworkCleanupRules? rules = null) { this.store = store; this.encoder = encoder; Rules = rules ?? new(); }
 
-    public async Task<ArtworkScanReport> ScanAsync(IProgress<ArtworkScanProgress>? progress = null, CancellationToken cancellationToken = default)
+    async Task<(ArtworkScanTrack[] Tracks, ArtworkScanRow?[] Rows, int Missing, int Unreadable, int Reread)> ReadCoversAsync(
+        IProgress<ArtworkScanProgress>? progress, CancellationToken cancellationToken)
     {
         var tracks = store.ReadArtworkScanTracks(cancellationToken).OrderBy(t => t.Location, StringComparer.OrdinalIgnoreCase).ToArray();
         var rows = new ArtworkScanRow?[tracks.Length];
@@ -96,6 +97,31 @@ public sealed class ArtworkCleanupService
         }
         progress?.Report(new(tracks.Length, tracks.Length, "Grouping covers by album…"));
 
+        return (tracks, rows, missing, unreadable, reread);
+    }
+
+    public sealed record MissingAlbum(string Album, string Artist, ArtworkScanTrack[] Songs, string? ExistingCoverPath)
+    {
+        public override string ToString() => $"{Artist} - {Album} ({Songs.Length:N0} missing)";
+    }
+
+    public async Task<(MissingAlbum[] Albums, int Skipped)> FindMissingAsync(IProgress<ArtworkScanProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var (tracks, rows, missing, unreadable, _) = await ReadCoversAsync(progress, cancellationToken);
+        var albums = tracks.Select((track, i) => (Track: track, Row: rows[i]))
+            .Where(x => x.Row != null && !string.IsNullOrWhiteSpace(x.Track.Album))
+            .GroupBy(x => (x.Track.Album.Trim().ToUpperInvariant(), AlbumArtist(x.Track).ToUpperInvariant(), x.Track.Compilation))
+            .Where(g => g.Any(x => x.Row!.Hash.Length == 0))
+            .Select(g => new MissingAlbum(g.First().Track.Album.Trim(), AlbumArtist(g.First().Track),
+                g.Where(x => x.Row!.Hash.Length == 0).Select(x => x.Track).ToArray(),
+                g.FirstOrDefault(x => x.Row!.Hash.Length > 0).Track?.Location))
+            .OrderBy(a => a.Artist).ThenBy(a => a.Album).ToArray();
+        return (albums, missing + unreadable);
+    }
+
+    public async Task<ArtworkScanReport> ScanAsync(IProgress<ArtworkScanProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var (tracks, rows, missing, unreadable, reread) = await ReadCoversAsync(progress, cancellationToken);
         // One group per album and cover; an album with different covers on some tracks has several.
         var groups = tracks.Select((track, i) => (Track: track, Row: rows[i]))
             .Where(x => x.Row is { Hash.Length: > 0 } row && Rules.Flagged(row.PictureBytes, row.Width, row.Height, row.Format) && row.OptimizedBytes != 0)

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.12.25.02 — 2026-12-25
+
+- **Add missing artwork.** Choose **File → Add Missing Artwork** to find albums with missing covers. Preview a cover from MusicBrainz and Cover Art Archive, choose a local image, or reuse another song’s cover from the same album. WBTunes fits the image within 800 × 800 pixels and adds it only to songs without artwork.
+
 ## 2026.12.25.01 — 2026-12-25
 
 - **Spectrum.** Open Albums and choose Spectrum to browse covers by color. Jump to a shade, zoom with Ctrl+wheel, and play an album from its cover. The first scan pauses when you leave and saves thumbnails locally for future visits.
