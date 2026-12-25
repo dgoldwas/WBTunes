@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.25.03 — 2026-12-25
+
+- **Find Missing Artwork** checks only selected songs or the album you open. Right-click an album or selected songs, or choose **Library → Find Missing Artwork**. With no selection or open album, no scan runs. Covers still fit within 800 × 800 pixels.
+- **Simpler menus.** File now contains imports. Playlists, Library, and Sharing have their own menus. The separate **Library → Artwork Cleanup** command still checks the whole library for oversized covers.
+
 ## 2026.12.25.02 — 2026-12-25
 
 - **Add missing artwork.** Choose **File → Add Missing Artwork** to find albums with missing covers. Preview a cover from MusicBrainz and Cover Art Archive, choose a local image, or reuse another song’s cover from the same album. WBTunes fits the image within 800 × 800 pixels and adds it only to songs without artwork.

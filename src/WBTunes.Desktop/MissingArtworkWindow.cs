@@ -24,13 +24,13 @@ internal sealed class MissingArtworkWindow : Window
     {
         SetResourceReference(StyleProperty, typeof(Window));
         Owner = owner;
-        Title = "Add Missing Artwork";
+        Title = "Find Missing Artwork";
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 890; Height = 640; MinHeight = 460; MinWidth = 700;
         var panel = new DockPanel { Margin = new Thickness(16) };
         Content = panel;
         var intro = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12),
-            Text = $"Found {albums.Length:N0} albums with missing artwork. Only songs without pictures will change. Covers fit within 800 × 800 pixels." +
+            Text = $"Found {albums.Sum(a => a.Songs.Length):N0} selected songs without artwork. Only songs without pictures will change. Covers fit within 800 × 800 pixels." +
                 (skipped == 0 ? "" : $" Skipped {skipped:N0} missing or unreadable files.") };
         DockPanel.SetDock(intro, Dock.Top);
         panel.Children.Add(intro);
@@ -52,7 +52,9 @@ internal sealed class MissingArtworkWindow : Window
             Reset();
             var album = list.SelectedItem as MissingAlbum;
             reuse.Visibility = album?.ExistingCoverPath == null ? Visibility.Collapsed : Visibility.Visible;
-            online.IsEnabled = local.IsEnabled = album != null;
+            local.IsEnabled = album != null;
+            online.IsEnabled = album is { Album.Length: > 0 };
+            if (album is { Album.Length: 0 }) caption.Text = "Choose a local image. Online search needs an album title.";
             apply.Content = album?.Songs.Length == 1 ? "Add artwork to 1 song" : $"Add artwork to {album?.Songs.Length ?? 0:N0} songs";
         };
         list.SelectedIndex = 0;
@@ -88,7 +90,7 @@ internal sealed class MissingArtworkWindow : Window
 
                 list.SelectedIndex = Math.Min(index, remaining.Count - 1);
                 Reset();
-                caption.Text = $"Updated {album.Songs.Length - failed.Count:N0} of {album.Songs.Length:N0} songs on {album.Album}.";
+                caption.Text = $"Updated {album.Songs.Length - failed.Count:N0} of {album.Songs.Length:N0} songs on {album.DisplayName}.";
             }
             catch (Exception ex) { caption.Text = ex.Message; }
             finally

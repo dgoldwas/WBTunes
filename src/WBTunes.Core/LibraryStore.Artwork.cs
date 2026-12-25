@@ -11,7 +11,7 @@ public sealed record ArtworkScanTrack(long Id, string Location, string Album, st
 public sealed partial class LibraryStore
 {
     /// <summary>Every track whose file is on this computer, with its saved artwork scan.</summary>
-    public IReadOnlyList<ArtworkScanTrack> ReadArtworkScanTracks(CancellationToken cancellationToken = default)
+    public IReadOnlyList<ArtworkScanTrack> ReadArtworkScanTracks(CancellationToken cancellationToken = default, IReadOnlyCollection<long>? trackIds = null)
     {
         using var c = Open();
         cancellationToken.ThrowIfCancellationRequested();
@@ -23,6 +23,11 @@ public sealed partial class LibraryStore
             FROM tracks t LEFT JOIN artwork_scan a ON a.track_id=t.id
             WHERE t.location<>'' AND t.is_remote=0
             """;
+        if (trackIds != null)
+        {
+            cmd.CommandText += " AND t.id IN (SELECT value FROM json_each($ids))";
+            cmd.Parameters.AddWithValue("$ids", System.Text.Json.JsonSerializer.Serialize(trackIds));
+        }
         using var r = cmd.ExecuteReader();
         var rows = new List<ArtworkScanTrack>();
         string Text(int column) => r.IsDBNull(column) ? "" : r.GetString(column);

@@ -204,8 +204,13 @@ try
         var empty = Path.Combine(root, "empty.mp3");
         File.Copy(mp3, empty);
         AudioTagWriter.WriteArtwork(empty, null);
-        store.AddTrack(new WBTunes.Core.Track { Title = "Missing", Album = "Big Cover", AlbumArtist = "Band", Location = empty });
-        var gaps = await service.FindMissingAsync();
+        var emptyId = store.AddTrack(new WBTunes.Core.Track { Title = "Missing", Album = "Big Cover", AlbumArtist = "Band", Location = empty });
+        Check((await service.FindMissingAsync([])).Albums.Length == 0 && (await service.FindMissingAsync(albumTracks)).Albums.Length == 0,
+            "Empty selections and covered selections never fall back to a library scan");
+        Check(store.ReadArtworkScanTracks().Single(t => t.Id == emptyId).Cached == null, "Unselected files are never scanned");
+        var single = await service.FindMissingAsync([emptyId, emptyId]);
+        Check(single.Albums is [{ Songs.Length: 1, ExistingCoverPath: null }], "Selection excludes other tracks on the same album and deduplicates playlist entries");
+        var gaps = await service.FindMissingAsync([.. albumTracks, emptyId]);
         Check(gaps.Albums is [{ Songs.Length: 1, ExistingCoverPath: not null }] && gaps.Albums[0].Songs[0].Location == empty,
             "Only uncovered songs in a partial album are offered");
         foreach (var invalid in new[] { FakeJpeg(801, 600, 20000), FakeJpeg(600, 801, 20000) })
@@ -217,7 +222,7 @@ try
         AudioTagWriter.AddMissingArtwork(empty, addedCover);
         try { AudioTagWriter.AddMissingArtwork(empty, back); throw new Exception("Existing artwork overwritten"); }
         catch (InvalidDataException) { }
-        Check(AudioTagWriter.ReadArtwork(empty)!.SequenceEqual(addedCover) && (await service.FindMissingAsync()).Albums.Length == 0,
+        Check(AudioTagWriter.ReadArtwork(empty)!.SequenceEqual(addedCover) && (await service.FindMissingAsync([emptyId])).Albums.Length == 0,
             "Adding a missing cover respects both bounds, preserves existing art and clears the album from the scan");
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }

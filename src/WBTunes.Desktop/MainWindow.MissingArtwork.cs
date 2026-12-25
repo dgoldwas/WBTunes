@@ -9,6 +9,27 @@ public partial class MainWindow
 {
     async void MissingArtwork_Click(object sender, RoutedEventArgs e)
     {
+        try
+        {
+            IReadOnlyList<Track>? tracks = null;
+            if (!RemoteView && AlbumPaging && VisualLibraryHost.Visibility == Visibility.Visible)
+                tracks = await visualLibrary!.FocusedTracksAsync();
+            else if (!RemoteView && TracksView.Visibility == Visibility.Visible)
+                tracks = Selection();
+            await FindMissingArtworkAsync(tracks ?? []);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Report(ex); }
+    }
+
+    async Task FindMissingArtworkAsync(IReadOnlyList<Track> tracks)
+    {
+        if (RemoteView || tracks.Count == 0)
+        {
+            Status.Text = "Select local songs or an album to find missing artwork.";
+            return;
+        }
+        var ids = tracks.Select(t => t.Id).Distinct().ToArray();
         await RunJob("Checking for missing artwork…", async () =>
         {
             var service = new ArtworkCleanupService(store, ArtworkCleanupWindow.Encode);
@@ -18,11 +39,11 @@ public partial class MainWindow
             {
                 if (operation == jobSerial) SetJobProgress("Artwork", p.Message, p.Completed, p.Total);
             });
-            var (albums, skipped) = await Task.Run(() => service.FindMissingAsync(progress, token), token);
+            var (albums, skipped) = await Task.Run(() => service.FindMissingAsync(ids, progress, token), token);
             token.ThrowIfCancellationRequested();
             if (albums.Length == 0)
             {
-                ShowNotice($"No missing artwork found on named albums. Skipped {skipped:N0} missing or unreadable files.", skipped > 0);
+                ShowNotice($"No missing artwork found in the selection. Skipped {skipped:N0} missing or unreadable files.", skipped > 0);
                 return;
             }
             var dialog = new MissingArtworkWindow(this, albums, skipped, SaveMissingArtworkAsync);

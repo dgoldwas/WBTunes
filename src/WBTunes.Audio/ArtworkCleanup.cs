@@ -53,9 +53,9 @@ public sealed class ArtworkCleanupService
     public ArtworkCleanupService(LibraryStore store, ArtworkEncoder encoder, ArtworkCleanupRules? rules = null) { this.store = store; this.encoder = encoder; Rules = rules ?? new(); }
 
     async Task<(ArtworkScanTrack[] Tracks, ArtworkScanRow?[] Rows, int Missing, int Unreadable, int Reread)> ReadCoversAsync(
-        IProgress<ArtworkScanProgress>? progress, CancellationToken cancellationToken)
+        IProgress<ArtworkScanProgress>? progress, CancellationToken cancellationToken, IReadOnlyCollection<long>? trackIds = null)
     {
-        var tracks = store.ReadArtworkScanTracks(cancellationToken).OrderBy(t => t.Location, StringComparer.OrdinalIgnoreCase).ToArray();
+        var tracks = store.ReadArtworkScanTracks(cancellationToken, trackIds).OrderBy(t => t.Location, StringComparer.OrdinalIgnoreCase).ToArray();
         var rows = new ArtworkScanRow?[tracks.Length];
         int completed = 0, missing = 0, unreadable = 0, reread = 0;
         const int Batch = 1000;
@@ -102,15 +102,20 @@ public sealed class ArtworkCleanupService
 
     public sealed record MissingAlbum(string Album, string Artist, ArtworkScanTrack[] Songs, string? ExistingCoverPath)
     {
-        public override string ToString() => $"{Artist} - {Album} ({Songs.Length:N0} missing)";
+        public string DisplayName => Album.Length == 0 ? Path.GetFileName(Songs[0].Location) : Album;
+        public override string ToString() => $"{Artist} - {DisplayName} ({Songs.Length:N0} missing)";
     }
 
-    public async Task<(MissingAlbum[] Albums, int Skipped)> FindMissingAsync(IProgress<ArtworkScanProgress>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<(MissingAlbum[] Albums, int Skipped)> FindMissingAsync(IReadOnlyCollection<long> trackIds, IProgress<ArtworkScanProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        var (tracks, rows, missing, unreadable, _) = await ReadCoversAsync(progress, cancellationToken);
+        ArgumentNullException.ThrowIfNull(trackIds);
+        if (trackIds.Count == 0) return ([], 0);
+        var (tracks, rows, missing, unreadable, _) = await ReadCoversAsync(progress, cancellationToken, trackIds);
         var albums = tracks.Select((track, i) => (Track: track, Row: rows[i]))
-            .Where(x => x.Row != null && !string.IsNullOrWhiteSpace(x.Track.Album))
-            .GroupBy(x => (x.Track.Album.Trim().ToUpperInvariant(), AlbumArtist(x.Track).ToUpperInvariant(), x.Track.Compilation))
+            .Where(x => x.Row != null)
+            .GroupBy(x => (x.Track.Album.Trim().ToUpperInvariant(), AlbumArtist(x.Track).ToUpperInvariant(), x.Track.Compilation,
+                // Keep untagged files separate so one image cannot be applied to unrelated songs.
+                string.IsNullOrWhiteSpace(x.Track.Album) ? x.Track.Id : 0))
             .Where(g => g.Any(x => x.Row!.Hash.Length == 0))
             .Select(g => new MissingAlbum(g.First().Track.Album.Trim(), AlbumArtist(g.First().Track),
                 g.Where(x => x.Row!.Hash.Length == 0).Select(x => x.Track).ToArray(),

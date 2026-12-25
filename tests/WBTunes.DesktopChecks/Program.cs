@@ -117,6 +117,16 @@ internal static class Program
                 var compactPlaylists = (TreeView)window.FindName("PlaylistsTree");
                 var compactPill = (Border)window.FindName("SearchPill"); if (compactPill.ActualWidth < 30 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception($"Player or playlist controls are clipped at a compact logical size (search {compactPill.ActualWidth:0}, seek {compactSeek.ActualWidth:0}, playlists {compactPlaylists.ActualHeight:0})");
                 window.Width = originalWindowWidth; window.Height = originalWindowHeight; window.UpdateLayout();
+                var mainMenu = (Menu)window.FindName("MainMenu");
+                var titleBar = (Grid)window.FindName("TitleBar");
+                var titleLabel = titleBar.Children.OfType<TextBlock>().Single();
+                if (mainMenu.TranslatePoint(new Point(mainMenu.ActualWidth, 0), titleBar).X > titleLabel.TranslatePoint(new Point(), titleBar).X)
+                    throw new Exception($"Main menu overlaps title at minimum width ({mainMenu.ActualWidth})");
+                var menus = mainMenu.Items.OfType<MenuItem>().ToDictionary(m => m.Header.ToString()!);
+                if (menus["_File"].Items.Count != 3 || !menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
+                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")))
+                    throw new Exception("Library, playlist or sharing commands are misplaced");
+                Console.WriteLine("PASS Main menu fits and groups library, playlist and sharing commands");
                 Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");
                 var grid = (DataGrid)window.FindName("TracksGrid");
                 var presets = new ContextMenu();

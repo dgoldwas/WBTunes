@@ -484,7 +484,10 @@ internal sealed class VisualAlbumsWindow : UserControl
     {
         if (shownTrackList != null)
             return shownTrackList.SelectedItems.Count > 0 ? shownTrackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray() : shownTracks;
-        if (Keyboard.FocusedElement is Button { Tag: LibraryStore.VisualAlbum album } button && IsAncestorOf(button)) return await AlbumTracksAsync(album);
+        // Opening the main menu takes keyboard focus but leaves logical focus on the card.
+        var focused = Keyboard.FocusedElement is MenuItem && Window.GetWindow(this) is { } owner
+            ? FocusManager.GetFocusedElement(owner) : Keyboard.FocusedElement;
+        if (focused is Button { Tag: LibraryStore.VisualAlbum album } button && IsAncestorOf(button)) return await AlbumTracksAsync(album);
         return null;
     }
     /// <summary>The menu of an album card, and of the cover on the album's own page.</summary>
@@ -535,6 +538,7 @@ internal sealed class VisualAlbumsWindow : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(Command("Get info…", songs => Actions!.GetInfoAsync(songs, artwork: false), "Ctrl+I"));
         menu.Items.Add(Command("Edit artwork…", songs => Actions!.GetInfoAsync(songs, artwork: true)));
+        menu.Items.Add(Command("Find Missing Artwork…", songs => Actions!.FindMissingArtworkAsync(songs)));
         menu.Items.Add(Command("Find and replace…", songs => Actions!.FindReplaceAsync(songs), "Ctrl+H"));
         if (album != null)
         {

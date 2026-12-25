@@ -48,7 +48,7 @@ Drag them from WBTunes to the folder in Explorer. Select the songs first to take
 
 ### Will WBTunes move or rename my files?
 
-Only files in its own media folder, and only when you change the details they're named after (artist, album, title, track number). Songs imported from an iTunes XML stay where they are. **File → Consolidate Library…** copies everything into the media folder if you'd like it all in one place, checking each copy before the old file is removed.
+Only files in its own media folder, and only when you change the details they're named after (artist, album, title, track number). Songs imported from an iTunes XML stay where they are. **Library → Consolidate Library…** copies everything into the media folder if you'd like it all in one place, checking each copy before the old file is removed.
 
 ### Does editing a song change the file?
 
@@ -56,7 +56,9 @@ Get Info (**Ctrl+I**) writes title, artist, album, artwork and the other common 
 
 ### My library has grown much bigger than the music in it. Why?
 
-Large album covers embedded in every song add up quickly. **File → Artwork Cleanup…** finds covers larger than any screen needs and makes them smaller, keeping a copy of each original.
+Select songs or right-click an album and choose **Find Missing Artwork** to check just those files. Preview the cover before adding it. Images fit within 800 × 800 pixels.
+
+Large album covers embedded in every song add up quickly. **Library → Artwork Cleanup…** finds covers larger than any screen needs and makes them smaller, keeping a copy of each original.
 
 ### How do I find something quickly?
 
@@ -84,11 +86,11 @@ Yes, with the DLNA media server. Turn it on in **Edit → Preferences → Sharin
 
 ### How do I listen to my library on another computer?
 
-Install WBTunes on both and use **File → Home Sharing…**: start sharing on the computer with the music, copy the connection code, and paste it on the other one. You can browse and play the shared library, and drag songs across to copy them. Home Sharing is a preview, tested so far on a local network.
+Install WBTunes on both and use **Sharing → Home Sharing…**: start sharing on the computer with the music, copy the connection code, and paste it on the other one. You can browse and play the shared library, and drag songs across to copy them. Home Sharing is a preview, tested so far on a local network.
 
 ### How do I send an album to a friend?
 
-Right-click the album or songs and choose **Share…** (**Ctrl+Shift+S**). WBTunes zips them and copies a download link to the clipboard. The link reaches your computer through Tailscale Funnel, so Tailscale must be installed and signed in, and it works while WBTunes is open. **File → Active Shares…** shows download counts, sets a password, or stops a share.
+Right-click the album or songs and choose **Share…** (**Ctrl+Shift+S**). WBTunes zips them and copies a download link to the clipboard. The link reaches your computer through Tailscale Funnel, so Tailscale must be installed and signed in, and it works while WBTunes is open. **Sharing → Active Shares…** shows download counts, sets a password, or stops a share.
 
 ### Can RadioStudio, or another app that reads iTunes libraries, use WBTunes?
 
