@@ -1,5 +1,9 @@
 # Update log
 
+## 2026.12.25.05 — 2026-12-25
+
+- **Refresh missing artwork** in Spectrum rechecks embedded covers for albums with missing or unreadable artwork while keeping working thumbnails cached. It includes offscreen albums that match your filters. Clear filters first to check the whole library. Leave Spectrum to pause and return to resume.
+
 ## 2026.12.25.04 — 2026-12-25
 
 - **Album navigation.** The Back button stays beside the album title as you scroll and returns you to your place in the gallery. The mouse wheel now scrolls the album page even over the tracklist.

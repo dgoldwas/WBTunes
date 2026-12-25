@@ -17,6 +17,7 @@ internal partial class SpectrumView : UserControl
     readonly Dictionary<Album, Button> visible = new();
     readonly Dictionary<string, double> colors = new(StringComparer.OrdinalIgnoreCase);
     Album[] ordered = [];
+    string[] missingPaths = [];
     string[] unavailable = [];
     CancellationTokenSource? session;
     double size = 1;
@@ -58,16 +59,21 @@ internal partial class SpectrumView : UserControl
         visible.Clear();
         Wall.Children.Clear();
         Wall.Height = 0;
+        missingPaths = [];
+        RefreshMissing.Visibility = Visibility.Collapsed;
         unavailable = [];
         Retry.Visibility = Visibility.Collapsed;
     }
 
     public event Action? Reload;
+    async void RefreshMissing_Click(object sender, RoutedEventArgs e) => await RefreshAsync(missingPaths);
     async void Retry_Click(object sender, RoutedEventArgs e) => await RefreshAsync(unavailable);
 
     async Task RefreshAsync(string[] retry)
     {
+        if (retry.Length == 0) return;
         Stop();
+        Status.Text = $"Preparing to refresh {retry.Length:N0} covers…";
         try
         {
             await cache.InvalidateAsync(retry);
@@ -124,8 +130,13 @@ internal partial class SpectrumView : UserControl
                 token.ThrowIfCancellationRequested();
                 RefreshWall();
             }
-            unavailable = colors.Where(p => p.Value > SpectrumCache.Missing).Select(p => p.Key).ToArray();
-            Retry.Visibility = unavailable.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            // colors contains one entry per representative path across the filtered wall, including offscreen albums.
+            missingPaths = colors.Where(p => p.Value >= SpectrumCache.Missing && !string.IsNullOrWhiteSpace(p.Key))
+                .Select(p => p.Key).ToArray();
+            unavailable = missingPaths.Where(path => colors[path] > SpectrumCache.Missing).ToArray();
+            RefreshMissing.Visibility = missingPaths.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // Only offer a second action when it would retry a smaller set of files.
+            Retry.Visibility = unavailable.Length > 0 && unavailable.Length < missingPaths.Length ? Visibility.Visible : Visibility.Collapsed;
             var missing = albums.Count(a => colors[a.ArtworkPath] >= SpectrumCache.Missing);
             Status.Text = albums.Count == 0 ? "No albums match these filters." :
                 $"{albums.Count:N0} albums" + (missing > 0 ? $"    ·    {missing:N0} without artwork" : "") + "    ·    Choose a color or Ctrl+scroll to zoom";

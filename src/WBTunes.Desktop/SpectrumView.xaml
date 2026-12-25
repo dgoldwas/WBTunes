@@ -35,6 +35,8 @@
  <DockPanel>
   <DockPanel DockPanel.Dock="Top" Margin="0,0,8,8">
    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+    <Button x:Name="RefreshMissing" Content="Refresh missing artwork" Visibility="Collapsed" Click="RefreshMissing_Click"
+      ToolTip="Recheck embedded covers for all albums without artwork in this view, including unavailable files. Clear filters first to check the whole library."/>
     <Button x:Name="Retry" Style="{DynamicResource GhostButton}" Content="Retry unavailable" Visibility="Collapsed" Click="Retry_Click"/>
     <Button Content="−" Style="{DynamicResource GhostButton}" Click="Smaller_Click" AutomationProperties.Name="Smaller covers"/>
     <Slider x:Name="Zoom" Width="104" VerticalAlignment="Center" Minimum="80" Maximum="240" Value="144"

@@ -1397,6 +1397,32 @@ internal static class Program
             await Task.Delay(100);
             if (view.Scroll.VerticalOffset <= 0 || view.Wall.Children.Count > 50) throw new Exception("Zoom lost the current color");
             if (cache.Colors(token).Values.Any(c => c >= SpectrumCache.Missing)) throw new Exception("Reopening re-read fake source files");
+            if (view.RefreshMissing.IsVisible) throw new Exception("Refresh missing artwork was offered on a complete wall");
+
+            await cache.ScanAsync(["empty", "offline", "filtered-out"], () => false, _ => { }, token,
+                file => file == "offline" ? throw new System.IO.IOException() : null);
+            var mixed = albums.Concat(new[]
+            {
+                albums[0] with { Album = "Empty", ArtworkPath = "empty" },
+                albums[0] with { Album = "Offline", ArtworkPath = "offline" },
+                albums[0] with { Album = "No file", ArtworkPath = "" }
+            }).ToArray();
+            await view.ShowAsync(mixed, token);
+            if (!view.RefreshMissing.IsVisible || !view.Retry.IsVisible) throw new Exception("Missing Spectrum refresh choices");
+            var reload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            view.Reload += () => reload.TrySetResult();
+            view.RefreshMissing.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await reload.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var retained = cache.Colors(token);
+            if (retained.Count != files.Length + 1 || !retained.ContainsKey("filtered-out") ||
+                files.Any(f => !retained.TryGetValue(f, out var color) || color != saved[f]))
+                throw new Exception("Refreshing missing artwork touched a working or filtered-out cover");
+            await cache.ScanAsync(["empty", "offline"], () => false, _ => { }, token, _ => samples[1]);
+            await view.ShowAsync(mixed, token);
+            if (view.RefreshMissing.IsVisible || view.Retry.IsVisible || cache.Thumbnail("offline", 96) == null || cache.Thumbnail("empty", 96) == null)
+                throw new Exception("Recovered covers or pathless albums were offered for another refresh");
+            await cache.InvalidateAsync(["empty", "offline", "filtered-out"]);
+            Console.WriteLine("PASS Spectrum refresh targets only missing and unreadable covers across the filtered wall");
         }
         finally { view.Stop(); host.Close(); }
         await cache.InvalidateAsync([files[1]]);

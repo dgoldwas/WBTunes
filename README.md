@@ -68,7 +68,9 @@ Albums and Recently Added show covers, follow the Light or Dark theme, and honor
 
 **Spectrum** in Albums arranges covers by color, then grayscale from dark to light. Click the color strip to jump, or use Ctrl+wheel or the size slider to zoom. Hover over a cover or focus it with the keyboard to see the title, artist, and Play button. Click a cover for its tracks. Choose **Grid** to return to the paged view.
 
-The first visit indexes one representative track per matching album. Leave Spectrum to pause and return to resume. WBTunes saves colors and small thumbnails beside the library in `library.db.spectrum.db`. Browsing cached covers does not reopen the music files. New paths and artwork edits made in WBTunes are indexed on the next visit. For changes made elsewhere, right-click an album and choose **Refresh cover color**. Choose **Retry unavailable** after reconnecting an offline drive.
+The first visit indexes one representative track per matching album. Leave Spectrum to pause and return to resume. WBTunes saves colors and small thumbnails beside the library in `library.db.spectrum.db`. Browsing cached covers does not reopen the music files. New paths and artwork edits made in WBTunes are indexed on the next visit.
+
+Choose **Refresh missing artwork** to recheck embedded covers for every album without a thumbnail in the current Spectrum view, including unavailable files. Clear filters first to include the whole library. Albums with working thumbnails stay cached. When only some missing covers were unavailable, **Retry unavailable** checks just those files. To update a single cover, right-click the album and choose **Refresh cover color**.
 
 **Recently Added** lists albums newest first, dated by the earliest Date Added among their songs, under headings: This Week, This Month, Last 3 Months, Last 6 Months, Last Year, then each earlier year. The **Show** menu beside Sort limits it to albums added this month, in the last 3 or 6 months, or in the last year.
 
