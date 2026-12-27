@@ -90,4 +90,6 @@ if ($Zip) {
   $verify = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
   try { if (@($verify.Entries | Where-Object { $_.FullName.Contains('\') }).Count -ne 0) { throw 'Archive contains backslash paths' } } finally { $verify.Dispose() }
 }
+# build-installer.ps1 does this itself once Setup is built.
+if (!$Installer) { & (Join-Path $PSScriptRoot 'prune-installers.ps1') -JustBuilt $publishRoot }
 Write-Output $publishRoot

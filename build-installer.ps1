@@ -20,3 +20,6 @@ if ($Install) {
     if ((Get-Item -LiteralPath $installed).VersionInfo.ProductVersion -ne $version) { throw "Installed WBTunes.exe does not report version $version." }
     Write-Output "Installed WBTunes $version to $(Split-Path $installed)."
 }
+
+# Keep only the newest installer on disk.
+& (Join-Path $PSScriptRoot 'prune-installers.ps1') -JustBuilt $setup
