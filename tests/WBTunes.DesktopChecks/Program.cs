@@ -10,7 +10,7 @@ using WBTunes.Audio;
 
 internal static class Program
 {
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    internal static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
         {
@@ -53,6 +53,7 @@ internal static class Program
         {
             try
             {
+                await SharedFileDragChecks.RunAsync(window);
                 var song = new ArtworkScanTrack(1, "sample.mp3", "Test", "Band", "Band", false, null);
                 var firstAlbum = new ArtworkCleanupService.MissingAlbum("Test", "Band", [song], null);
                 var secondAlbum = firstAlbum with { Album = "Next" };
@@ -73,6 +74,7 @@ internal static class Program
                     throw new Exception("Missing artwork did not advance safely to the next album");
                 missingDialog.Close();
                 Console.WriteLine("PASS Missing artwork requires a separate preview for each album");
+                AlbumCleanupChecks.Run(window);
                 await CheckCoverSearch();
                 CheckAlbumIdentities();
                 await CheckSpectrum();
@@ -138,7 +140,8 @@ internal static class Program
                 if (fileItems.Count != 5 || fileItems[3] is not Separator || fileItems[4] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)
                     throw new Exception("File should end with a separator and Quit (Alt+F4)");
                 if (!menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
-                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")))
+                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")) ||
+                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Clean Up Album Folders…")))
                     throw new Exception("Library, playlist or sharing commands are misplaced");
                 Console.WriteLine("PASS Main menu fits and groups library, playlist and sharing commands");
                 Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");
@@ -994,9 +997,10 @@ internal static class Program
                     windowType.GetMethod("RemoveFromLibrary_Click", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, new RoutedEventArgs() });
                     if (sharingStore.GetTrack(sampleId) == null) throw new Exception("Read-only shared view removed a local track with the same ID");
                     var sharedRows = (Dictionary<long, SharedTrack>)windowType.GetField("remoteRows", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
-                    var remoteDragType = windowType.GetNestedType("RemoteDrag", BindingFlags.NonPublic)!;
-                    var drag = Activator.CreateInstance(remoteDragType, ticket, new[] { sharedRows[sampleId] })!;
-                    var dragPayload = new DataObject(); dragPayload.SetData("WBTunesRemoteTracks", drag);
+                    var drag = new MainWindow.RemoteDrag(ticket, [sharedRows[sampleId]]);
+                    var dragPayload = drag.CreateData(CancellationToken.None, new Progress<string>());
+                    if (!ReferenceEquals(SharedFileDrag.Payload(dragPayload).GetData("WBTunesRemoteTracks"), drag) || TrackFileDrag.HasOutsideFiles(dragPayload))
+                        throw new Exception("Remote drag lost its in-app copy or was treated as an Explorer import");
                     DragEventArgs RemoteDragArgs(DependencyObject target) { var arg = (DragEventArgs)dragConstructor.Invoke(new object[] { dragPayload, DragDropKeyStates.LeftMouseButton, DragDropEffects.Copy, target, new Point() }); arg.RoutedEvent = DragDrop.DragOverEvent; arg.Source = target; return arg; }
                     var localTarget = (Button)window.FindName("LibraryRootButton"); var remoteLibraryDrop = RemoteDragArgs(localTarget);
                     windowType.GetMethod("Library_DragOver", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { window, remoteLibraryDrop });
@@ -1400,6 +1404,8 @@ internal static class Program
         if (!Equals(((MenuItem)menu.Items[0]).Header, "2 albums selected") ||
             !menu.Items.OfType<MenuItem>().Any(i => i.Header is TextBlock { Text: "Find Missing Artwork…" }))
             throw new Exception("Selected albums do not offer a shared artwork action");
+        if (!menu.Items.OfType<MenuItem>().Any(i => i.Header is TextBlock { Text: "Clean Up Album Folders…" }))
+            throw new Exception("Selected albums cannot be cleaned up together");
         var songs = await gallery.FocusedTracksAsync();
         if (songs == null || songs.Count != albums[1].TrackCount + albums[3].TrackCount ||
             songs[0].Album != albums[1].Album || songs[^1].Album != albums[3].Album)

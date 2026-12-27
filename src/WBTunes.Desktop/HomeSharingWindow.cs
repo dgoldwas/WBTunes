@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using WBTunes.Audio;
 using WBTunes.Core;
 
@@ -16,6 +17,9 @@ internal sealed class HomeSharingWindow : Window
     private readonly string mediaRoot;
     private readonly TextBox code = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 65 };
     private readonly ListView tracks = new() { SelectionMode = SelectionMode.Extended };
+    private ListViewItem? dragItem;
+    private Point dragStart;
+    private bool deferredClick;
     private readonly TextBox search = new() { Width = 160, Margin = new Thickness(8, 8, 0, 0), IsEnabled = false, ToolTip = "Search the connected library" };
     private readonly Button find = new() { Content = "Search", Margin = new Thickness(4, 8, 0, 0), IsEnabled = false };
     private readonly Button previous = new() { Content = "Previous", Margin = new Thickness(8, 8, 0, 0), IsEnabled = false };
@@ -84,6 +88,9 @@ internal sealed class HomeSharingWindow : Window
         var grid = new GridView(); grid.Columns.Add(new GridViewColumn { Header = "Title", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Title"), Width = 280 });
         grid.Columns.Add(new GridViewColumn { Header = "Artist", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Artist"), Width = 190 });
         grid.Columns.Add(new GridViewColumn { Header = "Album", DisplayMemberBinding = new System.Windows.Data.Binding("Metadata.Album"), Width = 200 }); tracks.View = grid; panel.Children.Add(tracks);
+        tracks.PreviewMouseLeftButtonDown += TracksPressed;
+        tracks.PreviewMouseLeftButtonUp += TracksReleased;
+        tracks.PreviewMouseMove += TracksMoved;
         connect.Click += Connect_Click; copy.Click += Copy_Click;
         if (session.IsSharing) { code.Text = session.Code; start.IsEnabled = false; stop.IsEnabled = true; status.Text = "Sharing is on; WBTunes can remain open while the other computer connects."; }
         Closed += (_, _) => { closing.Cancel(); session.RememberedChanged -= UpdateRemembered; if (ownsSession) session.Dispose(); };
@@ -110,10 +117,43 @@ internal sealed class HomeSharingWindow : Window
             var result = await client.ListPageAsync(offset, search.Text.Trim(), closing.Token);
             if (!announced && ticket != null) { announced = true; session.Remember(ticket); Connected?.Invoke(ticket); }
             tracks.ItemsSource = result; search.IsEnabled = true; find.IsEnabled = true; copy.IsEnabled = result.Count > 0; previous.IsEnabled = offset > 0; next.IsEnabled = result.Count == 500;
-            status.Text = $"Connected: showing {offset + (result.Count > 0 ? 1 : 0):N0}–{offset + result.Count:N0}. Select tracks to copy.";
+            status.Text = $"Connected: showing {offset + (result.Count > 0 ? 1 : 0):N0}–{offset + result.Count:N0}. Select tracks to copy or drag them to your desktop or a folder.";
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { status.Text = "Could not load shared library."; MessageBox.Show(this, ex.Message, "Home Sharing"); }
         finally { connect.IsEnabled = true; }
+    }
+    private void TracksPressed(object sender, MouseButtonEventArgs e)
+    {
+        dragItem = ItemsControl.ContainerFromElement(tracks, e.OriginalSource as DependencyObject) as ListViewItem;
+        dragStart = e.GetPosition(tracks);
+        // Keep a multi-selection intact until we know whether this is a click or a drag.
+        deferredClick = dragItem?.IsSelected == true && tracks.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None;
+        if (deferredClick) e.Handled = true;
+    }
+    private void TracksReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (deferredClick && dragItem != null && ItemsControl.ContainerFromElement(tracks, e.OriginalSource as DependencyObject) == dragItem)
+        {
+            tracks.SelectedItems.Clear();
+            tracks.SelectedItems.Add(dragItem.Content);
+            dragItem.Focus();
+            e.Handled = true;
+        }
+        dragItem = null;
+    }
+    private void TracksMoved(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || dragItem?.IsSelected != true || ticket == null || transferring) return;
+        var point = e.GetPosition(tracks);
+        if (Math.Abs(point.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        dragItem = null;
+        tracks.ReleaseMouseCapture();
+        var selected = tracks.SelectedItems.Cast<SharedTrack>().ToArray();
+        if (selected.Length == 0) return;
+        e.Handled = true;
+        var data = new MainWindow.RemoteDrag(ticket, selected).CreateData(closing.Token, new Progress<string>(message => status.Text = message));
+        using var preview = new TrackDragPreview(this, selected.Select(item => item.Metadata).ToArray());
+        DragDrop.DoDragDrop(tracks, data, DragDropEffects.Copy);
     }
     private async void Copy_Click(object sender, RoutedEventArgs e)
     {

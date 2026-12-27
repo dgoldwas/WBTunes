@@ -112,7 +112,11 @@ public partial class MainWindow : Window
     string? sharedPlaybackPath;
     long sharedPlaybackId; HomeShareClient? sharedPlaybackClient; TrackQuery? sharedPlaybackQuery;
     IReadOnlyList<SharedTrack> sharedPlaybackPage = Array.Empty<SharedTrack>(); int sharedPlaybackIndex, sharedPlaybackOffset;
-    sealed record RemoteDrag(ShareTicket Ticket, SharedTrack[] Tracks);
+    internal sealed record RemoteDrag(ShareTicket Ticket, SharedTrack[] Tracks)
+    {
+        public DataObject CreateData(CancellationToken token, IProgress<string> warning) =>
+            SharedFileDrag.Create(new DataObject("WBTunesRemoteTracks", this), new HomeShareClient(Ticket), _ => Task.FromResult(Tracks), token, warning);
+    }
 
     List<Track> page = new(); IReadOnlyList<QueueEntry> queue = Array.Empty<QueueEntry>(); IReadOnlyList<Playlist> playlists = Array.Empty<Playlist>();
     readonly Dictionary<long, (long TrackId, long? Position, long Request)> playbackTracks = new(); readonly HashSet<long> failedQueueTracks = new(); long playRequest;
@@ -572,7 +576,7 @@ public partial class MainWindow : Window
             UpdatePageFooter();
             var p = playlists.FirstOrDefault(p => p.Id == playlistId);
             // A playlist says what it is and what it holds under its name; a shared library says it can't be changed.
-            var subtitle = RemoteView ? "Shared library · read-only. Drag songs to your library or a playlist to copy them."
+            var subtitle = RemoteView ? "Read-only · Drag to your desktop, a folder, your library, or a playlist to copy."
                 : p == null ? "" : $"{(p.IsSmart ? "Smart playlist" : "Playlist")} · {total:N0} {(total == 1 ? "song" : "songs")} · {FormatLibraryDuration(data.summary.DurationMs)}";
             ViewSubtitle.Text = subtitle; ViewSubtitle.Visibility = subtitle.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             UpdateFilterChips();
@@ -1623,7 +1627,7 @@ public partial class MainWindow : Window
     bool pastingTracks;
     void CopyTracks(IEnumerable<Track> tracks, bool cut)
     {
-        if (RemoteView) { Status.Text = "Copying from a shared library is not available."; return; }
+        if (RemoteView) { Status.Text = "To copy shared songs, drag them to your desktop, a folder, your library, or a playlist."; return; }
         var selected = tracks.ToArray();
         if (selected.Length == 0) return;
         if (cut && (playlistId is not long id || playlists.FirstOrDefault(p => p.Id == id) is not { IsSmart: false, IsFolder: false } || selected.Any(t => !t.PlaylistPosition.HasValue)))
@@ -2029,13 +2033,20 @@ public partial class MainWindow : Window
         if (Math.Abs(point.X - trackDragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - trackDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         var selected = Selection(); trackDragRow = null; deferredTrackClick = false; CancelPendingInlineEdit();
         if (selected.Count == 0) return;
-        var data = new DataObject();
-        if (RemoteView) { var items = selected.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray(); if (items.Length == 0) return; data.SetData("WBTunesRemoteTracks", new RemoteDrag(remoteTicket!, items)); }
-        else data.SetData("WBTunesTracks", selected.Select(t => t.Id).ToArray());
-        if (playlistId.HasValue && selected.All(t => t.PlaylistPosition.HasValue))
-            data.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
-        // A shared library's songs have no files on this computer to hand over.
-        if (!RemoteView) data = TrackFileDrag.Create(data, () => selected.Select(t => t.Location));
+        DataObject data;
+        if (RemoteView)
+        {
+            var items = selected.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray();
+            if (items.Length == 0) return;
+            data = new RemoteDrag(remoteTicket!, items).CreateData(lifetime.Token, SharedDragWarnings());
+        }
+        else
+        {
+            var payload = new DataObject("WBTunesTracks", selected.Select(t => t.Id).ToArray());
+            if (playlistId.HasValue && selected.All(t => t.PlaylistPosition.HasValue))
+                payload.SetData("WBTunesPlaylistOccurrences", new PlaylistDrag(playlistId.Value, selected.Select(t => t.PlaylistPosition!.Value).Distinct().ToArray()));
+            data = TrackFileDrag.Create(payload, () => selected.Select(t => t.Location));
+        }
         using var preview = new TrackDragPreview(this, selected);
         RowShape.SetDragging(TracksGrid, true);
         // Never offer a move, not even for reordering a playlist: Explorer would take the files out of the library.
@@ -2050,7 +2061,8 @@ public partial class MainWindow : Window
         e.UseDefaultCursors = false; Mouse.SetCursor(Cursors.Arrow); e.Handled = true;
     }
     sealed record PlaylistDrag(long PlaylistId, long[] Positions);
-    sealed record BrowserDrag(TrackQuery Query, ShareTicket? Ticket, HomeShareClient? Client);
+    IProgress<string> SharedDragWarnings() => new Progress<string>(message => ShowNotice(message, warning: true));
+    internal sealed record BrowserDrag(TrackQuery Query, ShareTicket? Ticket, HomeShareClient? Client);
     Point facetDragStart; ListBoxItem? facetDragItem; bool deferredFacetClick; FacetChoice? facetPressedUnselected;
     void Facet_Pressed(object sender, MouseButtonEventArgs e)
     {
@@ -2081,26 +2093,32 @@ public partial class MainWindow : Window
         if (choices.Length == 0) return;
         list.ReleaseMouseCapture();
         using var preview = new TrackDragPreview(this, $"{choices.Length:N0} selected", choices[0].Label + (choices.Length > 1 ? "  + more" : ""));
-        var drag = CurrentBrowserDrag(); var data = new DataObject("WBTunesBrowserSelection", drag);
-        if (drag.Client == null) data = TrackFileDrag.Create(data, () => store.QueryTracks(drag.Query).Select(track => track.Location));
+        var data = BrowserDragData(CurrentBrowserDrag());
         try { DragDrop.DoDragDrop(list, data, DragDropEffects.Copy); }
         finally { ClearDropMarker(); }
     }
     BrowserDrag CurrentBrowserDrag() => new(Query(paged: false), remoteTicket, remoteClient);
-    static async Task<SharedTrack[]> SharedBrowserTracksAsync(BrowserDrag drag)
+    internal DataObject BrowserDragData(BrowserDrag drag)
+    {
+        var payload = new DataObject("WBTunesBrowserSelection", drag);
+        return drag.Client == null
+            ? TrackFileDrag.Create(payload, () => store.QueryTracks(drag.Query).Select(track => track.Location))
+            : SharedFileDrag.Create(payload, drag.Client, token => SharedBrowserTracksAsync(drag, token), lifetime.Token, SharedDragWarnings());
+    }
+    static async Task<SharedTrack[]> SharedBrowserTracksAsync(BrowserDrag drag, CancellationToken token)
     {
         // Shared libraries answer at most 500 tracks per request.
-        const int pageSize = 500; var tracks = new List<SharedTrack>(); var query = drag.Query; query.Limit = pageSize;
+        const int pageSize = 500; var tracks = new List<SharedTrack>(); var query = CopyQuery(drag.Query); query.Limit = pageSize;
         for (query.Offset = 0; ; query.Offset += pageSize)
         {
-            var (page, _) = await drag.Client!.BrowseAsync(query);
+            var (page, summary) = await drag.Client!.BrowseAsync(query, token);
             tracks.AddRange(page);
-            if (page.Count < pageSize) return tracks.ToArray();
+            if (page.Count < pageSize || tracks.Count >= summary.Tracks) return tracks.ToArray();
         }
     }
     async Task DropBrowserSelectionAsync(BrowserDrag drag, long? playlist)
     {
-        if (drag.Client != null) { await ImportRemoteAsync(new RemoteDrag(drag.Ticket!, await SharedBrowserTracksAsync(drag)), playlist); return; }
+        if (drag.Client != null) { await ImportRemoteAsync(new RemoteDrag(drag.Ticket!, await SharedBrowserTracksAsync(drag, lifetime.Token)), playlist); return; }
         // Everything shown in a local view is already in the library, so only a playlist has work to do.
         if (!playlist.HasValue) { Status.Text = "Those tracks are already in your library."; return; }
         var added = await AddBrowserSelectionToPlaylistAsync(drag, playlist.Value);
@@ -2198,60 +2216,64 @@ public partial class MainWindow : Window
     }
     void Playlist_DragOver(object sender, DragEventArgs e)
     {
+        var data = SharedFileDrag.Payload(e.Data);
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
-        if (TrackFileDrag.HasOutsideFiles(e.Data)) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
-        else if (e.Data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
-        else if (e.Data.GetDataPresent("WBTunesRemoteTracks")) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
-        else if (e.Data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
-        else if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser) e.Effects = (browser.Client == null || !busy) && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        if (TrackFileDrag.HasOutsideFiles(data)) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        else if (data.GetDataPresent("WBTunesPlaylist")) e.Effects = node == null || node.Tag is Playlist { IsFolder: true } ? DragDropEffects.Move : DragDropEffects.None;
+        else if (data.GetDataPresent("WBTunesRemoteTracks")) e.Effects = !busy && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        else if (data.GetDataPresent("WBTunesTracks")) e.Effects = node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        else if (data.GetData("WBTunesBrowserSelection") is BrowserDrag browser) e.Effects = (browser.Client == null || !busy) && node?.Tag is Playlist { IsFolder: false, IsSmart: false } ? DragDropEffects.Copy : DragDropEffects.None;
         else e.Effects = DragDropEffects.None;
         if (e.Effects != DragDropEffects.None && node != null) ShowDropMarker(PlaylistRowOf(node), false); else ClearDropMarker();
         e.Handled = true;
     }
     async void Playlist_Drop(object sender, DragEventArgs e)
     {
+        var data = SharedFileDrag.Payload(e.Data);
         ClearDropMarker();
         var node = FindParent<TreeViewItem>(e.OriginalSource as DependencyObject);
         try
         {
-            if (TrackFileDrag.HasOutsideFiles(e.Data) && e.Data.GetData(DataFormats.FileDrop) is string[] paths && node?.Tag is Playlist { IsFolder: false, IsSmart: false } target)
+            if (TrackFileDrag.HasOutsideFiles(data) && data.GetData(DataFormats.FileDrop) is string[] paths && node?.Tag is Playlist { IsFolder: false, IsSmart: false } target)
             {
                 e.Handled = true; await ImportDroppedAudioAsync(paths, target.Id);
             }
-            else if (e.Data.GetData("WBTunesPlaylist") is long movedId && (node == null || node.Tag is Playlist { IsFolder: true }))
+            else if (data.GetData("WBTunesPlaylist") is long movedId && (node == null || node.Tag is Playlist { IsFolder: true }))
             {
                 var folderId = (node?.Tag as Playlist)?.Id;
                 await Task.Run(() => store.MovePlaylistToFolder(movedId, folderId)); await ReloadPlaylistsAsync(); e.Handled = true;
             }
-            else if (e.Data.GetData("WBTunesRemoteTracks") is RemoteDrag remote && node?.Tag is Playlist { IsFolder: false, IsSmart: false } destination)
+            else if (data.GetData("WBTunesRemoteTracks") is RemoteDrag remote && node?.Tag is Playlist { IsFolder: false, IsSmart: false } destination)
             { e.Handled = true; await ImportRemoteAsync(remote, destination.Id); }
-            else if (e.Data.GetData("WBTunesTracks") is long[] ids && node?.Tag is Playlist p && !p.IsFolder && !p.IsSmart)
+            else if (data.GetData("WBTunesTracks") is long[] ids && node?.Tag is Playlist p && !p.IsFolder && !p.IsSmart)
             {
                 var result = await Task.Run(() => store.AddNewTracksToPlaylist(p.Id, ids)); await ReloadPlaylistsAsync(); PlaylistCopyNotice(result.Added, result.Skipped, p.Name); e.Handled = true;
             }
-            else if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser && node?.Tag is Playlist { IsFolder: false, IsSmart: false } browserTarget)
+            else if (data.GetData("WBTunesBrowserSelection") is BrowserDrag browser && node?.Tag is Playlist { IsFolder: false, IsSmart: false } browserTarget)
             { e.Handled = true; await DropBrowserSelectionAsync(browser, browserTarget.Id); }
         }
         catch (Exception ex) { Report(ex); e.Handled = true; }
     }
     void Library_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !busy && (TrackFileDrag.HasOutsideFiles(e.Data) || e.Data.GetDataPresent("WBTunesRemoteTracks") || e.Data.GetDataPresent("WBTunesBrowserSelection")) ? DragDropEffects.Copy : DragDropEffects.None;
+        var data = SharedFileDrag.Payload(e.Data);
+        e.Effects = !busy && (TrackFileDrag.HasOutsideFiles(data) || data.GetDataPresent("WBTunesRemoteTracks") || data.GetDataPresent("WBTunesBrowserSelection")) ? DragDropEffects.Copy : DragDropEffects.None;
         SidebarItem.SetIsDropTarget(LibraryRootButton, e.Effects != DragDropEffects.None);
         e.Handled = true;
     }
     void Library_DragLeave(object sender, DragEventArgs e) => SidebarItem.SetIsDropTarget(LibraryRootButton, false);
     async void Library_Drop(object sender, DragEventArgs e)
     {
+        var data = SharedFileDrag.Payload(e.Data);
         SidebarItem.SetIsDropTarget(LibraryRootButton, false);
-        if (e.Data.GetData("WBTunesRemoteTracks") is RemoteDrag remote) { e.Handled = true; await ImportRemoteAsync(remote, null); return; }
-        if (e.Data.GetData("WBTunesBrowserSelection") is BrowserDrag browser)
+        if (data.GetData("WBTunesRemoteTracks") is RemoteDrag remote) { e.Handled = true; await ImportRemoteAsync(remote, null); return; }
+        if (data.GetData("WBTunesBrowserSelection") is BrowserDrag browser)
         {
             e.Handled = true;
             try { await DropBrowserSelectionAsync(browser, null); } catch (Exception ex) { Report(ex); }
             return;
         }
-        if (!TrackFileDrag.HasOutsideFiles(e.Data) || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        if (!TrackFileDrag.HasOutsideFiles(data) || data.GetData(DataFormats.FileDrop) is not string[] paths) return;
         e.Handled = true; await ImportDroppedAudioAsync(paths, null);
     }
     async Task ImportRemoteAsync(RemoteDrag drag, long? playlist)

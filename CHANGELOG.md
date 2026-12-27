@@ -1,5 +1,13 @@
 # Update log
 
+## 2026.12.26.01 — 2026-12-26
+
+- **Clean Up Album Folders** separates albums that iTunes put in the same folder because it cut long folder names short. Right-click an album, or several selected albums, or choose **Library → Clean Up Album Folders**. Each album gets its own folder, and file names get their full titles back. You see where every file will go before anything moves, and you can leave the other albums in the folder alone. Each copy is verified before the old file is removed. Playlists, ratings, and play counts are unchanged.
+
+## 2026.12.25.08 — 2026-12-25
+
+- **Drag songs from Home Sharing** to the desktop or a folder in Explorer without importing them first. Drag selected songs from a shared library or the Home Sharing window, or drag a column-browser selection. WBTunes verifies each copy and leaves both libraries unchanged.
+
 ## 2026.12.25.07 — 2026-12-25
 
 - **Select multiple albums** in Albums, Recently Added, and Spectrum. Choose **Select** and click covers, Ctrl-click individual albums, or Shift-click a range. Checkmarks and a count show your selection. Press Esc to clear it.

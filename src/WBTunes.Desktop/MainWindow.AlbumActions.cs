@@ -16,6 +16,8 @@ internal interface IAlbumActions
     Task GetInfoAsync(IReadOnlyList<Track> tracks, bool artwork);
     Task FindMissingArtworkAsync(IReadOnlyList<Track> tracks);
     Task FindReplaceAsync(IReadOnlyList<Track> tracks);
+    /// <summary>Gives the songs' albums a folder each when they share one.</summary>
+    Task CleanUpFoldersAsync(IReadOnlyList<Track> tracks);
     Task ShowAlbumInSongsAsync(string album, string owner, bool compilation);
     void Reveal(IReadOnlyList<Track> tracks);
     /// <summary>Zips the songs and copies a public link to the zip.</summary>
@@ -62,6 +64,7 @@ public partial class MainWindow : IAlbumActions
     Task IAlbumActions.GetInfoAsync(IReadOnlyList<Track> tracks, bool artwork) => tracks.Count == 0 ? Task.CompletedTask : EditDetailsAsync(artwork, tracks.ToList());
     Task IAlbumActions.FindMissingArtworkAsync(IReadOnlyList<Track> tracks) => FindMissingArtworkAsync(tracks);
     Task IAlbumActions.FindReplaceAsync(IReadOnlyList<Track> tracks) => tracks.Count == 0 ? Task.CompletedTask : FindReplaceAsync(tracks.ToList());
+    Task IAlbumActions.CleanUpFoldersAsync(IReadOnlyList<Track> tracks) => CleanUpAlbumsAsync(tracks);
     async Task IAlbumActions.ShowAlbumInSongsAsync(string album, string owner, bool compilation)
     {
         try { await ShowInLibraryAsync("Album", album, scope: new AlbumScope(album, owner, compilation)); }

@@ -44,11 +44,15 @@ Drag files or folders from Explorer onto the window, onto the library or onto a 
 
 ### How do I copy songs or an album to a folder or USB drive?
 
-Drag them from WBTunes to the folder in Explorer. Select the songs first to take several, or drag an album's cover from Albums to take the whole album. The files are copied, never moved, so your library stays as it is.
+Drag them from WBTunes to the desktop or a folder in Explorer. Select several songs to copy them together, or drag an album's cover from Albums to take the whole album. From a Home Sharing library, drag selected songs or an album in the column browser directly to the folder. You don't need to import the songs first. The originals stay in place.
 
 ### Will WBTunes move or rename my files?
 
-Only files in its own media folder, and only when you change the details they're named after (artist, album, title, track number). Songs imported from an iTunes XML stay where they are. **Library → Consolidate Library…** copies everything into the media folder if you'd like it all in one place, checking each copy before the old file is removed.
+Only files in its own media folder, and only when you change the details they're named after (artist, album, title, track number) or ask it to organize them. Songs imported from an iTunes XML stay where they are. **Library → Consolidate Library…** copies everything into the media folder if you'd like it all in one place, checking each copy before the old file is removed.
+
+### Several albums are in the same folder. Can WBTunes separate them?
+
+Yes. iTunes cut long folder names short, so albums whose names start alike often share one. Right-click any of those albums and choose **Clean Up Album Folders…**. WBTunes shows where each file will go, then gives every album its own folder and restores full file names. Your playlists, ratings and play counts stay the same.
 
 ### Does editing a song change the file?
 

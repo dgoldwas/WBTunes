@@ -16,10 +16,7 @@ public sealed class FileOrganizer
     {
         root = Path.GetFullPath(root);
         if (string.IsNullOrWhiteSpace(outputExtension) || outputExtension[0] != '.') throw new ArgumentException("An output extension is required.", nameof(outputExtension));
-        var artist = track.Compilation ? "Various Artists" : string.IsNullOrWhiteSpace(track.AlbumArtist) ? track.Artist : track.AlbumArtist;
-        var prefix = (track.DiscNumber > 0 ? track.DiscNumber + "-" : "") + (track.TrackNumber > 0 ? track.TrackNumber.ToString("D2") + " " : "");
-        var directory = Path.Combine(root, SafeName(artist, "Unknown Artist"), SafeName(track.Album, "Unknown Album"));
-        var filename = SafeName(prefix + track.Title, Path.GetFileNameWithoutExtension(track.Location));
+        var (directory, filename) = Place(track, root);
         var destination = Path.Combine(directory, filename + outputExtension);
         for (var suffix = 2; File.Exists(destination) || isReserved?.Invoke(destination) == true; suffix++)
             destination = Path.Combine(directory, $"{filename} ({suffix}){outputExtension}");
@@ -27,8 +24,17 @@ public sealed class FileOrganizer
         return destination;
     }
 
+    /// <summary>The folder and the name, without its extension, that a track's details call for.</summary>
+    internal static (string Directory, string Name) Place(OrganizeTrack track, string root, string compilations = "Various Artists")
+    {
+        var artist = track.Compilation ? compilations : string.IsNullOrWhiteSpace(track.AlbumArtist) ? track.Artist : track.AlbumArtist;
+        var prefix = (track.DiscNumber > 0 ? track.DiscNumber + "-" : "") + (track.TrackNumber > 0 ? track.TrackNumber.ToString("D2") + " " : "");
+        return (Path.Combine(root, SafeName(artist, "Unknown Artist"), SafeName(track.Album, "Unknown Album")),
+            SafeName(prefix + track.Title, Path.GetFileNameWithoutExtension(track.Location)));
+    }
+
     // Paths this long still open in older Windows programs and the Explorer.
-    const int MaxPathLength = 259;
+    internal const int MaxPathLength = 259;
     /// <summary>The path a file should have after its title changes, in the same folder. Whatever comes before the old title in the name, such as a track number, stays.</summary>
     public static string RenamedForTitle(string location, string previousTitle, string title, int trackNumber, int discNumber, int discCount)
     {
@@ -47,7 +53,7 @@ public sealed class FileOrganizer
         return destination;
     }
     // Never cuts a character such as an emoji in half, which would make an invalid name.
-    static string Shorten(string text, int length)
+    internal static string Shorten(string text, int length)
     {
         if (char.IsHighSurrogate(text[length - 1])) length--;
         return text[..length].TrimEnd('.', ' ');
@@ -63,11 +69,8 @@ public sealed class FileOrganizer
             var source = Path.GetFullPath(track.Location);
             if (!File.Exists(source))
                 throw new FileNotFoundException("A source file is missing. No files have been organized.", source);
-            var artist = track.Compilation ? "Various Artists" : string.IsNullOrWhiteSpace(track.AlbumArtist) ? track.Artist : track.AlbumArtist;
-            var prefix = (track.DiscNumber > 0 ? track.DiscNumber + "-" : "") + (track.TrackNumber > 0 ? track.TrackNumber.ToString("D2") + " " : "");
             var extension = Path.GetExtension(source);
-            var directory = Path.Combine(root, SafeName(artist, "Unknown Artist"), SafeName(track.Album, "Unknown Album"));
-            var filename = SafeName(prefix + track.Title, Path.GetFileNameWithoutExtension(source));
+            var (directory, filename) = Place(track, root);
             var destination = Path.Combine(directory, filename + extension);
             // A prior consolidation may have chosen a numbered name because another
             // track owns the preferred name. Recognize that existing copy on reruns.

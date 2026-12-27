@@ -12,6 +12,8 @@ public sealed class HomeShareImportService(LibraryStore store, HomeShareClient c
 {
     static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
         { ".mp3", ".mp2", ".m4a", ".m4b", ".aac", ".wav", ".aif", ".aiff", ".flac", ".alac", ".ogg", ".opus", ".wma", ".ape", ".wv", ".mpc", ".mka", ".ac3" };
+    public static bool SupportsExtension(string extension) => Extensions.Contains(extension);
+
     public async Task<SharedImportResult> ImportAsync(SharedTrack item, long? playlistId = null, CancellationToken cancellationToken = default,
         SharedDuplicateAction duplicates = SharedDuplicateAction.KeepExisting, IProgress<(long Bytes, long Total)>? progress = null)
     {
@@ -26,7 +28,7 @@ public sealed class HomeShareImportService(LibraryStore store, HomeShareClient c
         // The file is replaced where it is unless the new one needs another extension or another track shares that path.
         var inPlace = oldLocation.Length > 0 && string.Equals(Path.GetExtension(oldLocation), item.Extension, StringComparison.OrdinalIgnoreCase) && !store.HasOtherTrackAtLocation(oldLocation, new[] { existing!.Value });
         if (!inPlace && string.IsNullOrWhiteSpace(mediaRoot)) throw new InvalidOperationException("Choose a managed music folder in Preferences.");
-        if (!Extensions.Contains(item.Extension)) throw new InvalidDataException("The shared track has an unsupported audio type.");
+        if (!SupportsExtension(item.Extension)) throw new InvalidDataException("The shared track has an unsupported audio type.");
         Directory.CreateDirectory(stagingRoot);
         var temp = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N") + item.Extension.ToLowerInvariant());
         try
