@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.12.27.01 — 2026-12-27
+
+- **Clean Up Album Folders** no longer stops at the first 500 songs. When every song on the page is selected, it now includes the albums on the pages after it. The preview still lists every move before anything changes.
+- **Clean Up All Album Folders** also restores the full names of folders iTunes cut short, even when they hold a single album.
+- **Right-click an album in the column browser** and choose **Show in Explorer** to open its folder. Your filters stay as they are.
+- **Copy as Path** in a song's right-click menu copies the full path of its file, in quotes as Explorer does. With several songs selected, each path is on its own line.
+
 ## 2026.12.26.02 — 2026-12-26
 
 - **Clean Up All Album Folders** in the **Library** menu finds every folder in your managed folder that holds more than one album and separates them all from one preview. It ignores the current selection and filters. If you cancel, WBTunes finishes the folder it is on and then stops; run it again to continue with the rest.

@@ -30,7 +30,8 @@ public sealed partial class LibraryStore
     }
 
     /// <summary>The folders at any depth below <paramref name="root"/> that directly hold songs from more than one album.</summary>
-    public IReadOnlyList<string> GetFoldersSharedByAlbums(string root, CancellationToken token = default)
+    /// <param name="alsoInclude">Given a folder and an album in it, whether to return the folder even if it holds nothing else.</param>
+    public IReadOnlyList<string> GetFoldersSharedByAlbums(string root, Func<string, string, bool>? alsoInclude = null, CancellationToken token = default)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         using var c = Open();
@@ -46,7 +47,7 @@ public sealed partial class LibraryStore
             token.ThrowIfCancellationRequested();
             if (Path.GetDirectoryName(reader.GetString(0)) is not { } folder) continue;
             var album = reader.GetString(1).Trim();
-            if (!albums.TryAdd(folder, album) && !string.Equals(albums[folder], album, StringComparison.OrdinalIgnoreCase)) shared.Add(folder);
+            if (albums.TryAdd(folder, album) ? alsoInclude?.Invoke(folder, album) == true : !string.Equals(albums[folder], album, StringComparison.OrdinalIgnoreCase)) shared.Add(folder);
         }
         return shared.Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }

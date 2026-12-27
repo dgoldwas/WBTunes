@@ -15,11 +15,20 @@ public partial class MainWindow
             if (!RemoteView && AlbumPaging && VisualLibraryHost.Visibility == Visibility.Visible)
                 tracks = await visualLibrary!.FocusedTracksAsync();
             else if (!RemoteView && TracksView.Visibility == Visibility.Visible)
-                tracks = Selection();
+                tracks = await CleanUpSelectionAsync();
             await CleanUpAlbumsAsync(tracks ?? []);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Report(ex); }
+    }
+
+    /// <summary>The selected songs, or every song in the list once the whole page is selected. Songs shows one page at a time,
+    /// so stopping at its end would silently leave out the albums after it. The preview still shows every move first.</summary>
+    async Task<IReadOnlyList<Track>> CleanUpSelectionAsync()
+    {
+        if (allResultsSelected || !CanSelectAllResults) return Selection();
+        var query = Query(false);
+        return await Task.Run(() => store.QueryTracks(query).ToList());
     }
 
     /// <summary>Gives the songs' albums, and any others sharing their folders, a folder each inside the managed folder.</summary>
@@ -37,7 +46,7 @@ public partial class MainWindow
     // The whole library whatever is selected or filtered, like Consolidate Library.
     async void CleanUpAllAlbums_Click(object sender, RoutedEventArgs e)
     {
-        try { await CleanUpFoldersAsync((root, token) => AlbumFolderCleanup.ReadShared(store, root, token), "No folder in your managed folder holds more than one album that needs separating.", finishFolder: true); }
+        try { await CleanUpFoldersAsync((root, token) => AlbumFolderCleanup.ReadShared(store, root, token), "Every album in your managed folder already has its own folder with its full name.", finishFolder: true); }
         catch (Exception ex) { Report(ex); }
     }
 

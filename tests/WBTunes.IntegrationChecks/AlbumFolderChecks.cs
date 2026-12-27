@@ -86,6 +86,15 @@ static class AlbumFolderChecks
         check(problems.Count == 0 && At(pairs[0], @"One\Mix_ Original\01 A.mp3") && At(pairs[1], @"One\Mix_ More\01 A.mp3") && At(pairs[2], @"Two\Mix_ Original\01 A.mp3") && At(pairs[3], @"Two\Mix_ More\01 A.mp3")
             && File.Exists(single.Location) && cased.All(track => File.Exists(track.Location)) && AlbumFolderCleanup.ReadShared(store, root).Tracks.Count == 0, "Library-wide cleanup separates every shared folder and leaves the others alone");
 
+        // iTunes cut names to 40 characters, and a space left at the end is dropped.
+        var cutAt40 = Add(@"Six\Star Wars_ Episode 8 - The Last Jedi (ex\01 A.mp3", "A", "Star Wars: Episode 8 - The Last Jedi (expanded)", 1, artist: "Six");
+        var cutAt39 = Add(@"Six\Chronicles of Narnia_ The Voyage of the\01 A.mp3", "A", "Chronicles of Narnia: The Voyage of the Dawn Treader", 1, artist: "Six");
+        Add(@"Six\Star Wars_ Episode 8 - The Last Jedi\01 A.mp3", "A", "Star Wars: Episode 8 - The Last Jedi (Mine)", 1, artist: "Six");
+        Add(@"Six\Exactly Forty Characters Long Album Name\x.mp3", "A", "Exactly Forty Characters Long Album Name", 1, artist: "Six");
+        var cutPlan = AlbumFolderCleanup.ReadShared(store, root).Plan(true); problems = Apply(cutPlan);
+        check(cutPlan.Moves.Count == 2 && problems.Count == 0 && At(cutAt40, @"Six\Star Wars_ Episode 8 - The Last Jedi (expanded)\01 A.mp3") && At(cutAt39, @"Six\Chronicles of Narnia_ The Voyage of the Dawn Treader\01 A.mp3")
+            && AlbumFolderCleanup.ReadShared(store, root).Tracks.Count == 0, "Library-wide cleanup gives a lone album back the folder name iTunes cut short, and leaves shorter or whole names alone");
+
         var taker = Add(@"Five\Aaa\x.mp3", "A", "Bbb", 1, artist: "Five"); var giver = Add(@"Five\Bbb\01 A.mp3", "A", "Ccc", 1, artist: "Five");
         var linked = Read(taker, giver).Plan(true);
         problems = Apply(linked with { Moves = linked.Batches().SelectMany(batch => batch).ToArray() });

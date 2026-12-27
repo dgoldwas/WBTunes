@@ -581,6 +581,8 @@ internal sealed partial class VisualAlbumsWindow : UserControl
         }
         menu.Items.Add(new Separator());
         menu.Items.Add(Command("Show in Explorer", songs => { Actions!.Reveal(songs); return Task.CompletedTask; }));
+        // For songs; an album is a folder, which Show in Explorer opens.
+        if (album == null && !multipleAlbums) menu.Items.Add(Command("Copy as Path", songs => { Actions!.CopyPaths(songs); return Task.CompletedTask; }));
         menu.Items.Add(Command("Clean Up Album Folders…", songs => Actions!.CleanUpFoldersAsync(songs)));
         menu.Items.Add(Command("Share…", songs => Actions!.ShareAsync(songs)));
         menu.Items.Add(new Separator());

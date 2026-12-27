@@ -55,11 +55,22 @@ public sealed class AlbumFolderCleanup
         return cleanup;
     }
 
-    /// <summary>Reads every folder in the managed folder that holds more than one album.</summary>
+    // iTunes cut folder names to 40 characters. Windows then drops a space left at the end.
+    const int ITunesNameLength = 40;
+    /// <summary>Whether iTunes cut this album's folder name short. Shorter names that merely start the same were chosen by someone and are left alone.</summary>
+    static bool IsCutShort(string folder, string album)
+    {
+        var name = Path.GetFileName(folder);
+        if (name.Length is < ITunesNameLength - 1 or > ITunesNameLength) return false;
+        var full = FileOrganizer.SafeName(album, "Unknown Album");
+        return full.Length > name.Length && full.StartsWith(name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Reads every folder in the managed folder that holds more than one album, or whose name iTunes cut short.</summary>
     public static AlbumFolderCleanup ReadShared(LibraryStore store, string root, CancellationToken token = default)
     {
         var cleanup = new AlbumFolderCleanup(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
-        var tracks = store.GetTracksInFolders(store.GetFoldersSharedByAlbums(cleanup.Root, token)).Where(cleanup.Manages).ToArray();
+        var tracks = store.GetTracksInFolders(store.GetFoldersSharedByAlbums(cleanup.Root, IsCutShort, token)).Where(cleanup.Manages).ToArray();
         cleanup.Load(tracks, tracks, token);
         return cleanup;
     }

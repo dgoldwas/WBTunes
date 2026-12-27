@@ -367,6 +367,22 @@ public partial class MainWindow : Window
         return scoped;
     }    static List<string> SelectedValues(ListBox list) => list.SelectedItems.OfType<FacetChoice>().Where(choice => !choice.IsAll && choice.Value != null).Select(choice => choice.Value!).ToList();
     static int FacetCount(IReadOnlyList<string> values) => values.Count(value => !string.IsNullOrWhiteSpace(value));
+    static string FilterName(string field, bool albumArtists) => field == "Artist" && albumArtists ? "AlbumArtist" : field;
+    static void ClearFilter(TrackQuery fq, string filterName)
+    {
+        typeof(TrackQuery).GetProperty(filterName)?.SetValue(fq, null);
+        var listName = filterName switch { "Artist" => "Artists", "AlbumArtist" => "AlbumArtists", "Album" => "Albums", "Genre" => "Genres", "Composer" => "Composers", "Grouping" => "Groupings", "Year" => "Years", "TrackNumber" => "TrackNumbers", "DiscNumber" => "DiscNumbers", "Rating" => "Ratings", "PlayCount" => "PlayCounts", "SkipCount" => "SkipCounts", "Compilation" => "CompilationStates", "Enabled" => "EnabledStates", "Kind" => "Kinds", "DateAdded" => "DateAddedDays", "LastPlayed" => "LastPlayedDays", _ => "" };
+        if (listName != "") { object emptyList = filterName switch { "Year" or "TrackNumber" or "DiscNumber" or "Rating" or "Compilation" or "Enabled" => new List<int>(), "PlayCount" or "SkipCount" => new List<long>(), _ => new List<string>() }; typeof(TrackQuery).GetProperty(listName)!.SetValue(fq, emptyList); }
+    }
+    /// <summary>Drops what is chosen in the browser column at <paramref name="index"/> and those to its right, leaving the query that column's own list comes from.</summary>
+    static void ClearFiltersFrom(TrackQuery fq, IReadOnlyList<string> fields, int index, bool albumArtists)
+    {
+        for (var later = index; later < fields.Count; later++)
+        {
+            ClearFilter(fq, FilterName(fields[later], albumArtists));
+            if (fields[later] == "Artist") fq.CompilationArtistGroup = false;
+        }
+    }
     async Task RefreshAsync()
     {
         if (!IsLoaded || closing)
@@ -435,13 +451,6 @@ public partial class MainWindow : Window
                 var facetTasks = new List<(string Field, string CacheKey, Task<IReadOnlyList<string>> Values)>();
                 var compilationTask = Task.FromResult(false);
                 string? newCompilationKey = null;
-                static string FilterName(string field, bool albumArtists) => field == "Artist" && albumArtists ? "AlbumArtist" : field;
-                static void ClearFilter(TrackQuery fq, string filterName)
-                {
-                    typeof(TrackQuery).GetProperty(filterName)?.SetValue(fq, null);
-                    var listName = filterName switch { "Artist" => "Artists", "AlbumArtist" => "AlbumArtists", "Album" => "Albums", "Genre" => "Genres", "Composer" => "Composers", "Grouping" => "Groupings", "Year" => "Years", "TrackNumber" => "TrackNumbers", "DiscNumber" => "DiscNumbers", "Rating" => "Ratings", "PlayCount" => "PlayCounts", "SkipCount" => "SkipCounts", "Compilation" => "CompilationStates", "Enabled" => "EnabledStates", "Kind" => "Kinds", "DateAdded" => "DateAddedDays", "LastPlayed" => "LastPlayedDays", _ => "" };
-                    if (listName != "") { object emptyList = filterName switch { "Year" or "TrackNumber" or "DiscNumber" or "Rating" or "Compilation" or "Enabled" => new List<int>(), "PlayCount" or "SkipCount" => new List<long>(), _ => new List<string>() }; typeof(TrackQuery).GetProperty(listName)!.SetValue(fq, emptyList); }
-                }
                 for (var index = 0; index < facetFields.Length; index++)
                 {
                     var f = facetFields[index];
@@ -449,12 +458,7 @@ public partial class MainWindow : Window
                     var filterName = FilterName(f, useAlbumArtists);
                     // Columns filter left to right, as in iTunes: a column narrows only by the columns to its left,
                     // so picking something further right never changes (or drops a choice in) the columns before it.
-                    for (var later = index; later < facetFields.Length; later++)
-                    {
-                        var laterName = FilterName(facetFields[later], useAlbumArtists);
-                        ClearFilter(fq, laterName);
-                        if (facetFields[later] == "Artist") fq.CompilationArtistGroup = false;
-                    }
+                    ClearFiltersFrom(fq, facetFields, index, useAlbumArtists);
                     token.ThrowIfCancellationRequested();
                     // Sorting and pagination do not affect facet membership.
                     fq.Offset = 0; fq.Limit = 1; fq.SortBy = "Title"; fq.Desc = false; fq.Sorts.Clear();
@@ -927,7 +931,7 @@ public partial class MainWindow : Window
             var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label), ItemContainerStyle = FacetItemStyle };
             VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
             list.SelectionChanged += Facet_Changed;
-            if (field == "Album") list.PreviewKeyDown += AlbumFacet_KeyDown;
+            if (field == "Album") { list.PreviewKeyDown += AlbumFacet_KeyDown; AddAlbumFacetMenu(list); }
             list.PreviewMouseLeftButtonDown += Facet_Pressed; list.PreviewMouseLeftButtonUp += Facet_Released; list.PreviewMouseMove += Facet_Move;
             var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Content = list };
             Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list; facetOrder.Add(field);
