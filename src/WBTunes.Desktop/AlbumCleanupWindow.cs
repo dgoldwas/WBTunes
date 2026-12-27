@@ -9,9 +9,9 @@ namespace WBTunes.Desktop;
 /// <summary>Shows where every file will go before Clean Up Album Folders moves anything.</summary>
 internal sealed class AlbumCleanupWindow : Window
 {
-    /// <param name="Folder">The heading the row is listed under: the destination folder, from the managed folder down.</param>
-    /// <param name="Now">The file's name, with its folder when the files come from more than one.</param>
-    internal sealed record Row(string Folder, string Now, string After)
+    /// <param name="Heading">What the row is listed under: the destination folder, how many files go there and, when files come from several folders, which.</param>
+    /// <param name="Folder">The destination folder, from the managed folder down.</param>
+    internal sealed record Row(string Heading, string Folder, string Now, string After)
     {
         /// <summary>What a screen reader announces for the row.</summary>
         public override string ToString() => $"{Now}, moves to {Folder} as {After}";
@@ -71,7 +71,7 @@ internal sealed class AlbumCleanupWindow : Window
         list.View = columns; panel.Children.Add(list);
         // The folder gets a line of its own, whole, because the ends of these names are what tells the albums apart.
         var heading = new FrameworkElementFactory(typeof(TextBlock));
-        heading.SetBinding(TextBlock.TextProperty, new MultiBinding { StringFormat = "{0}  ·  {1:N0}", Bindings = { new Binding("Name"), new Binding("ItemCount") } });
+        heading.SetBinding(TextBlock.TextProperty, new Binding("Name"));
         heading.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold); heading.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         heading.SetValue(MarginProperty, new Thickness(8, 12, 8, 4));
         list.GroupStyle.Add(new GroupStyle { HeaderTemplate = new DataTemplate { VisualTree = heading } });
@@ -85,9 +85,14 @@ internal sealed class AlbumCleanupWindow : Window
     {
         Plan = plan;
         var oneSource = plan.Moves.Select(move => Path.GetDirectoryName(move.Source)).Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2;
-        var rows = plan.Moves.OrderBy(move => Path.GetDirectoryName(move.Destination), StringComparer.OrdinalIgnoreCase).ThenBy(move => move.Destination, StringComparer.OrdinalIgnoreCase)
-            .Select(move => new Row(Path.GetRelativePath(cleanup.Root, Path.GetDirectoryName(move.Destination)!), oneSource ? Path.GetFileName(move.Source) : Path.GetRelativePath(cleanup.Root, move.Source), Path.GetFileName(move.Destination))).ToArray();
-        var view = new ListCollectionView(rows); view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Row.Folder)));
+        string Folder(string file) => Path.GetRelativePath(cleanup.Root, Path.GetDirectoryName(file)!);
+        var rows = plan.Moves.GroupBy(move => Folder(move.Destination), StringComparer.OrdinalIgnoreCase).OrderBy(folder => folder.Key, StringComparer.OrdinalIgnoreCase).SelectMany(folder =>
+        {
+            var from = folder.Select(move => Folder(move.Source)).Distinct(StringComparer.OrdinalIgnoreCase).Where(source => !string.Equals(source, folder.Key, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var heading = $"{folder.Key}  ·  {folder.Count():N0}" + (oneSource || from.Length == 0 ? "" : $"\nfrom {string.Join("; ", from)}");
+            return folder.OrderBy(move => move.Destination, StringComparer.OrdinalIgnoreCase).Select(move => new Row(heading, folder.Key, Path.GetFileName(move.Source), Path.GetFileName(move.Destination)));
+        }).ToArray();
+        var view = new ListCollectionView(rows); view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Row.Heading)));
         list.ItemsSource = view;
         var moving = plan.Moves.Where(move => !string.Equals(Path.GetDirectoryName(move.Source), Path.GetDirectoryName(move.Destination), StringComparison.OrdinalIgnoreCase)).ToArray();
         var folders = moving.Select(move => Path.GetDirectoryName(move.Destination)).Distinct(StringComparer.OrdinalIgnoreCase).Count();

@@ -75,6 +75,7 @@ internal static class Program
                 missingDialog.Close();
                 Console.WriteLine("PASS Missing artwork requires a separate preview for each album");
                 AlbumCleanupChecks.Run(window);
+                DuplicateEntriesChecks.Run(window);
                 await CheckCoverSearch();
                 CheckAlbumIdentities();
                 await CheckSpectrum();
@@ -141,7 +142,9 @@ internal static class Program
                     throw new Exception("File should end with a separator and Quit (Alt+F4)");
                 if (!menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
                     !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")) ||
-                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Clean Up Album Folders…")))
+                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Clean Up Album Folders…")) ||
+                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Clean Up All Album Folders…")) ||
+                    !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Duplicate Entries…")))
                     throw new Exception("Library, playlist or sharing commands are misplaced");
                 Console.WriteLine("PASS Main menu fits and groups library, playlist and sharing commands");
                 Console.WriteLine("PASS Player and playlist controls fit at 860 by 700 logical pixels");

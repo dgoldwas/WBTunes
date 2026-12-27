@@ -28,4 +28,26 @@ public sealed partial class LibraryStore
         }
         return tracks;
     }
+
+    /// <summary>The folders at any depth below <paramref name="root"/> that directly hold songs from more than one album.</summary>
+    public IReadOnlyList<string> GetFoldersSharedByAlbums(string root, CancellationToken token = default)
+    {
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT location,album FROM tracks WHERE location>$from COLLATE NOCASE AND location<$to COLLATE NOCASE";
+        cmd.Parameters.AddWithValue("$from", root + "\\");
+        cmd.Parameters.AddWithValue("$to", root + "]");
+        var albums = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var shared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            if (Path.GetDirectoryName(reader.GetString(0)) is not { } folder) continue;
+            var album = reader.GetString(1).Trim();
+            if (!albums.TryAdd(folder, album) && !string.Equals(albums[folder], album, StringComparison.OrdinalIgnoreCase)) shared.Add(folder);
+        }
+        return shared.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
 }

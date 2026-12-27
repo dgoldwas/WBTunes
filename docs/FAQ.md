@@ -52,7 +52,11 @@ Only files in its own media folder, and only when you change the details they're
 
 ### Several albums are in the same folder. Can WBTunes separate them?
 
-Yes. iTunes cut long folder names short, so albums whose names start alike often share one. Right-click any of those albums and choose **Clean Up Album Folders…**. WBTunes shows where each file will go, then gives every album its own folder and restores full file names. Your playlists, ratings and play counts stay the same.
+Yes. iTunes cut long folder names short, so albums whose names start alike often share one. Right-click any of those albums and choose **Clean Up Album Folders…**. WBTunes shows where each file will go, then gives every album its own folder and restores full file names. To find and separate all of them at once, choose **Library → Clean Up All Album Folders…**. Your playlists, ratings and play counts stay the same.
+
+### Why is a song in my library twice?
+
+iTunes sometimes listed one audio file as two songs, and importing its library brings both along. Choose **Library → Find Duplicate Entries…** to merge them. Play counts are added together, playlists keep the song, and the audio file isn't touched. Separate copies of a song in different files aren't included.
 
 ### Does editing a song change the file?
 

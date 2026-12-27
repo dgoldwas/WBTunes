@@ -31,18 +31,31 @@ public partial class MainWindow
             return;
         }
         var ids = tracks.Select(track => track.Id).Distinct().ToArray();
+        await CleanUpFoldersAsync((root, token) => AlbumFolderCleanup.Read(store, root, ids, token), "These albums are already organized.", finishFolder: false);
+    }
+
+    // The whole library whatever is selected or filtered, like Consolidate Library.
+    async void CleanUpAllAlbums_Click(object sender, RoutedEventArgs e)
+    {
+        try { await CleanUpFoldersAsync((root, token) => AlbumFolderCleanup.ReadShared(store, root, token), "No folder in your managed folder holds more than one album that needs separating.", finishFolder: true); }
+        catch (Exception ex) { Report(ex); }
+    }
+
+    /// <param name="finishFolder">Cancel stops after the current folder. A half-separated one no longer looks shared, so another library-wide run would miss it.</param>
+    async Task CleanUpFoldersAsync(Func<string, CancellationToken, AlbumFolderCleanup> readFolders, string nothingToDo, bool finishFolder)
+    {
         await RunJob("Checking album folders…", async () =>
         {
             var token = JobToken; var root = jobMediaRoot;
             var (cleanup, chosenOnly, everything) = await Task.Run(() =>
             {
-                var read = AlbumFolderCleanup.Read(store, root, ids, token);
+                var read = readFolders(root, token);
                 return (read, read.Plan(includeOthers: false), read.Plan(includeOthers: true));
             }, token);
             if (everything.Moves.Count == 0)
             {
-                ShowNotice(cleanup.Outside == ids.Length ? $"These songs are outside {cleanup.Root}, so they were left where they are. To bring them in, select them in Songs and choose Organize files…"
-                    : cleanup.Missing.Count > 0 ? $"Nothing to move. {cleanup.Missing.Count:N0} files in the library are missing from disk." : "These albums are already organized.", warning: cleanup.Missing.Count > 0);
+                ShowNotice(cleanup.Outside > 0 && cleanup.Tracks.Count == 0 ? $"These songs are outside {cleanup.Root}, so they were left where they are. To bring them in, select them in Songs and choose Organize files…"
+                    : cleanup.Missing.Count > 0 ? $"Nothing to move. {cleanup.Missing.Count:N0} files in the library are missing from disk." : nothingToDo, warning: cleanup.Missing.Count > 0);
                 return;
             }
             var dialog = new AlbumCleanupWindow(this, cleanup, chosenOnly, everything);
@@ -52,15 +65,23 @@ public partial class MainWindow
             IProgress<int> progress = new Progress<int>(done => { if (operation == jobSerial) SetJobProgress("Clean up", "Moving and verifying audio files…", done, moves.Count); });
             progress.Report(0);
             var problems = new List<string>(); var finished = 0; var canceled = false;
+            var stop = finishFolder ? lifetime.Token : token;
             await Task.Run(() =>
             {
-                foreach (var move in moves)
+                try
                 {
-                    if (token.IsCancellationRequested) { canceled = true; break; }
-                    try { if (AlbumFolderCleanup.Apply(store, move, journals, ChangeTrackFile, token) is { } problem) problems.Add(problem); else finished++; }
-                    catch (OperationCanceledException) { canceled = true; break; }
-                    progress.Report(finished + problems.Count);
+                    foreach (var folder in dialog.Plan.Batches())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        foreach (var move in folder)
+                        {
+                            stop.ThrowIfCancellationRequested();
+                            if (AlbumFolderCleanup.Apply(store, move, journals, ChangeTrackFile, stop) is { } problem) problems.Add(problem); else finished++;
+                            progress.Report(finished + problems.Count);
+                        }
+                    }
                 }
+                catch (OperationCanceledException) { canceled = true; }
             });
             var result = $"{(canceled ? "Cleanup canceled. " : "")}{(finished == 1 ? "1 file" : $"{finished:N0} files")} cleaned up.";
             if (problems.Count > 0) result += $" {(problems.Count == 1 ? "1 needs" : $"{problems.Count:N0} need")} attention:\n{string.Join("\n", problems.Take(5))}";

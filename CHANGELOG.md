@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.26.02 — 2026-12-26
+
+- **Clean Up All Album Folders** in the **Library** menu finds every folder in your managed folder that holds more than one album and separates them all from one preview. It ignores the current selection and filters. If you cancel, WBTunes finishes the folder it is on and then stops; run it again to continue with the rest.
+- **Find Duplicate Entries** in the **Library** menu finds songs that are in your library more than once but share one audio file, and merges them. The song's plays and skips are added up, and it stays in every playlist. Entries whose details differ are listed but not selected. Audio files aren't changed, and importing your iTunes library again won't bring the extra entries back.
+
 ## 2026.12.26.01 — 2026-12-26
 
 - **Clean Up Album Folders** separates albums that iTunes put in the same folder because it cut long folder names short. Right-click an album, or several selected albums, or choose **Library → Clean Up Album Folders**. Each album gets its own folder, and file names get their full titles back. You see where every file will go before anything moves, and you can leave the other albums in the folder alone. Each copy is verified before the old file is removed. Playlists, ratings, and play counts are unchanged.

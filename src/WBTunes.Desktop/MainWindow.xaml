@@ -182,7 +182,9 @@
     </MenuItem>
     <MenuItem Header="_Library">
      <MenuItem Header="Clean Up Album Folders…" Click="CleanUpAlbums_Click" ToolTip="Give the selected albums, and any others sharing their folders, a folder each"/>
+     <MenuItem Header="Clean Up All Album Folders…" Click="CleanUpAllAlbums_Click" ToolTip="Find every folder in your managed folder that holds more than one album, and give each album its own"/>
      <MenuItem Header="Consolidate Library…" Click="ConsolidateLibrary_Click"/>
+     <MenuItem Header="Find Duplicate Entries…" Click="FindDuplicateEntries_Click" ToolTip="Find songs that are in your library more than once but share one audio file, and merge them"/>
      <Separator/>
      <MenuItem Header="Find Missing Artwork…" Click="MissingArtwork_Click" ToolTip="Check only the selected songs or album for missing covers"/>
      <MenuItem Header="Artwork Cleanup…" Click="ArtworkCleanup_Click" ToolTip="Find album covers larger than they need to be and make them smaller"/>

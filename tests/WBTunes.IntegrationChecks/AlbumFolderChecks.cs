@@ -70,6 +70,26 @@ static class AlbumFolderChecks
         var lockedPlan = Read(waiting).Plan(includeOthers: true);
         using (new FileStream(locked.Location, FileMode.Open, FileAccess.Read, FileShare.None)) problems = Apply(lockedPlan);
         check(problems.Count == 2 && At(locked, @"Composer\Locked\01 Theme.mp3") && At(waiting, @"Composer\Locked\01 Theme 1.mp3"), "A file in use stays put, and so does the one waiting for its name");
+
+        // The whole library: only folders holding several albums, and a stopped run carries on.
+        root = Directory.CreateDirectory(Path.Combine(temporary, "cleanup-all")).FullName; store = new LibraryStore(Path.Combine(temporary, "cleanup-all.db"));
+        check(AlbumFolderCleanup.ReadShared(store, root).Plan(true).Moves.Count == 0, "A library with no shared folders has nothing to clean up");
+        var pairs = new[] { "One", "Two" }.SelectMany(name => new[] { Add($@"{name}\Mix\01 A.mp3", "A", "Mix: Original", 1, artist: name), Add($@"{name}\Mix\01 A 1.mp3", "A", "Mix: More", 1, artist: name) }).ToArray();
+        var single = Add(@"Three\Short na\01 A.mp3", "A", "Short name", 1, artist: "Three");
+        var cased = new[] { Add(@"Four\Case\x.mp3", "A", "Case", 1, artist: "Four"), Add(@"Four\Case\y.mp3", "B", "case ", 2, artist: "Four") };
+        Add(Path.Combine(temporary, "cleanup-outside", "Mix", "1.mp3"), "A", "Out one", 1); Add(Path.Combine(temporary, "cleanup-outside", "Mix", "2.mp3"), "A", "Out two", 1);
+        var whole = AlbumFolderCleanup.ReadShared(store, root).Plan(true);
+        check(whole.Moves.Count == 4 && whole.InPlace == 0 && whole.Batches().Count == 2, "Library-wide cleanup takes only managed folders that hold more than one album");
+        problems = Apply(whole with { Moves = whole.Batches()[0] });
+        check(problems.Count == 0 && AlbumFolderCleanup.ReadShared(store, root).Plan(true).Moves.Count == 2, "A cleanup stopped after a folder carries on with the rest");
+        problems = Apply(AlbumFolderCleanup.ReadShared(store, root).Plan(true));
+        check(problems.Count == 0 && At(pairs[0], @"One\Mix_ Original\01 A.mp3") && At(pairs[1], @"One\Mix_ More\01 A.mp3") && At(pairs[2], @"Two\Mix_ Original\01 A.mp3") && At(pairs[3], @"Two\Mix_ More\01 A.mp3")
+            && File.Exists(single.Location) && cased.All(track => File.Exists(track.Location)) && AlbumFolderCleanup.ReadShared(store, root).Tracks.Count == 0, "Library-wide cleanup separates every shared folder and leaves the others alone");
+
+        var taker = Add(@"Five\Aaa\x.mp3", "A", "Bbb", 1, artist: "Five"); var giver = Add(@"Five\Bbb\01 A.mp3", "A", "Ccc", 1, artist: "Five");
+        var linked = Read(taker, giver).Plan(true);
+        problems = Apply(linked with { Moves = linked.Batches().SelectMany(batch => batch).ToArray() });
+        check(linked.Batches().Count == 1 && problems.Count == 0 && At(taker, @"Five\Bbb\01 A.mp3") && At(giver, @"Five\Ccc\01 A.mp3"), "Folders that trade a name are cleaned up together, in order");
         return Task.CompletedTask;
     }
 }

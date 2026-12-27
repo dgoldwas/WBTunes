@@ -3,7 +3,25 @@ using WBTunes.Core;
 namespace WBTunes.Audio;
 
 /// <param name="Moves">In the order they have to run: a file that gives up its name comes before the one that takes it.</param>
-public sealed record AlbumFolderPlan(IReadOnlyList<OrganizeItem> Moves, int InPlace);
+public sealed record AlbumFolderPlan(IReadOnlyList<OrganizeItem> Moves, int InPlace)
+{
+    /// <summary>The moves one source folder at a time, each batch still in order. Folders stay together when one takes a name another gives up.
+    /// Stopping between batches never leaves an album alone in a folder with the wrong name, where a later search for shared folders would miss it.</summary>
+    public IReadOnlyList<IReadOnlyList<OrganizeItem>> Batches()
+    {
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        static string FolderOf(string file) => Path.GetDirectoryName(file)!;
+        var sources = Moves.Select(move => move.Source).ToHashSet(ignoreCase);
+        var joined = new Dictionary<string, string>(ignoreCase);
+        string Batch(string folder) { while (joined.TryGetValue(folder, out var next)) folder = next; return folder; }
+        foreach (var move in Moves.Where(move => sources.Contains(move.Destination)))
+        {
+            string from = Batch(FolderOf(move.Source)), to = Batch(FolderOf(move.Destination));
+            if (!ignoreCase.Equals(from, to)) joined[from] = to;
+        }
+        return Moves.GroupBy(move => Batch(FolderOf(move.Source)), ignoreCase).Select(batch => batch.ToArray()).ToArray();
+    }
+}
 
 /// <summary>Gives albums that share a folder one each. iTunes cut long folder names short, which put albums whose names start alike in the same folder.
 /// Works only inside the managed folder and reads the folders as a whole, because the files in the wrong place usually belong to the other albums there.</summary>
@@ -28,15 +46,30 @@ public sealed class AlbumFolderCleanup
 
     public static AlbumFolderCleanup Read(LibraryStore store, string root, IReadOnlyCollection<long> chosenIds, CancellationToken token = default)
     {
-        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var cleanup = new AlbumFolderCleanup(root);
-        bool Managed(Track track) => !string.IsNullOrWhiteSpace(track.Location) && ManagedImportMove.IsInside(root, Path.GetFullPath(track.Location));
+        var cleanup = new AlbumFolderCleanup(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
         var selected = store.GetTracks(chosenIds.Distinct().ToArray());
-        var inside = selected.Where(Managed).ToArray();
+        var inside = selected.Where(cleanup.Manages).ToArray();
         cleanup.Outside = selected.Count - inside.Length;
         var folders = inside.Select(track => Path.GetDirectoryName(Path.GetFullPath(track.Location))!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var tracks = inside.Concat(store.GetTracksInFolders(folders).Where(Managed)).DistinctBy(track => track.Id).ToArray();
-        cleanup.Tracks = tracks.ToDictionary(track => track.Id);
+        cleanup.Load(inside, inside.Concat(store.GetTracksInFolders(folders).Where(cleanup.Manages)), token);
+        return cleanup;
+    }
+
+    /// <summary>Reads every folder in the managed folder that holds more than one album.</summary>
+    public static AlbumFolderCleanup ReadShared(LibraryStore store, string root, CancellationToken token = default)
+    {
+        var cleanup = new AlbumFolderCleanup(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
+        var tracks = store.GetTracksInFolders(store.GetFoldersSharedByAlbums(cleanup.Root, token)).Where(cleanup.Manages).ToArray();
+        cleanup.Load(tracks, tracks, token);
+        return cleanup;
+    }
+
+    bool Manages(Track track) => !string.IsNullOrWhiteSpace(track.Location) && ManagedImportMove.IsInside(Root, Path.GetFullPath(track.Location));
+
+    void Load(IReadOnlyCollection<Track> inside, IEnumerable<Track> all, CancellationToken token)
+    {
+        var tracks = all.DistinctBy(track => track.Id).ToArray();
+        Tracks = tracks.ToDictionary(track => track.Id);
 
         var ids = inside.Select(track => track.Id).ToHashSet();
         var missing = new List<string>();
@@ -46,14 +79,13 @@ public sealed class AlbumFolderCleanup
             token.ThrowIfCancellationRequested();
             var source = Path.GetFullPath(track.Location);
             if (!File.Exists(source)) { missing.Add(source); continue; }
-            entries.Add(EntryFor(track, source, root));
+            entries.Add(EntryFor(track, source, Root));
         }
-        cleanup.Missing = missing;
+        Missing = missing;
         // Choosing a few songs of an album means the whole album.
         var albums = entries.Where(entry => ids.Contains(entry.Track.Id)).Select(entry => entry.Directory).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries.OrderBy(entry => entry.Preferred, StringComparer.OrdinalIgnoreCase).ThenBy(entry => entry.Source, StringComparer.OrdinalIgnoreCase))
-            (albums.Contains(entry.Directory) ? cleanup.chosen : cleanup.others).Add(entry);
-        return cleanup;
+            (albums.Contains(entry.Directory) ? chosen : others).Add(entry);
     }
 
     static Entry EntryFor(Track track, string source, string root)

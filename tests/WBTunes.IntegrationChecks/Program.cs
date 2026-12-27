@@ -287,6 +287,7 @@ try
     var historySource = Path.Combine(moveRoot, "History", "kept.mp3"); Directory.CreateDirectory(Path.GetDirectoryName(historySource)!); File.WriteAllText(historySource, "history"); var historyActive = Path.Combine(moveRoot, "History", "active.mp3"); var historyTrack = MoveTrack(historyActive, "History Album", historySource); await OrganizeTracks(historyTrack);
     Check(File.Exists(historySource) && !File.Exists(historyActive) && moveStore.GetTrack(historyTrack.Id)!.SourceLocation == historySource, "A track's historical source file is never removed by a move");
     await AlbumFolderChecks.RunAsync(root, Check);
+    DuplicateEntryChecks.Run(root, Check);
     var renameRoot = Directory.CreateDirectory(Path.Combine(root, "rename-managed")).FullName; var renameFolder = Directory.CreateDirectory(Path.Combine(renameRoot, "Artist", "Album")).FullName; var renameJournals = Path.Combine(root, "rename-journals");
     var renameStore = new LibraryStore(Path.Combine(root, "rename.db"));
     Track RenameTrack(string file, string title, int number = 0, string? folder = null, int disc = 0) { var path = Path.Combine(folder ?? renameFolder, file); File.WriteAllText(path, file); var id = renameStore.AddTrack(new Track { Title = title, TrackNumber = number, DiscNumber = disc, Location = path }); return renameStore.GetTrack(id)!; }
