@@ -44,7 +44,7 @@ internal sealed class HomeSharingWindow : Window
     private HomeSharingWindow(Window owner, LibraryStore library, string managedRoot, HomeSharingSession sharedSession, bool ownSession)
     {
         session = sharedSession; ownsSession = ownSession;
-        Owner = owner; Title = "Home Sharing"; Width = 850; Height = 620; MinWidth = 600; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = "Home Sharing"; Width = 850; Height = 620; MinWidth = 600; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "HomeSharing");
         store = library; mediaRoot = managedRoot;
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
         var header = new StackPanel(); DockPanel.SetDock(header, Dock.Top); panel.Children.Add(header);

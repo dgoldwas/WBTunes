@@ -27,7 +27,7 @@ internal sealed class SmartPlaylistEditor : Window
     public SmartPlaylistEditor(Window owner, string title, string playlistName, TrackQuery existing, IReadOnlyList<Playlist> playlists, Func<string, IReadOnlyList<string>> suggestions, string? readOnlyNote)
     {
         readOnly = readOnlyNote != null;
-        Owner = owner; Title = title; Width = 860; Height = 720; MinWidth = 700; MinHeight = 440; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = title; Width = 860; Height = 720; MinWidth = 700; MinHeight = 440; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "SmartPlaylist");
         // These lists scan the whole library (every title, for the default rule) and the rules are rebuilt after every change, so each field is read once.
         var known = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         this.suggestions = field => known.TryGetValue(field, out var list) ? list : known[field] = suggestions(field); query = existing; playlistOptions = playlists.Where(p => !p.IsFolder).ToArray(); query.RuleGroup ??= new SmartRuleGroup();

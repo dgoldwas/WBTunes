@@ -25,6 +25,11 @@ internal static class Program
         // App.DataDirectory defaults to the user's real Music/WBTunes library. Never run checks there:
         // without an explicit --data, relaunch against a disposable library and remove it afterwards.
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "--data") < 0) return RunIsolated();
+        var realLibrary = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "WBTunes");
+        if (!IsRealLibrary(realLibrary, realLibrary) || !IsRealLibrary(realLibrary.ToUpperInvariant() + @"\Media\..\", realLibrary) || !IsRealLibrary(System.IO.Path.Combine(realLibrary, "Copy"), realLibrary) || IsRealLibrary(realLibrary + "Test", realLibrary))
+            throw new Exception("The guard for the real library doesn't recognize it");
+        if (IsRealLibrary(App.DataDirectory, realLibrary)) { Console.Error.WriteLine($"Refusing to run checks on the real library: {App.DataDirectory}"); return 2; }
+        Console.WriteLine("PASS Checks refuse to run on the real library");
         CheckUpdateParsing();
         CheckLegacyInstallation();
         var application = new Application();
@@ -77,6 +82,7 @@ internal static class Program
                 AlbumCleanupChecks.Run(window);
                 DuplicateEntriesChecks.Run(window);
                 SideTabChecks.Run(window);
+                await WindowPlacementChecks.RunAsync(window);
                 await CheckCoverSearch();
                 CheckAlbumIdentities();
                 await CheckSpectrum();
@@ -1708,6 +1714,8 @@ internal static class Program
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr handle);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr handle);
     [System.Runtime.InteropServices.DllImport("ole32.dll")] private static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
+    private static bool IsRealLibrary(string folder, string realLibrary) =>
+        (System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder)) + @"\").StartsWith(System.IO.Path.GetFullPath(realLibrary) + @"\", StringComparison.OrdinalIgnoreCase);
     private static int RunIsolated()
     {
         var dataDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes.DesktopChecks-" + Guid.NewGuid().ToString("N"));

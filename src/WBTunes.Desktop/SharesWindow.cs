@@ -32,7 +32,7 @@ internal sealed class SharesWindow : Window
     public SharesWindow(Window owner, ShareServer server)
     {
         this.server = server;
-        Owner = owner; Title = "Active Shares"; Width = 860; Height = 480; MinWidth = 600; MinHeight = 320; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = "Active Shares"; Width = 860; Height = 480; MinWidth = 600; MinHeight = 320; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "ActiveShares");
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
         var intro = new TextBlock { Text = "Each link works while this computer is on and WBTunes is open. Stopping a share ends its link and moves its zip to the Recycle Bin.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(intro, Dock.Top); panel.Children.Add(intro);

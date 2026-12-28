@@ -61,7 +61,7 @@ internal sealed class ConversionSettingsWindow : Window
 
     public ConversionSettingsWindow(Window owner, IEnumerable<ConversionPreset> saved, string? lastFormat, ConversionOptions lastOptions, int? lastWorkers)
     {
-        Owner = owner; Title = "Conversion settings"; Width = 620; Height = 680; MinWidth = 540; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = "Conversion settings"; Width = 620; Height = 680; MinWidth = 540; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "ConversionSettings");
         presets = saved.Where(p => !string.IsNullOrWhiteSpace(p.Name)).Select(p => new ConversionPreset { Name = p.Name, Format = p.Format, Options = p.Options }).ToList();
         var panel = new DockPanel { Margin = new Thickness(18) }; Content = panel;
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) }; DockPanel.SetDock(bottom, Dock.Bottom); panel.Children.Add(bottom);

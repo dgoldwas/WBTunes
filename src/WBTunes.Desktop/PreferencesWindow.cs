@@ -31,7 +31,7 @@ internal sealed class PreferencesWindow : Window
     public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory, Func<DlnaStatus?> dlnaStatus)
     {
         Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory; this.dlnaStatus = dlnaStatus;
-        Title = "Preferences"; Width = 840; Height = 600; MinWidth = 760; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Title = "Preferences"; Width = 840; Height = 600; MinWidth = 760; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "Preferences");
         ResizeMode = ResizeMode.CanResize;
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? MainWindow.Settings.DefaultLibraryName : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;

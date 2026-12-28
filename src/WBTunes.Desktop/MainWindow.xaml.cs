@@ -21,8 +21,19 @@ namespace WBTunes.Desktop;
 public partial class MainWindow : Window
 {
     void UpdateTitleBarTheme() => ThemePalette.ApplyTitleBar(this);
-    // Set before the window is shown when the saved position, size and maximized state were applied.
-    bool placementRestored;
+    // Until the saved columns are back in the song list, saving the settings would replace them with the default ones.
+    bool columnsRestored;
+    SavedWindowPlacement? LoadPlacement(string name) => name switch
+    {
+        WindowPlacement.Main => settings.WindowPlacement, WindowPlacement.SongInfo => settings.SongInfoPlacement, _ => settings.WindowPlacements.GetValueOrDefault(name)
+    };
+    void SavePlacement(string name, SavedWindowPlacement placement)
+    {
+        if (name == WindowPlacement.Main) settings.WindowPlacement = placement;
+        else if (name == WindowPlacement.SongInfo) settings.SongInfoPlacement = placement;
+        else settings.WindowPlacements[name] = placement;
+        if (columnsRestored) SaveSettings();
+    }
     sealed record FacetChoice(string Label, string? Value, bool IsAll = false);
     // Segoe Fluent Icons / Segoe MDL2 Assets code points shared by the sidebar and player controls.
     static string Glyph(int codePoint) => char.ConvertFromUtf32(codePoint);
@@ -192,8 +203,11 @@ public partial class MainWindow : Window
         InitializeComponent();
         statusTimer.Tick += (_, _) => { statusTimer.Stop(); StatusToast.Visibility = Visibility.Collapsed; };
         noticeTimer.Tick += NoticeTimer_Tick;
-        Dialogs.SongInfoPlacement = settings.SongInfoPlacement;
-        Dialogs.SongInfoPlacementSaved = placement => { settings.SongInfoPlacement = placement; SaveSettings(); };
+        settings.WindowPlacements ??= new(StringComparer.Ordinal);
+        WindowPlacement.Load = LoadPlacement; WindowPlacement.Save = SavePlacement;
+        // Settings saved before window placement was remembered only have a size.
+        if (settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth) Width = settings.WindowWidth;
+        if (settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight) Height = settings.WindowHeight;
         PlaylistsTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
         PlaylistsTree.AddHandler(TreeViewItem.CollapsedEvent, new RoutedEventHandler(PlaylistFolder_Toggled));
         InitializeGlassChrome();
@@ -202,7 +216,8 @@ public partial class MainWindow : Window
             column.IsReadOnly = !InlineEditFields.Contains(column.SortMemberPath);
             if (!column.IsReadOnly && column is DataGridTextColumn text) text.EditingElementStyle = (Style)FindResource("InlineTrackEditor");
         }
-        SourceInitialized += (_, _) => { UpdateTitleBarTheme(); EnableGlassBackdrop(); placementRestored = WindowPlacement.Apply(this, settings.WindowPlacement); };
+        SourceInitialized += (_, _) => { UpdateTitleBarTheme(); EnableGlassBackdrop(); };
+        WindowPlacement.Remember(this, WindowPlacement.Main);
         albumArt = new AlbumArtLoader(Dispatcher, () => VisualTreeHelper.GetDpi(TracksGrid).DpiScaleX, lifetime.Token);
         AlbumArtworkMenu.IsChecked = settings.AlbumArtworkInSongList;
         DarkModeMenu.IsChecked = settings.DarkMode;
@@ -286,11 +301,6 @@ public partial class MainWindow : Window
         orderText.Setters.Add(new Setter(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextMuted")));
         foreach (var column in TracksGrid.Columns.OfType<DataGridTextColumn>()) column.ElementStyle = column.SortMemberPath switch { "Title" => titleText, "PlaylistOrder" => orderText, _ => centeredText };
         UpdateSidebarArtworkSize();
-        // Settings saved before window placement was remembered only have a size.
-        if (!placementRestored && settings.WindowWidth >= MinWidth && settings.WindowWidth <= SystemParameters.VirtualScreenWidth)
-            Width = settings.WindowWidth;
-        if (!placementRestored && settings.WindowHeight >= MinHeight && settings.WindowHeight <= SystemParameters.VirtualScreenHeight)
-            Height = settings.WindowHeight;
         if (settings.Columns.Count == 0) SetSongColumns(compact: true);
         foreach (var layout in settings.Columns.OrderBy(c => c.Index))
         {
@@ -306,6 +316,7 @@ public partial class MainWindow : Window
         ArtworkGutterColumn.DisplayIndex = 0;
         if (SongColumns.All(c => c.Visibility == Visibility.Collapsed))
             (SongColumns.FirstOrDefault(c => c.SortMemberPath == "Title") ?? SongColumns.First()).Visibility = Visibility.Visible;
+        columnsRestored = true;
         playlistId = settings.LastPlaylistId;
         await ReloadPlaylistsAsync();
         if (playlistId.HasValue && playlists.All(p => p.Id != playlistId || p.IsFolder)) playlistId = null;
@@ -2818,9 +2829,9 @@ public partial class MainWindow : Window
     {
         settings.Volume = (float)VolumeBar.Value;
         if (SidebarColumn.ActualWidth >= 180) settings.SidebarWidth = Math.Clamp(SidebarColumn.ActualWidth, 180, 420);
-        settings.WindowWidth = WindowState == WindowState.Normal ? Width : RestoreBounds.Width;
-        settings.WindowHeight = WindowState == WindowState.Normal ? Height : RestoreBounds.Height;
-        if (WindowPlacement.Read(this) is { } placement) settings.WindowPlacement = placement;
+        // Empty (infinite) once the window is gone, which couldn't be saved.
+        var size = WindowState == WindowState.Normal ? new Size(Width, Height) : RestoreBounds.Size;
+        if (!size.IsEmpty) { settings.WindowWidth = size.Width; settings.WindowHeight = size.Height; }
         settings.Columns = SongColumns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
         if (TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
         {
@@ -3898,6 +3909,9 @@ public partial class MainWindow : Window
         public double WindowHeight { get; set; } = 940;
         public SavedWindowPlacement? WindowPlacement { get; set; }
         public SavedWindowPlacement? SongInfoPlacement { get; set; }
+        /// <summary>Where every other window that can be resized was left, by its name.</summary>
+        [System.Text.Json.Serialization.JsonConverter(typeof(SavedWindowPlacementsConverter))]
+        public Dictionary<string, SavedWindowPlacement> WindowPlacements { get; set; } = new(StringComparer.Ordinal);
         public double SidebarWidth { get; set; } = 240;
         /// <summary>The ids of the playlist folders the sidebar shows collapsed.</summary>
         public List<long> CollapsedPlaylistFolders { get; set; } = new();

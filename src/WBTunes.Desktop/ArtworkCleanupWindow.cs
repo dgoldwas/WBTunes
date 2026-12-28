@@ -45,7 +45,7 @@ internal sealed class ArtworkCleanupWindow : Window
     public ArtworkCleanupWindow(Window owner, ArtworkScanReport report, ArtworkCleanupRules rules, string backupFolder)
     {
         SetResourceReference(StyleProperty, typeof(Window));
-        Owner = owner; Title = "Artwork Cleanup"; Width = 1120; Height = 640; MinWidth = 820; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = "Artwork Cleanup"; Width = 1120; Height = 640; MinWidth = 820; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "ArtworkCleanup");
         rows = report.Candidates.Select(candidate => new Row(candidate, UpdateSummary)).ToArray();
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
 

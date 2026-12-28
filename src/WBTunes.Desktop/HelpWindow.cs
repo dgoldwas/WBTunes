@@ -154,7 +154,7 @@ internal sealed class HelpWindow : Window
     public HelpWindow(Window owner)
     {
         Owner = owner; Title = "WBTunes Help"; Width = 1040; Height = 740; MinWidth = 700; MinHeight = 420;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = true;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = true; WindowPlacement.Remember(this, "Help");
         if (owner.Icon != null) Icon = owner.Icon;
 
         var root = new Grid { Margin = new Thickness(14) };

@@ -29,7 +29,7 @@ internal sealed class AlbumCleanupWindow : Window
     {
         SetResourceReference(StyleProperty, typeof(Window));
         this.cleanup = cleanup; Plan = everything;
-        Owner = owner; Title = "Clean Up Album Folders"; Width = 1120; Height = 640; MinWidth = 720; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = "Clean Up Album Folders"; Width = 1120; Height = 640; MinWidth = 720; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "AlbumCleanup");
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
 
         var skipped = (cleanup.Missing.Count > 0 ? $" {Files(cleanup.Missing.Count)} missing from disk will be skipped." : "")

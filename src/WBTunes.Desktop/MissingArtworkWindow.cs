@@ -31,7 +31,7 @@ internal sealed class MissingArtworkWindow : Window
         SetResourceReference(StyleProperty, typeof(Window));
         Owner = owner;
         Title = "Find Missing Artwork";
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "MissingArtwork");
         Width = 890; Height = 640; MinHeight = 460; MinWidth = 700;
         var panel = new DockPanel { Margin = new Thickness(16) };
         Content = panel;

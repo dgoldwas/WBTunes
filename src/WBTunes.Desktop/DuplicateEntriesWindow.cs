@@ -37,7 +37,7 @@ internal sealed class DuplicateEntriesWindow : Window
     public DuplicateEntriesWindow(Window owner, IReadOnlyList<DuplicateEntry> duplicates)
     {
         SetResourceReference(StyleProperty, typeof(Window));
-        Owner = owner; Title = "Find Duplicate Entries"; Width = 1120; Height = 640; MinWidth = 720; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Owner = owner; Title = "Find Duplicate Entries"; Width = 1120; Height = 640; MinWidth = 720; MinHeight = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "DuplicateEntries");
         rows = duplicates.Select(duplicate => new Row(duplicate, UpdateSummary)).ToArray();
         var panel = new DockPanel { Margin = new Thickness(16) }; Content = panel;
 
