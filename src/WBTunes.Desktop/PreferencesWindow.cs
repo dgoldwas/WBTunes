@@ -117,7 +117,7 @@ internal sealed class PreferencesWindow : Window
     UIElement AppearanceTab()
     {
         var page = Page();
-        var grid = new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) }); grid.ColumnDefinitions.Add(new ColumnDefinition());
+        var grid = new Grid { Margin = new Thickness(0, 1, 0, 0) }; grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) }); grid.ColumnDefinitions.Add(new ColumnDefinition());
         for (var i = 0; i < 3; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         void Row(int row, string label, UIElement content)
         {
@@ -180,13 +180,13 @@ internal sealed class PreferencesWindow : Window
         var button = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(16, 0, 16, 0), Height = 32, Margin = new Thickness(12, 0, 0, 0), Child = new TextBlock { Text = "Play", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center } };
         button.SetResourceReference(Border.BackgroundProperty, "AccentFill"); ((TextBlock)button.Child).SetResourceReference(TextBlock.ForegroundProperty, "AccentText");
         DockPanel.SetDock(button, Dock.Right); player.Children.Add(button);
-        var capsule = new Border { Height = 40, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };
+        var capsule = new Border { Height = 40, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
         capsule.SetResourceReference(Border.BackgroundProperty, "GlassFill"); capsule.SetResourceReference(Border.BorderBrushProperty, "GlassBorder");
         var capsuleGrid = new Grid();
         var nowLine = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         nowLine.Inlines.Add(new System.Windows.Documents.Run("The Raiders March") { FontWeight = FontWeights.SemiBold });
         var by = new System.Windows.Documents.Run(" · Williams, John"); by.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextSecondary"); nowLine.Inlines.Add(by);
-        var progress = new Border { Height = 2, Width = 110, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(9, 0, 0, 0) }; progress.SetResourceReference(Border.BackgroundProperty, "AccentInk");
+        var progress = new Border { Height = 2, Width = 110, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(11, 0, 0, 0) }; progress.SetResourceReference(Border.BackgroundProperty, "AccentInk");
         capsuleGrid.Children.Add(nowLine); capsuleGrid.Children.Add(progress); capsule.Child = capsuleGrid; player.Children.Add(capsule);
         stack.Children.Add(player);
         var lower = new Grid(); lower.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) }); lower.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) }); lower.ColumnDefinitions.Add(new ColumnDefinition());
@@ -219,11 +219,13 @@ internal sealed class PreferencesWindow : Window
 
     /// <summary>A side tab with its icon. Every page scrolls on its own, so the tabs and the footer stay put at any window size.</summary>
     static TabItem Tab(string title, string glyph, UIElement content) => new() { Header = title, Tag = glyph, Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
-    static StackPanel Page() => new() { Margin = new Thickness(2, 6, 2, 6), VerticalAlignment = VerticalAlignment.Top };
+    static StackPanel Page() => new() { Margin = new Thickness(2, 0, 2, 6), VerticalAlignment = VerticalAlignment.Top };
+    /// <summary>A page that opens with a heading, on the same line as the first tab's label.</summary>
+    static StackPanel Page(string heading) { var page = Page(); var label = Label(heading); label.Margin = new Thickness(0, 9, 0, 5); page.Children.Add(label); return page; }
     static TextBlock Label(string text) => new() { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 5) };
     UIElement GeneralTab()
     {
-        var page = Page(); page.Children.Add(Label("Library")); page.Children.Add(new TextBlock { Text = "Name shown at the top of the sidebar for your music library.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        var page = Page("Library"); page.Children.Add(new TextBlock { Text = "Name shown at the top of the sidebar for your music library.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         page.Children.Add(libraryName); page.Children.Add(Label("Browsing")); page.Children.Add(useAlbumArtists); page.Children.Add(new TextBlock { Text = "Choose visible columns and filter fields from the main library view.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
         page.Children.Add(Label("Scroll speed")); page.Children.Add(new TextBlock { Text = "How far the song list moves for each click of the mouse wheel.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         var scrollRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) }; scrollRow.Children.Add(scrollRows); scrollRow.Children.Add(scrollRowsLabel); page.Children.Add(scrollRow);
@@ -231,18 +233,18 @@ internal sealed class PreferencesWindow : Window
     }
     UIElement PlaybackTab()
     {
-        var page = Page(); page.Children.Add(Label("Audio output")); page.Children.Add(new TextBlock { Text = "Play music through this Windows audio device.", Tag = MutedText }); page.Children.Add(outputDevice);
+        var page = Page("Audio output"); page.Children.Add(new TextBlock { Text = "Play music through this Windows audio device.", Tag = MutedText }); page.Children.Add(outputDevice);
         page.Children.Add(Label("Volume")); page.Children.Add(volume); return page;
     }
     UIElement FilesTab()
     {
-        var page = Page(); page.Children.Add(Label("Managed music folder")); page.Children.Add(new TextBlock { Text = "WBTunes can copy imported or converted tracks into organized folders while keeping source files safe.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        var page = Page("Managed music folder"); page.Children.Add(new TextBlock { Text = "WBTunes can copy imported or converted tracks into organized folders while keeping source files safe.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         var media = FolderRow(mediaRoot, "Choose managed folder…"); page.Children.Add(media); manageImports.Margin = new Thickness(0, 10, 0, 0); page.Children.Add(manageImports);
         page.Children.Add(new TextBlock { Text = "Converted audio is placed in the managed music folder.", Tag = MutedText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }); return page;
     }
     UIElement SharingTab()
     {
-        var page = Page(); page.Children.Add(Label("Share links"));
+        var page = Page("Share links");
         page.Children.Add(new TextBlock { Text = "Share (in the Sharing menu, or on the right-click menu of songs and albums) zips the audio and copies a link anyone can download it from. The link works while this computer is on and WBTunes is open.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         page.Children.Add(Label("Tailscale Funnel"));
         page.Children.Add(new TextBlock { Tag = MutedText, TextWrapping = TextWrapping.Wrap, Text =
@@ -293,7 +295,7 @@ internal sealed class PreferencesWindow : Window
     }
     UIElement AdvancedTab()
     {
-        var page = Page(); page.Children.Add(Label("Library data")); page.Children.Add(new TextBlock { Text = $"Catalog, preferences, and backups are stored in:\n{dataDirectory}", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
+        var page = Page("Library data"); page.Children.Add(new TextBlock { Text = $"Catalog, preferences, and backups are stored in:\n{dataDirectory}", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         page.Children.Add(Label("RadioStudio-compatible library XML")); page.Children.Add(new TextBlock { Text = $"WBTunes updates this file while it runs:\n{System.IO.Path.Combine(dataDirectory, "WBTunes Library.xml")}\nIn RadioStudio, select this file in Settings → iTunes XML library, then refresh the library.", Tag = MutedText, TextWrapping = TextWrapping.Wrap });
         var backup = new Button { Content = "Back up library database now", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(10, 6, 10, 6) };
         backup.Click += (_, _) => { try { var store = new WBTunes.Core.LibraryStore(System.IO.Path.Combine(dataDirectory, "library.db")); var path = System.IO.Path.Combine(dataDirectory, $"library-backup-{DateTime.Now:yyyyMMdd-HHmmss}.db"); store.Backup(path); MessageBox.Show(this, $"Backup created:\n{path}", "Preferences"); } catch (Exception ex) { MessageBox.Show(this, ex.Message, "Backup failed"); } };

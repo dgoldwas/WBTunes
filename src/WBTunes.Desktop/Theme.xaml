@@ -121,7 +121,7 @@
    <Border x:Name="Chrome" Background="Transparent" CornerRadius="7" Padding="10,0"><DockPanel>
     <TextBlock x:Name="Icon" Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="14" FontWeight="Normal" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}"/>
     <ContentPresenter x:Name="Label" ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/></DockPanel></Border>
-   <Border x:Name="ActiveMarker" Width="3" Height="14" CornerRadius="1.5" Background="{DynamicResource AccentFill}" HorizontalAlignment="Left" Visibility="Collapsed"/></Grid>
+   <Border x:Name="ActiveMarker" Width="3" Height="14" CornerRadius="1.5" Background="{DynamicResource SelectionMark}" HorizontalAlignment="Left" Visibility="Collapsed"/></Grid>
    <ControlTemplate.Triggers><Trigger Property="Tag" Value="{x:Null}"><Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/></Trigger>
     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectedBackground}"/><Setter TargetName="ActiveMarker" Property="Visibility" Value="Visible"/><Setter TargetName="Label" Property="TextElement.FontWeight" Value="SemiBold"/></Trigger>

@@ -55,6 +55,12 @@ internal static class SideTabChecks
                 var page = (ScrollViewer)tabs.SelectedContent;
                 if (page.ExtentWidth > page.ViewportWidth + .5) throw new Exception($"{item.Header} is cut off at the smallest window size");
                 if (page.FontWeight != FontWeights.Normal) throw new Exception("The selected tab's bold text spreads to its page");
+                var heading = Program.Descendants(page).OfType<TextBlock>().First();
+                var firstLabel = Program.Descendants(items[0]).OfType<TextBlock>().Single(text => text.Text == Sections[0]);
+                var offset = Middle(heading, preferences) - Middle(firstLabel, preferences);
+                if (Math.Abs(offset) > .75) throw new Exception($"{item.Header} starts {offset:0.##} px away from the line of the first tab");
+                var marker = Program.Descendants(item).OfType<Border>().Single(border => border.Name == "ActiveMarker");
+                if (!marker.IsVisible || marker.Background != Application.Current.FindResource("SelectionMark")) throw new Exception("The selected tab's bar doesn't match the main sidebar's");
                 page.ScrollToEnd(); preferences.UpdateLayout();
                 if (page.ExtentHeight > page.ViewportHeight && page.VerticalOffset <= 0) throw new Exception($"{item.Header} doesn't scroll");
                 if (items.Where((other, i) => other.TranslatePoint(new Point(), preferences) != places[i]).Any() || buttons[1].TranslatePoint(new Point(), preferences) != footer)
@@ -67,6 +73,8 @@ internal static class SideTabChecks
         Console.WriteLine("PASS Preferences has its six sections in side tabs that stay put and read as tabs");
         CheckKeyboard(type, window, settings);
     }
+
+    static double Middle(FrameworkElement element, Window window) => element.TranslatePoint(new Point(0, element.ActualHeight / 2), window).Y;
 
     /// <summary>Types into the open dialog through WPF's own input pipeline, so it doesn't matter which program is in front.</summary>
     static void CheckKeyboard(Type type, MainWindow window, MainWindow.Settings settings)
