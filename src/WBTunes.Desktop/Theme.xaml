@@ -112,6 +112,29 @@
    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SegmentSelected}"/><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Divider}"/><Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentInk}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
  </Style>
 
+ <!-- Tabs down the left side, for preferences windows: Style="{StaticResource SideTabControl}" on the TabControl is all it takes.
+      Each TabItem's Header is its label and its Tag an icon glyph (leave Tag out for no icon). Rows look like the main window's sidebar.
+      The pages scroll themselves, so the tabs stay put. A page inherits from its TabItem, so the selected look is set on the row's own parts. -->
+ <Style x:Key="SideTab" TargetType="TabItem">
+  <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/><Setter Property="Margin" Value="0,1"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem"><Grid Height="32" Cursor="Hand">
+   <Border x:Name="Chrome" Background="Transparent" CornerRadius="7" Padding="10,0"><DockPanel>
+    <TextBlock x:Name="Icon" Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="14" FontWeight="Normal" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}"/>
+    <ContentPresenter x:Name="Label" ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/></DockPanel></Border>
+   <Border x:Name="ActiveMarker" Width="3" Height="14" CornerRadius="1.5" Background="{DynamicResource AccentFill}" HorizontalAlignment="Left" Visibility="Collapsed"/></Grid>
+   <ControlTemplate.Triggers><Trigger Property="Tag" Value="{x:Null}"><Setter TargetName="Icon" Property="Visibility" Value="Collapsed"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectedBackground}"/><Setter TargetName="ActiveMarker" Property="Visibility" Value="Visible"/><Setter TargetName="Label" Property="TextElement.FontWeight" Value="SemiBold"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="SideTabControl" TargetType="TabControl">
+  <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/><Setter Property="BorderThickness" Value="0"/>
+  <Setter Property="TabStripPlacement" Value="Left"/><Setter Property="ItemContainerStyle" Value="{StaticResource SideTab}"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabControl"><Grid KeyboardNavigation.TabNavigation="Local"><Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <StackPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+   <Border Grid.Column="2" Background="{TemplateBinding Background}" KeyboardNavigation.TabIndex="2" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.DirectionalNavigation="Contained"><ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/></Border></Grid></ControlTemplate></Setter.Value></Setter>
+ </Style>
+
  <Style TargetType="GroupBox"><Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GroupBox"><DockPanel><ContentPresenter DockPanel.Dock="Top" ContentSource="Header" Margin="8,0,8,4" TextElement.FontSize="11" TextElement.FontWeight="SemiBold" TextElement.Foreground="{DynamicResource TextMuted}"/><ContentPresenter/></DockPanel></ControlTemplate></Setter.Value></Setter>
  </Style>

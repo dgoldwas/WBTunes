@@ -31,7 +31,7 @@ internal sealed class PreferencesWindow : Window
     public PreferencesWindow(Window owner, MainWindow.Settings settings, IReadOnlyList<AudioOutputDevice> outputs, string dataDirectory, Func<DlnaStatus?> dlnaStatus)
     {
         Owner = owner; this.settings = settings; this.dataDirectory = dataDirectory; this.dlnaStatus = dlnaStatus;
-        Title = "Preferences"; Width = 680; Height = 600; MinWidth = 640; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Title = "Preferences"; Width = 840; Height = 600; MinWidth = 760; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ResizeMode = ResizeMode.CanResize;
         libraryName.Text = string.IsNullOrWhiteSpace(settings.LibraryName) ? MainWindow.Settings.DefaultLibraryName : settings.LibraryName;
         useAlbumArtists.IsChecked = settings.UseAlbumArtists;
@@ -72,10 +72,10 @@ internal sealed class PreferencesWindow : Window
 
         var heading = new TextBlock { Text = "Preferences", FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) };
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
-        var tabs = new TabControl();
-        tabs.Items.Add(Tab("General", GeneralTab()));
-        tabs.Items.Add(Tab("Appearance", new ScrollViewer { Content = AppearanceTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
-        tabs.Items.Add(Tab("Playback", PlaybackTab())); tabs.Items.Add(Tab("Files", FilesTab())); tabs.Items.Add(Tab("Sharing", new ScrollViewer { Content = SharingTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto })); tabs.Items.Add(Tab("Advanced", new ScrollViewer { Content = AdvancedTab(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
+        var tabs = new TabControl { Style = (Style)FindResource("SideTabControl") };
+        tabs.Items.Add(Tab("General", "\uE713", GeneralTab()));
+        tabs.Items.Add(Tab("Appearance", "\uE790", AppearanceTab()));
+        tabs.Items.Add(Tab("Playback", "\uE767", PlaybackTab())); tabs.Items.Add(Tab("Files", "\uE8B7", FilesTab())); tabs.Items.Add(Tab("Sharing", "\uE72D", SharingTab())); tabs.Items.Add(Tab("Advanced", "\uE90F", AdvancedTab()));
         root.Children.Add(tabs); Content = root;
         // Hints follow the theme, including while the Appearance page previews another one.
         foreach (var hint in Hints(root)) { hint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted"); hint.TextWrapping = TextWrapping.Wrap; }
@@ -217,7 +217,8 @@ internal sealed class PreferencesWindow : Window
         return frame;
     }
 
-    static TabItem Tab(string title, UIElement content) => new() { Header = title, Content = content };
+    /// <summary>A side tab with its icon. Every page scrolls on its own, so the tabs and the footer stay put at any window size.</summary>
+    static TabItem Tab(string title, string glyph, UIElement content) => new() { Header = title, Tag = glyph, Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
     static StackPanel Page() => new() { Margin = new Thickness(2, 6, 2, 6), VerticalAlignment = VerticalAlignment.Top };
     static TextBlock Label(string text) => new() { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 5) };
     UIElement GeneralTab()

@@ -76,6 +76,7 @@ internal static class Program
                 Console.WriteLine("PASS Missing artwork requires a separate preview for each album");
                 AlbumCleanupChecks.Run(window);
                 DuplicateEntriesChecks.Run(window);
+                SideTabChecks.Run(window);
                 await CheckCoverSearch();
                 CheckAlbumIdentities();
                 await CheckSpectrum();

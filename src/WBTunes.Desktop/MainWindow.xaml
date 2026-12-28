@@ -210,7 +210,7 @@
    <Button x:Name="PauseButton" Style="{StaticResource PrimaryTransportButton}" Content="&#xE768;" Click="Pause_Click" ToolTip="Play or pause (right-click to stop)" AutomationProperties.Name="Play or pause"><Button.ContextMenu><ContextMenu><MenuItem Header="Stop" Click="Stop_Click"/></ContextMenu></Button.ContextMenu></Button>
    <Button Style="{StaticResource TransportButton}" Content="&#xE893;" Click="NextTrack_Click" ToolTip="Next track" AutomationProperties.Name="Next track"/>
   </StackPanel>
-  <Border x:Name="Capsule" Grid.Column="1" Height="48" Margin="10,0" CornerRadius="10" Background="{DynamicResource GlassFill}" BorderBrush="{DynamicResource GlassBorder}" BorderThickness="1" VerticalAlignment="Center">
+  <Border x:Name="Capsule" Grid.Column="1" Height="48" Margin="10,0" CornerRadius="12" Background="{DynamicResource GlassFill}" BorderBrush="{DynamicResource GlassBorder}" BorderThickness="1" VerticalAlignment="Center">
    <Grid>
     <Grid Margin="5,0,5,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Button x:Name="NowArtworkButton" Width="36" Height="36" Padding="0" MinHeight="0" Margin="0" VerticalAlignment="Center" IsEnabled="False" Click="NowPlaying_Click" ToolTip="Open Now Playing (F11)" AutomationProperties.Name="Open Now Playing" ToolTipService.ShowOnDisabled="False">
@@ -224,7 +224,7 @@
      <CheckBox x:Name="Repeat" Grid.Column="5" Style="{StaticResource TransportToggle}" Content="&#xE8ED;" ToolTip="Repeat current track" AutomationProperties.Name="Repeat current track"/>
      <Button x:Name="NowPlayingButton" Grid.Column="6" Style="{StaticResource IconButton}" Width="28" Height="28" Margin="1,0,0,0" FontSize="12" Content="&#xE740;" IsEnabled="False" Click="NowPlaying_Click" ToolTip="Open Now Playing (F11)" AutomationProperties.Name="Open Now Playing"/>
     </Grid>
-    <Slider x:Name="SeekBar" Style="{StaticResource CapsuleSeekSlider}" VerticalAlignment="Bottom" Margin="9,0,9,0" Minimum="0" Maximum="1" IsMoveToPointEnabled="False" PreviewMouseLeftButtonDown="Seek_Pressed" PreviewMouseLeftButtonUp="Seek_Released" ValueChanged="Seek_ValueChanged" KeyUp="Seek_KeyUp" ToolTip="Seek within the current track" AutomationProperties.Name="Playback position"/>
+    <Slider x:Name="SeekBar" Style="{StaticResource CapsuleSeekSlider}" VerticalAlignment="Bottom" Margin="11,0,11,0" Minimum="0" Maximum="1" IsMoveToPointEnabled="False" PreviewMouseLeftButtonDown="Seek_Pressed" PreviewMouseLeftButtonUp="Seek_Released" ValueChanged="Seek_ValueChanged" KeyUp="Seek_KeyUp" ToolTip="Seek within the current track" AutomationProperties.Name="Playback position"/>
    </Grid>
   </Border>
   <StackPanel x:Name="VolumeArea" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"><Button x:Name="MuteButton" Style="{StaticResource IconButton}" Width="30" Height="30" Content="&#xE767;" ToolTip="Mute" AutomationProperties.Name="Mute" Click="Mute_Click"/><Slider x:Name="VolumeBar" Style="{StaticResource QuietSlider}" Foreground="{DynamicResource StrongFill}" Width="84" Margin="4,0,0,0" VerticalAlignment="Center" IsMoveToPointEnabled="True" Minimum="0" Maximum="1" Value="0.65" ValueChanged="Volume_Changed" ToolTip="Volume" AutomationProperties.Name="Volume"/></StackPanel>
@@ -308,7 +308,7 @@
   </DockPanel></Border>
   <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Grid.RowSpan="2" Style="{StaticResource SidebarResizeGrip}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" DragCompleted="SidebarSplitter_DragCompleted"/>
   <!-- Content: one solid, opaque card so lists scroll fast and text stays crisp. -->
-  <Border x:Name="ContentCard" Grid.Row="1" Grid.Column="2" Margin="0,0,8,8" CornerRadius="10" Background="{DynamicResource SurfaceBackground}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" RenderOptions.ClearTypeHint="Enabled">
+  <Border x:Name="ContentCard" Grid.Row="1" Grid.Column="2" Margin="0,0,8,8" CornerRadius="12" Background="{DynamicResource SurfaceBackground}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" RenderOptions.ClearTypeHint="Enabled">
    <Grid x:Name="MainContentGrid"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition x:Name="BrowserRow" Height="180"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <!-- Header: the view's name and what it holds, the filters in force, then actions. -->
     <Grid Grid.Row="0" MinHeight="56" Margin="20,0,14,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
