@@ -322,7 +322,7 @@ internal static class BrowserMenuChecks
         finally
         {
             Quiet(); (var current, var queue, var index) = queueState; Set(window, "current", current); Set(window, "queue", queue); Set(window, "queueIndex", index);
-            Outside.Start = realStart; Clipboard.StandIn = null; searchField.SelectedItem = searchedField; await Search("");
+            Outside.Start = realStart; Clipboard.StandIn = new DataObject(); searchField.SelectedItem = searchedField; await Search("");
             store.DeletePlaylist(regular); store.DeletePlaylist(smart); store.DeletePlaylist(target); store.RemoveTracks(added.Where(id => store.GetTrack(id) != null).ToArray());
             settings.VisibleFacetFields = fields; _ = Call("RebuildFacets"); _ = Call("SetColumnBrowserVisible", shownBrowser);
             await Call("ReloadPlaylistsAsync"); await Library(); _ = Call("SetLibraryView", visual, false); await Refresh();

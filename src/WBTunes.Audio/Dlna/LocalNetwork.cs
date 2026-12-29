@@ -13,6 +13,10 @@ public sealed record LocalSubnet(IPAddress Address, IPAddress Mask, int Interfac
 /// <summary>Which addresses count as this computer's local network. DLNA has no sign-in, so the media server answers only these.</summary>
 public static class LocalNetwork
 {
+    /// <summary>Where Home Sharing and the media server listen: the whole network. The checks set this computer only, because Windows
+    /// Firewall asks the person at the screen about each new program that others could reach.</summary>
+    public static IPAddress ListenOn { get; set; } = IPAddress.Any;
+
     /// <summary>The private IPv4 addresses of the network adapters that are up and can multicast. Loopback, tunnels such as Tailscale,
     /// and public or carrier-grade addresses are left out.</summary>
     public static IReadOnlyList<LocalSubnet> PrivateSubnets()

@@ -70,7 +70,7 @@ public sealed class HomeShareServer : IDisposable
         }
         secret = identity.Secret;
         certificate = new X509Certificate2(Convert.FromBase64String(identity.Certificate), (string?)null, X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable);
-        listener = new TcpListener(IPAddress.Any, identity.Port); listener.Start();
+        listener = new TcpListener(Dlna.LocalNetwork.ListenOn, identity.Port); listener.Start();
         if (persistent && identity.Port == 0) HomeShareStorage.Write(store, "home-share-identity-v1", identity with { Port = Port });
         _ = AcceptAsync();
     }

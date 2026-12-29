@@ -219,13 +219,15 @@ Found a bug, or missing something? **Help → Report a problem…** opens a new 
 ```powershell
 dotnet build WBTunes.sln -c Release
 dotnet run --project tests/WBTunes.Checks -c Release
-dotnet run --project tests/WBTunes.IntegrationChecks -c Release -- --playback
-dotnet run --project src/WBTunes.Audio/Checks/WBTunes.Audio.Checks.csproj -c Release -- --playback
+dotnet run --project tests/WBTunes.IntegrationChecks -c Release
+dotnet run --project src/WBTunes.Audio/Checks/WBTunes.Audio.Checks.csproj -c Release
 dotnet run --project tests/PlacementFiles -c Release
 ./build.ps1 -Zip
 ```
 
-`tests/WBTunes.DesktopChecks` covers the desktop UI, and `tests/check-version.checks.ps1` the version rule the build scripts apply. The ZIP builder writes forward-slash entry paths and verifies them. Test fixtures use temporary audio and database files; the large-library check reads the existing XML into a disposable database. The first launch after an upgrade that adds indexes builds them, which can take time and enlarge the database on large libraries; later edits keep them current.
+The integration and audio checks also take `-- --playback --use-sound-device`: that opens the real sound device at volume 0, so they refuse `--playback` alone.
+
+`tests/WBTunes.DesktopChecks` covers the desktop UI. However it is started, it moves to a hidden Windows desktop, stops if Windows says it isn't there, and uses a stand-in clipboard. No check listens outside this computer. `tests/check-version.checks.ps1` covers the version rule the build scripts apply. The ZIP builder writes forward-slash entry paths and verifies them. Test fixtures use temporary audio and database files; the large-library check reads the existing XML into a disposable database. The first launch after an upgrade that adds indexes builds them, which can take time and enlarge the database on large libraries; later edits keep them current.
 
 For local diagnostics, run `dotnet run --project src/WBTunes.Cli -- benchmark-search DATABASE SEARCH_TERM` against a disposable database copy. It reports summary, track-page, and facet timings on the first and second runs without flushing the OS disk cache. SQLite connections that modify the WBTunes database must register its `WBTUNES_NOCASE` collation.
 

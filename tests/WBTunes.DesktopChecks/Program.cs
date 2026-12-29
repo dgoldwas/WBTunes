@@ -25,6 +25,9 @@ internal static class Program
         // App.DataDirectory defaults to the user's real Music/WBTunes library. Never run checks there:
         // without an explicit --data, relaunch against a disposable library and remove it afterwards.
         if (Array.IndexOf(Environment.GetCommandLineArgs(), "--data") < 0) return RunIsolated();
+        if (WBTunes.DesktopChecks.HiddenDesktop.Rerun() is { } code) return code; // every window opens on a desktop nobody sees
+        WBTunes.Desktop.Clipboard.StandIn = new DataObject(); // all desktops share the real one
+        WBTunes.Audio.Dlna.LocalNetwork.ListenOn = System.Net.IPAddress.Loopback; // no firewall question on the screen
         var realLibrary = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "WBTunes");
         if (!IsRealLibrary(realLibrary, realLibrary) || !IsRealLibrary(realLibrary.ToUpperInvariant() + @"\Media\..\", realLibrary) || !IsRealLibrary(System.IO.Path.Combine(realLibrary, "Copy"), realLibrary) || IsRealLibrary(realLibrary + "Test", realLibrary))
             throw new Exception("The guard for the real library doesn't recognize it");

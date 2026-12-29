@@ -2,6 +2,11 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using WBTunes.Audio;
 
+if (args.Contains("--playback") && !args.Contains("--use-sound-device"))
+{
+    Console.Error.WriteLine("Nothing was checked: --playback opens this computer's real sound device, though at volume 0. Add --use-sound-device if the person at this computer agrees.");
+    Environment.ExitCode = 3; return;
+}
 var root = Path.Combine(Path.GetTempPath(), "WBTunes-audio-checks-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 var checks = 0;

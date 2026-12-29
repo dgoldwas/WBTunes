@@ -100,7 +100,7 @@ public sealed class DlnaServer : IDisposable
         subnets = LocalNetwork.PrivateSubnets();
         foreach (var port in options.Port == 0 ? new[] { 0 } : new[] { options.Port, 0 })
         {
-            var candidate = new TcpListener(IPAddress.Any, port);
+            var candidate = new TcpListener(LocalNetwork.ListenOn, port);
             try { candidate.Start(); }
             catch (SocketException ex) { Log($"HTTP: port {port} can't be used: {ex.Message}"); continue; }
             listener = candidate; Port = ((IPEndPoint)candidate.LocalEndpoint).Port;
@@ -112,7 +112,7 @@ public sealed class DlnaServer : IDisposable
         _ = AcceptAsync(listener, stopping.Token);
         // Grouping a large library takes a moment; doing it now means the first device to browse doesn't wait for it.
         _ = Task.Run(() => { try { catalog.Refresh(); } catch (Exception ex) { Log("Reading the library failed: " + ex.Message); } });
-        if (options.Discovery)
+        if (options.Discovery && LocalNetwork.ListenOn.Equals(IPAddress.Any))
         {
             StartDiscovery();
             NetworkChange.NetworkAddressChanged += AddressesChanged;

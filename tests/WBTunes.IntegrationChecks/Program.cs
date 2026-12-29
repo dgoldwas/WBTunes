@@ -5,6 +5,12 @@ using Microsoft.Data.Sqlite;
 using WBTunes.Audio;
 using WBTunes.Core;
 
+if (args.Contains("--playback") && !args.Contains("--use-sound-device"))
+{
+    Console.Error.WriteLine("Nothing was checked: --playback opens this computer's real sound device, though at volume 0. Add --use-sound-device if the person at this computer agrees.");
+    Environment.ExitCode = 3; return;
+}
+WBTunes.Audio.Dlna.LocalNetwork.ListenOn = System.Net.IPAddress.Loopback; // no firewall question on the screen
 var root = Path.Combine(Path.GetTempPath(), "WBTunes-integration-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 var count = 0;

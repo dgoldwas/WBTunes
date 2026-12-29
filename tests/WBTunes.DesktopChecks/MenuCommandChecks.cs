@@ -326,7 +326,7 @@ internal static class MenuCommandChecks
         finally
         {
             (var current, var queue, var index) = queueState; Set(window, "current", current); Set(window, "queue", queue); Set(window, "queueIndex", index);
-            Outside.Start = realStart; Outside.ChooseFolder = realChoose; Clipboard.StandIn = null; Set(window, "trackClipboard", null); settings.MediaRoot = mediaRoot;
+            Outside.Start = realStart; Outside.ChooseFolder = realChoose; Clipboard.StandIn = new DataObject(); Set(window, "trackClipboard", null); settings.MediaRoot = mediaRoot;
             store.DeletePlaylist(copies); store.DeletePlaylist(cuts); store.DeletePlaylist(regular); store.DeletePlaylist(smart); store.DeletePlaylist(folder);
             store.RemoveTracks(added); await Call("ReloadPlaylistsAsync"); await Library();
             _ = Call("SetLibraryView", visual, false); await Refresh();
