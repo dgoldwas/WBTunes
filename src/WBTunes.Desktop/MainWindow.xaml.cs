@@ -162,6 +162,7 @@ public partial class MainWindow : Window
         NoticeBox.Visibility = Visibility.Collapsed;
     }
     void DismissNotice_Click(object sender, RoutedEventArgs e) { noticeTimer.Stop(); NoticeBox.Visibility = Visibility.Collapsed; }
+    void DismissSettingsWarning_Click(object sender, RoutedEventArgs e) => SettingsWarningBox.Visibility = Visibility.Collapsed;
     /// <summary>Short news that needs no answer, such as "Added 4 tracks to Bond": a toast that goes away by itself.
     /// While a job runs its own toast shows progress, so these wait; "Ready" just clears the toast.</summary>
     sealed class StatusLine(MainWindow owner)
@@ -274,7 +275,7 @@ public partial class MainWindow : Window
     }
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        settings.WarnIfUnreadable(text => ShowNotice(text, warning: true, sticky: true));
+        settings.WarnIfUnreadable(text => { SettingsWarning.Text = text; SettingsWarningBox.Visibility = Visibility.Visible; });
         sharingSession.RememberedChanged += SharingPeersChanged;
         shareTimer.Tick += async (_, _) => await CheckSharedLibrariesAsync();
         try

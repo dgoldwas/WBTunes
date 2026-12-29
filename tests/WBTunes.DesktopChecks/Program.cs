@@ -35,6 +35,7 @@ internal static class Program
         var application = new Application();
         // Load the same app-wide styles the real App merges, so checks exercise them.
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/WBTunes;component/Theme.xaml") });
+        if (Environment.GetCommandLineArgs().Contains(LockedSettingsChecks.Argument)) return LockedSettingsChecks.Run(application);
         CheckDlnaImages();
         foreach (var (w, h, expectedW, expectedH) in new[] { (1600, 900, 800, 450), (900, 1600, 450, 800), (32, 32, 32, 32) })
         {
@@ -1711,13 +1712,20 @@ internal static class Program
         (System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder)) + @"\").StartsWith(System.IO.Path.GetFullPath(realLibrary) + @"\", StringComparison.OrdinalIgnoreCase);
     private static int RunIsolated()
     {
+        var arguments = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        var result = RunIsolated(arguments);
+        // A main window that couldn't read its settings needs a process of its own.
+        return result != 0 || arguments.Length > 0 ? result : RunIsolated([LockedSettingsChecks.Argument]);
+    }
+    private static int RunIsolated(string[] arguments)
+    {
         var dataDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes.DesktopChecks-" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(dataDirectory);
         try
         {
             var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
             start.ArgumentList.Add("--data"); start.ArgumentList.Add(dataDirectory);
-            foreach (var argument in Environment.GetCommandLineArgs().Skip(1)) start.ArgumentList.Add(argument);
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
             using var child = System.Diagnostics.Process.Start(start)!;
             child.WaitForExit();
             return child.ExitCode;

@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.29.1 — 2026-12-29
+
+- **WBTunes no longer forgets window places or settings when another program briefly holds its settings file.** Antivirus or backup software can do that for a moment. WBTunes now waits up to two seconds for the file when it opens.
+- **If the settings file still can't be read, WBTunes says so and leaves it alone.** It opens with the standard settings and shows one warning. Changes to settings, play positions and views aren't saved until you restart WBTunes, so your own settings are still there next time.
+
 ## 2026.12.28.5 — 2026-12-28
 
 - **Everything about updates is in one window.** A failed check, a running or failed download and the question to install now look like the "Update available" window. They used to be separate boxes and notices, or nothing at all.

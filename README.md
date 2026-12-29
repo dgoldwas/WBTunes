@@ -221,6 +221,7 @@ dotnet build WBTunes.sln -c Release
 dotnet run --project tests/WBTunes.Checks -c Release
 dotnet run --project tests/WBTunes.IntegrationChecks -c Release -- --playback
 dotnet run --project src/WBTunes.Audio/Checks/WBTunes.Audio.Checks.csproj -c Release -- --playback
+dotnet run --project tests/PlacementFiles -c Release
 ./build.ps1 -Zip
 ```
 
