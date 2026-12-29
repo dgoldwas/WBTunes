@@ -82,6 +82,36 @@ try
             Check((await http.GetAsync(again)).StatusCode == System.Net.HttpStatusCode.NotFound && server.Shares().Count == 0, "Deleting a shared zip ends its link");
         }
         using (var reopened = new ShareServer(shared)) Check(reopened.Shares().Count == 0 && File.Exists(Path.Combine(shared, "shares.json")), "Shares are kept in the shared files folder");
+        // Another program, such as a backup or a virus scanner, holds the list of shares while WBTunes opens it.
+        {
+            var held = Path.Combine(root, "Held"); Directory.CreateDirectory(held);
+            var listPath = Path.Combine(held, "shares.json"); var firstZip = Path.Combine(held, "First.zip"); var secondZip = Path.Combine(held, "Second.zip");
+            File.Copy(zipPath, firstZip); File.Copy(zipPath, secondZip);
+            string firstLink; using (var before = new ShareServer(held)) { firstLink = before.Add(firstZip, "pc.tail.ts.net"); before.SetPassword(before.Shares().Single().Token, "open sesame"); }
+            var list = File.ReadAllBytes(listPath);
+            var refused = ""; ShareServer? opened = null;
+            using (new FileStream(listPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                try { opened = new ShareServer(held); }
+                catch (IOException ex) { refused = ex.Message; }
+            }
+            using (opened) opened?.Add(secondZip, "pc.tail.ts.net");
+            Check(File.ReadAllBytes(listPath).SequenceEqual(list), "A list of shares that couldn't be read is never replaced");
+            Check(refused.Contains(listPath) && refused.Contains("nother program"), "A list of shares that couldn't be read says so");
+            var brief = new FileStream(listPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            var letGo = Task.Run(() => { Thread.Sleep(150); brief.Dispose(); });
+            using (var after = new ShareServer(held))
+            {
+                await letGo;
+                brief = new FileStream(listPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                letGo = Task.Run(() => { Thread.Sleep(150); brief.Dispose(); });
+                after.Add(secondZip, "pc.tail.ts.net"); await letGo;
+                var kept = after.Shares().Single(share => share.Name == "First.zip");
+                Check(after.Shares().Count == 2 && kept.Link == firstLink && after.Password(kept.Token) == "open sesame", "A list of shares held for a moment is read and saved, with every link and password");
+            }
+            File.WriteAllText(listPath, "{");
+            using (var damaged = new ShareServer(held)) Check(damaged.Shares().Count == 0 && damaged.Add(firstZip, "pc.tail.ts.net").Length > 0, "A damaged list of shares starts over");
+        }
         Check(ShareServer.ParseRange("bytes=0-", 100) == (0, 99) && ShareServer.ParseRange("bytes=-10", 100) == (90, 99) && ShareServer.ParseRange("bytes=200-", 100) == (-1, -1) && ShareServer.ParseRange("bytes=0-1,5-6", 100) == null, "Share server reads byte ranges");
         const string funnelOn = """{"TCP":{"443":{"HTTPS":true}},"Web":{"pc.tail.ts.net:443":{"Handlers":{"/wbtunes":{"Proxy":"http://127.0.0.1:47824"}}}},"AllowFunnel":{"pc.tail.ts.net:443":true}}""";
         Check(TailscaleFunnel.IsConfigured(funnelOn, "pc.tail.ts.net", "http://127.0.0.1:47824") && !TailscaleFunnel.IsConfigured(funnelOn.Replace("\"AllowFunnel\":{\"pc.tail.ts.net:443\":true}", "\"AllowFunnel\":{}"), "pc.tail.ts.net", "http://127.0.0.1:47824")

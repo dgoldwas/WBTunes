@@ -15,19 +15,23 @@ public partial class MainWindow
 
     void ActiveShares_Click(object sender, RoutedEventArgs e)
     {
-        StartShareServer();
-        if (shareServer == null) { ShowNotice("Shared files can't be listed: the shared files folder couldn't be opened.", warning: true); return; }
+        var problem = StartShareServer();
+        if (shareServer == null) { ShowNotice(problem ?? "Shared files can't be listed: the shared files folder couldn't be opened.", warning: true); return; }
         if (sharesWindow is { IsLoaded: true }) { sharesWindow.Activate(); return; }
         sharesWindow = new SharesWindow(this, shareServer);
         sharesWindow.Closed += (_, _) => sharesWindow = null;
         sharesWindow.Show();
     }
 
-    /// <summary>Starts serving earlier shares' links; a problem is reported only when something is shared.</summary>
-    void StartShareServer()
+    /// <summary>Starts serving earlier shares' links. Returns why the list of shares couldn't be read, or null; any other problem is reported only when something is shared.</summary>
+    string? StartShareServer()
     {
-        try { Directory.CreateDirectory(SharedFilesFolder); shareServer ??= new ShareServer(SharedFilesFolder); shareServer.Start(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        try { Directory.CreateDirectory(SharedFilesFolder); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        try { shareServer ??= new ShareServer(SharedFilesFolder); }
+        catch (IOException ex) { return ex.Message; }
+        try { shareServer.Start(); } catch (InvalidOperationException) { }
+        return null;
     }
 
     async void Share_Click(object sender, RoutedEventArgs e)

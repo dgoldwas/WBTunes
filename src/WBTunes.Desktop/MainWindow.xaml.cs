@@ -286,7 +286,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowNotice($"Home Sharing could not start: {ex.Message}", warning: true); }
         shareTimer.Start();
         _ = CheckSharedLibrariesAsync();
-        StartShareServer();
+        if (StartShareServer() is { } shareProblem) ShowNotice(shareProblem, warning: true);
         ApplyDlnaSettings();
         StartUpdateChecks();
         var centeredText = new Style(typeof(TextBlock));

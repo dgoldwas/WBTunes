@@ -39,11 +39,16 @@ public sealed class ShareServer : IDisposable
     /// <summary>Raised, on a background thread, when a share is added, changed, removed or downloaded.</summary>
     public event Action? Changed;
 
+    /// <exception cref="IOException">The list of shares is there but can't be read. It is left alone: starting an empty one would replace every link and password.</exception>
     public ShareServer(string folder)
     {
         Folder = folder; registryPath = System.IO.Path.Combine(folder, "shares.json");
-        try { registry = JsonSerializer.Deserialize<Registry>(File.ReadAllText(registryPath)) ?? new(); }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { registry = new(); }
+        try { registry = JsonSerializer.Deserialize<Registry>(WaitOut(() => File.ReadAllText(registryPath))) ?? new(); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException) { registry = new(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"The list of shared files couldn't be read, perhaps because another program is using it: {registryPath}\nNothing in it was changed, but its links don't work for now. Choose Sharing → Active Shares to try again.", ex);
+        }
         if (registry.Secret.Length == 0) registry.Secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     }
     /// <summary>Where shared zips are kept; a zip is shared only while it is here.</summary>
@@ -117,7 +122,16 @@ public sealed class ShareServer : IDisposable
     {
         var temporary = registryPath + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(registry));
-        File.Move(temporary, registryPath, overwrite: true);
+        WaitOut(() => { File.Move(temporary, registryPath, overwrite: true); return true; });
+    }
+    /// <summary>Tries again for about a third of a second while another program, such as a backup or a virus scanner, holds the file.</summary>
+    static T WaitOut<T>(Func<T> action)
+    {
+        for (var wait = 25; ; wait *= 2)
+        {
+            try { return action(); }
+            catch (Exception ex) when (wait <= 200 && ex is (IOException or UnauthorizedAccessException) and not (FileNotFoundException or DirectoryNotFoundException)) { Thread.Sleep(wait); }
+        }
     }
 
     /// <summary>The share a request path asks for, or null. Funnel may pass the path with or without <see cref="MountPath"/> in front.</summary>

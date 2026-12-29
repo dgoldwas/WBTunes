@@ -124,6 +124,19 @@ internal static class Program
                 }
                 finally { System.IO.Directory.Delete(sharedFolder, recursive: true); }
                 Console.WriteLine("PASS Active Shares lists each share, offers its link, password and Stop sharing, and is readable in dark mode");
+                {
+                    // Another program holds the list of shares: WBTunes says so, keeps it, and reads it at the next try.
+                    var serverField = typeof(MainWindow).GetField("shareServer", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var startShares = typeof(MainWindow).GetMethod("StartShareServer", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    (serverField.GetValue(window) as IDisposable)?.Dispose(); serverField.SetValue(window, null);
+                    System.IO.Directory.CreateDirectory(MainWindow.SharedFilesFolder);
+                    var shareList = System.IO.Path.Combine(MainWindow.SharedFilesFolder, "shares.json"); System.IO.File.WriteAllText(shareList, "{\"Secret\":\"AAAA\",\"Shares\":[]}");
+                    string? problem;
+                    using (new System.IO.FileStream(shareList, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None)) problem = (string?)startShares.Invoke(window, null);
+                    if (problem?.Contains(shareList) != true || serverField.GetValue(window) != null) throw new Exception("A held list of shares was not reported, or an empty one took its place");
+                    if (startShares.Invoke(window, null) != null || serverField.GetValue(window) == null) throw new Exception("A list of shares was not read after the other program let go");
+                    Console.WriteLine("PASS A held list of shares is reported once and read at the next try");
+                }
                 var originalWindowWidth = window.Width;
                 var originalWindowHeight = window.Height;
                 window.Width = 860; window.Height = 700; window.UpdateLayout();
