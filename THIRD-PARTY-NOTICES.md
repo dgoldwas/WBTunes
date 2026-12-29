@@ -9,7 +9,7 @@ Microsoft .NET: https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
 Microsoft.Data.Sqlite: https://github.com/dotnet/efcore/blob/main/LICENSE.txt
 SQLitePCLRaw: https://github.com/ericsink/SQLitePCL.raw/blob/master/LICENSE.TXT
 
-This distribution includes FFmpeg and ffprobe from the BtbN LGPL shared Windows build, release `autobuild-2026-10-27-18-38`, FFmpeg revision `g86444dd368`. Its LGPL v3 license is included at `tools/FFmpeg-LICENSE.txt`; the exact build configuration and upstream source references are included at `tools/FFmpeg-BUILD.txt`. The build is dynamically linked to its accompanying DLLs in `tools/`. Upstream project: https://github.com/FFmpeg/FFmpeg. Build project: https://github.com/BtbN/FFmpeg-Builds. See https://ffmpeg.org/legal.html and the included license for terms.
+This distribution includes FFmpeg and ffprobe from the BtbN LGPL shared Windows build, release `autobuild-2026-10-27-18-38`, FFmpeg revision `g86444dd368`. Its LGPL v3 license is included at `tools/FFmpeg-LICENSE.txt`; the exact build configuration and upstream source references are included at `tools/FFmpeg-BUILD.txt`. The build is dynamically linked to its accompanying DLLs in `tools/`. Upstream project: https://github.com/FFmpeg/FFmpeg. The unchanged build and its source code: https://github.com/dgoldwas/ffmpeg-builds/releases/tag/ffmpeg-N-128121-g86444dd368-win64-lgpl-shared. Build project: https://github.com/BtbN/FFmpeg-Builds. See https://ffmpeg.org/legal.html and the included license for terms.
 
 ## iTunes smart-playlist format research
 
