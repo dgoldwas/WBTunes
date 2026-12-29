@@ -36,7 +36,7 @@ public partial class MainWindow
         return await Task.Run(() => store.QueryTracks(query).ToList());
     }
 
-    void CopyPaths_Click(object sender, RoutedEventArgs e) => CopyPaths(SelectedTracksInDisplayOrder().ToArray());
+    async void CopyPaths_Click(object sender, RoutedEventArgs e) => CopyPaths(await CommandSongsAsync(SelectedTracksInDisplayOrder, openAlbum: true));
 
     void CopyPaths(IReadOnlyList<Track> tracks)
     {

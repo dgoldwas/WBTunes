@@ -18,6 +18,7 @@ internal sealed partial class VisualAlbumsWindow : UserControl
     // The album page's song list while it is showing, for Get Info from the keyboard.
     ListBox? shownTrackList;
     IReadOnlyList<Track> shownTracks = Array.Empty<Track>();
+    LibraryStore.VisualAlbum? shownAlbum;
     /// <summary>What an album list for the query depends on, so the list is read again only once that changes; null when it can't be told and each page reads it.</summary>
     public Func<TrackQuery, string?>? ListVersion { get; set; }
     // The albums of the last few lists shown, so paging and switching between Albums and Recently Added don't group the library again.
@@ -552,12 +553,7 @@ internal sealed partial class VisualAlbumsWindow : UserControl
         addTo.SubmenuOpened += (_, e) =>
         {
             if (!ReferenceEquals(e.OriginalSource, addTo)) return;
-            addTo.Items.Clear();
-            addTo.Items.Add(Command("New playlist…", songs => Actions!.AddToPlaylistAsync(songs, null)));
-            var targets = Actions?.PlaylistTargets ?? Array.Empty<Playlist>();
-            if (targets.Count > 0) addTo.Items.Add(new Separator());
-            foreach (var target in targets.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
-                addTo.Items.Add(Command(target.Name, songs => Actions!.AddToPlaylistAsync(songs, target)));
+            FillPlaylistTargets(addTo, Actions?.PlaylistTargets ?? [], (name, target) => Command(name, songs => Actions!.AddToPlaylistAsync(songs, target)));
         };
         menu.Opened += (_, _) => addTo.IsEnabled = Actions != null;
         menu.Items.Add(addTo);
@@ -573,11 +569,10 @@ internal sealed partial class VisualAlbumsWindow : UserControl
             inSongs.Click += async (_, _) => { if (Actions != null) await Actions.ShowAlbumInSongsAsync(album.Album, album.Artist, album.Compilation); };
             menu.Opened += (_, _) => inSongs.IsEnabled = Actions != null;
             menu.Items.Add(inSongs);
-            // A grouped compilation belongs to no one artist, and an artist's page needs no link to itself.
-            if (!onAlbumPage && selectedArtist == null && !string.IsNullOrWhiteSpace(album.Artist) && !(album.Compilation && groupCompilations))
+            if (!onAlbumPage && HasArtistPage(album))
             {
                 var byArtist = new MenuItem { Header = Plain($"Show albums by {album.Artist}") };
-                byArtist.Click += async (_, _) => { spectrumMode = false; artistMode = false; selectedArtist = album.Artist; offset = 0; SaveNavigation(); await ShowAlbumsAsync(); };
+                byArtist.Click += async (_, _) => await ShowArtistAlbumsAsync(album);
                 menu.Items.Add(byArtist);
             }
         }
@@ -689,7 +684,7 @@ internal sealed partial class VisualAlbumsWindow : UserControl
             bool showDisc = tracks.Any(t => t.DiscNumber > 1 || t.DiscCount > 1);
             foreach (var track in tracks) trackList.Items.Add(AlbumTrackItem(track, showDisc));
             IReadOnlyList<Track> Selected() => trackList.Items.OfType<ListBoxItem>().Where(item => item.IsSelected).Select(item => (Track)item.Tag).ToArray();
-            shownTrackList = trackList; shownTracks = tracks;
+            shownTrackList = trackList; shownTracks = tracks; shownAlbum = album;
             var menu = new ContextMenu();
             FillMenu(menu, () => Task.FromResult(Selected()), async (selected, _) => { if (selected.Count > 0) await play(query, new QueueEntry(selected[0].Id, selected[0].PlaylistPosition), false); }, null, null);
             trackList.ContextMenu = menu;

@@ -143,6 +143,39 @@ internal sealed partial class VisualAlbumsWindow
         };
     }
 
+    /// <summary>Whether an album's own page is showing, with or without songs selected on it.</summary>
+    public bool AlbumOpen => selectedAlbums.Count == 0 && !selecting && shownTrackList != null;
+    /// <summary>The one album selected, or the one whose page is showing.</summary>
+    public Album? SingleAlbum => selectedAlbums.Count == 1 ? selectedAlbums.First() : AlbumOpen ? shownAlbum : null;
+    /// <summary>The name of the one album selected; null for several, and for songs.</summary>
+    public string? SelectedAlbumName => selectedAlbums.Count == 1 ? AlbumName(selectedAlbums.First()) : null;
+    /// <summary>Whether any of what is selected is on the page showing. A selection carries across pages, but its menu needs one of its albums to right-click.</summary>
+    public bool SelectionShowing => selectedAlbums.Count == 0 ? HasSelection
+        : pageButtons.Concat(ShowingSpectrum ? spectrum?.VisibleCards ?? [] : []).Any(card => card.Tag is Album album && selectedAlbums.Contains(album));
+    /// <summary>The one album selected when it has an artist whose albums can be shown.</summary>
+    public Album? ArtistAlbum => selectedAlbums.Count == 1 && HasArtistPage(selectedAlbums.First()) ? selectedAlbums.First() : null;
+    // A grouped compilation belongs to no one artist, and an artist's page needs no link to itself.
+    bool HasArtistPage(Album album) => selectedArtist == null && !string.IsNullOrWhiteSpace(album.Artist) && !(album.Compilation && groupCompilations);
+    public async Task ShowArtistAlbumsAsync(Album album)
+    {
+        spectrumMode = false; artistMode = false; selectedArtist = album.Artist; offset = 0; SaveNavigation(); await ShowAlbumsAsync();
+    }
+    /// <summary>Plays what the menus' Play would: the selected albums, or the open album from its first selected song.</summary>
+    public async Task PlaySelectionAsync()
+    {
+        if (!HasSelection && !AlbumOpen || await FocusedTracksAsync() is not { Count: > 0 } tracks) return;
+        if (SingleAlbum is { } album) await play(CardQuery(album), new QueueEntry(tracks[0].Id, tracks[0].PlaylistPosition), false);
+        else if (Actions != null) await Actions.PlayAlbumsAsync(tracks, shuffle: false);
+    }
+    /// <summary>Fills an "Add to playlist" submenu: a new playlist, then the ones songs can be added to.</summary>
+    internal static void FillPlaylistTargets(MenuItem menu, IReadOnlyList<Playlist> targets, Func<string, Playlist?, MenuItem> command)
+    {
+        menu.Items.Clear();
+        menu.Items.Add(command("New playlist…", null));
+        if (targets.Count > 0) menu.Items.Add(new Separator());
+        foreach (var target in targets.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)) menu.Items.Add(command(target.Name, target));
+    }
+
     void DragAlbums(Button button, Album album)
     {
         if (!selectedAlbums.Contains(album) || selectedAlbums.Count < 2)

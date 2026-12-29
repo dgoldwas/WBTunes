@@ -39,7 +39,7 @@ internal static class TopBarChecks
             if (Math.Abs(gear.ActualWidth - 36) > .6 || Math.Abs(gear.ActualHeight - 32) > .6 || Math.Abs(buttons.ActualWidth - 138) > 1.6 || Math.Abs(Place(buttons).Right - root.ActualWidth) > .6)
                 throw new Exception($"The gear ({Place(gear)}) or window buttons ({Place(buttons)}) have the wrong size or place in {root.ActualWidth}");
             var menus = menu.Items.OfType<MenuItem>().Select(Place).ToArray();
-            if (menus.Length != 7 || menus.Any(item => item.Top < 40 || item.Bottom > 72 || Math.Abs(item.Height - 26) > .6 || item.Right > root.ActualWidth)) throw new Exception($"The menus don't fit in the top bar's second row: {string.Join(" ", menus)}");
+            if (menus.Length != 8 || menus.Any(item => item.Top < 40 || item.Bottom > 72 || Math.Abs(item.Height - 26) > .6 || item.Right > root.ActualWidth)) throw new Exception($"The menus don't fit in the top bar's second row: {string.Join(" ", menus)}");
             if (Hit(Place(wordmark)) != HtCaption || Hit(Place(view), .9) != HtCaption) throw new Exception("The top bar's first row doesn't drag the window");
             if (Hit(Place(gear)) != HtClient || Hit(menus[0]) != HtClient) throw new Exception("The gear or menus can't be clicked");
             if (Hit(Place(Find<Button>("MaximizeButton"))) != HtMaxButton) throw new Exception("Windows doesn't get told about the maximize button, so it can't offer Snap layouts");

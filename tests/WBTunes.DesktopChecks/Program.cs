@@ -142,8 +142,8 @@ internal static class Program
                 var mainMenu = (Menu)window.FindName("MainMenu");
                 var menus = mainMenu.Items.OfType<MenuItem>().ToDictionary(m => m.Header.ToString()!);
                 var fileItems = menus["_File"].Items;
-                if (fileItems.Count != 7 || fileItems[4] is not MenuItem { Header: "Convert…" } || fileItems[5] is not Separator || fileItems[6] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)
-                    throw new Exception("File should end with Convert…, a separator and Quit (Alt+F4)");
+                if (fileItems.Count != 11 || fileItems[4] is not MenuItem { Header: "Convert…" } || fileItems[9] is not Separator || fileItems[10] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)
+                    throw new Exception("File should have Convert… and end with a separator and Quit (Alt+F4)");
                 if (!menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
                     !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")) ||
                     !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Clean Up Album Folders…")) ||
@@ -1374,6 +1374,7 @@ internal static class Program
                 Console.WriteLine("PASS Albums switches to Spectrum, opens a cover and returns to Spectrum or Grid");
                 var closing = new TaskCompletionSource();
                 await ConvertChecks.RunAsync(window);
+                await MenuCommandChecks.RunAsync(window);
                 window.Closing += (_, _) => closing.TrySetResult();
                 quit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));

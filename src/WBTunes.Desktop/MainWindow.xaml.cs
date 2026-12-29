@@ -1019,6 +1019,11 @@ public partial class MainWindow : Window
     {
         PopulateColumnMenu(sender as ItemsControl);
     }
+    void AutoSizeColumns_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var column in SongColumns) column.Width = DataGridLength.Auto;
+        Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded);
+    }
     void ColumnHeader_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not DataGridColumnHeader header) return;
@@ -1031,7 +1036,7 @@ public partial class MainWindow : Window
             var sizeColumn = new MenuItem { Header = "Auto Size Column", IsEnabled = sizable, Style = (Style)FindResource("ColumnChecklistItem") };
             sizeColumn.Click += (_, _) => { if (header.Column != null) { header.Column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); } };
             var sizeAll = new MenuItem { Header = "Auto Size All Columns", Style = (Style)FindResource("ColumnChecklistItem") };
-            sizeAll.Click += (_, _) => { foreach (var column in SongColumns) column.Width = DataGridLength.Auto; Dispatcher.BeginInvoke(SaveSettings, DispatcherPriority.Loaded); };
+            sizeAll.Click += AutoSizeColumns_Click;
             var setWidth = new MenuItem { Header = "Set Column Width…", IsEnabled = sizable, Style = (Style)FindResource("ColumnChecklistItem") };
             setWidth.Click += (_, _) =>
             {
@@ -1629,7 +1634,7 @@ public partial class MainWindow : Window
     }
     async void EditSmart_Click(object sender, RoutedEventArgs e)
     {
-        if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist { IsSmart: true } playlist) return;
+        if (SelectedPlaylist is not { IsSmart: true } playlist) return;
         TrackQuery rule;
         if (string.IsNullOrWhiteSpace(playlist.SmartQueryJson))
         {
@@ -1685,12 +1690,12 @@ public partial class MainWindow : Window
         catch (System.Runtime.InteropServices.ExternalException) { ShowNotice("The clipboard is in use. Try again.", warning: true); }
     }
     IEnumerable<Track> SelectedTracksInDisplayOrder() => allResultsSelected ? Selection() : TracksGrid.Items.OfType<TrackRow>().Where(row => TracksGrid.SelectedItems.Contains(row)).Select(row => row.Track);
-    void CopyTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(SelectedTracksInDisplayOrder(), false);
-    void CutTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(SelectedTracksInDisplayOrder(), true);
+    async void CopyTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(await CommandSongsAsync(SelectedTracksInDisplayOrder, openAlbum: true), false);
+    void CutTracks_Click(object sender, RoutedEventArgs e) { if (SongListShowing) CopyTracks(SelectedTracksInDisplayOrder(), true); }
     async void PasteTracks_Click(object sender, RoutedEventArgs e)
     {
         if (pastingTracks) return;
-        var target = sender is MenuItem && (PlaylistsTree.IsKeyboardFocusWithin || ((sender as MenuItem)?.Parent is ContextMenu menu && ReferenceEquals(menu.PlacementTarget, PlaylistsTree)))
+        var target = sender is MenuItem { Parent: ContextMenu menu } && (PlaylistsTree.IsKeyboardFocusWithin || ReferenceEquals(menu.PlacementTarget, PlaylistsTree))
             ? (PlaylistsTree.SelectedItem as TreeViewItem)?.Tag as Playlist : playlists.FirstOrDefault(p => p.Id == playlistId);
         if (RemoteView || target is not { IsSmart: false, IsFolder: false }) { Status.Text = "Choose a regular playlist to paste tracks."; return; }
         try
@@ -1716,7 +1721,7 @@ public partial class MainWindow : Window
     async void AddToPlaylist_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var selection = Selection();
+        var selection = await CommandSongsAsync(Selection, openAlbum: true);
         if (selection.Count == 0)
             return;
         var choices = PlaylistTargets;
@@ -1765,7 +1770,7 @@ public partial class MainWindow : Window
     async void AdjustPlayCountsAsync(bool increase)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only."; return; }
-        var ids = Selection().Select(t => t.Id).Distinct().ToArray();
+        var ids = (await CommandSongsAsync(Selection)).Select(t => t.Id).Distinct().ToArray();
         if (ids.Length == 0) return;
         var title = increase ? "Increase play count" : "Reduce play count";
         var prompt = increase
@@ -1791,7 +1796,7 @@ public partial class MainWindow : Window
     async void RemoveFromLibrary_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        await RemoveTracksAsync(Selection(), null);
+        await RemoveTracksAsync(await CommandSongsAsync(Selection, mustShow: true), AlbumGalleryShowing ? visualLibrary!.SelectedAlbumName : null);
     }
     /// <summary>Asks, then removes <paramref name="tracks"/> from the library and every playlist, and their audio files if the user chooses.</summary>
     /// <param name="album">The album the songs make up, named in the question; null for a selection.</param>
@@ -1840,7 +1845,7 @@ public partial class MainWindow : Window
     async void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        if (playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
+        if (!SongListShowing || playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
             return;
         var positions = Selection().Where(t => t.PlaylistPosition.HasValue).Select(t => t.PlaylistPosition!.Value).ToArray();
         await Task.Run(() => store.RemovePlaylistPositions(playlistId.Value, positions));
@@ -1875,7 +1880,7 @@ public partial class MainWindow : Window
     }
     async Task MovePlaylistAsync(int delta)
     {
-        if (playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
+        if (!SongListShowing || playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
             return;
         var t = PageSelection().FirstOrDefault();
         if (t?.PlaylistPosition is not long position)
@@ -1892,14 +1897,15 @@ public partial class MainWindow : Window
     async void MovePlaylistDown_Click(object sender, RoutedEventArgs e) => await MovePlaylistAsync(1);
     void RenamePlaylist_Click(object sender, RoutedEventArgs e)
     {
-        if (PlaylistsTree.SelectedItem is TreeViewItem node) BeginPlaylistRename(node);
+        if (PlaylistsTree.SelectedItem is not TreeViewItem node || SelectedPlaylist == null || settings.SidebarCollapsed) return;
+        node.BringIntoView();
+        BeginPlaylistRename(node);
     }
     /// <summary>Only smart playlists have rules to edit, and rename and delete need a playlist to act on.</summary>
     void PlaylistMenu_Opened(object sender, RoutedEventArgs e)
     {
-        var p = (PlaylistsTree.SelectedItem as TreeViewItem)?.Tag as Playlist;
-        EditSmartMenuItem.Visibility = p?.IsSmart == true ? Visibility.Visible : Visibility.Collapsed;
-        RenamePlaylistMenuItem.IsEnabled = DeletePlaylistMenuItem.IsEnabled = p != null;
+        EditSmartMenuItem.Visibility = SelectedPlaylist?.IsSmart == true ? Visibility.Visible : Visibility.Collapsed;
+        CommandMenu_Opened(sender, e);
     }
     TreeViewItem? renamingNode;
     /// <summary>Renames a playlist or folder in place: its name becomes a text box. Enter or clicking away saves; Escape puts the name back.</summary>
@@ -1939,7 +1945,7 @@ public partial class MainWindow : Window
     }
     async void DeletePlaylist_Click(object sender, RoutedEventArgs e)
     {
-        if ((PlaylistsTree.SelectedItem as TreeViewItem)?.Tag is not Playlist p)
+        if (SelectedPlaylist is not { } p)
             return;
         if (MessageBox.Show(this, $"Remove {p.Name} from WBTunes? Tracks and audio files are retained.", "Delete playlist or folder", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
             return;
@@ -2684,23 +2690,10 @@ public partial class MainWindow : Window
     }
     bool AlbumGalleryShowing => AlbumPaging && VisualLibraryHost.Visibility == Visibility.Visible;
     /// <summary>Grays out File → Convert… unless the showing view has selected songs. A selection left in the hidden song list doesn't count.</summary>
-    void FileMenu_Opened(object sender, RoutedEventArgs e)
-    {
-        ConvertMenu.IsEnabled = !RemoteView && (AlbumGalleryShowing ? visualLibrary!.HasSelection : TracksView.Visibility == Visibility.Visible && TracksGrid.SelectedItems.Count > 0);
-        ConvertMenu.ToolTip = ConvertMenu.IsEnabled ? "Make copies of the selected songs in another audio format. The original files stay in place."
-            : RemoteView ? "Songs in a shared library can't be converted. Copy them into your library first." : "Select the songs to convert first.";
-    }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        List<Track> selection;
-        try
-        {
-            selection = AlbumGalleryShowing ? visualLibrary!.HasSelection ? (await visualLibrary.FocusedTracksAsync())?.ToList() ?? [] : []
-                : TracksView.Visibility == Visibility.Visible ? Selection() : [];
-        }
-        catch (OperationCanceledException) { return; }
-        catch (Exception ex) { Report(ex); return; }
+        var selection = (await CommandSongsAsync(Selection)).ToList();
         if (selection.Count == 0)
         {
             MessageBox.Show(this, "Select the tracks you want to convert.");
@@ -2757,7 +2750,7 @@ public partial class MainWindow : Window
     async void Organize_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var tracks = Selection();
+        var tracks = await CommandSongsAsync(Selection);
         if (tracks.Count == 0)
         {
             MessageBox.Show(this, "Select tracks to organize. Use Ctrl+A to select the page, then \"Select all\" at the bottom of the list for every song it holds.");
@@ -2953,10 +2946,10 @@ public partial class MainWindow : Window
         RememberViewSort();
         return SaveSettings();
     }
-    void Reveal_Click(object sender, RoutedEventArgs e)
+    async void Reveal_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        RevealTracks(PageSelection());
+        RevealTracks(await CommandSongsAsync(PageSelection, openAlbum: true));
     }
     /// <summary>Opens the folder of the first song that is still on disk, with its file selected.</summary>
     void RevealTracks(IReadOnlyList<Track> tracks)
@@ -3386,7 +3379,13 @@ public partial class MainWindow : Window
         RefreshReopenedPanes();
         if (save) SaveSettings();
     }
-    async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectionAsync();
+    async void Play_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AlbumGalleryShowing) { if (SongListShowing) await PlaySelectionAsync(); return; }
+        try { await visualLibrary!.PlaySelectionAsync(); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Report(ex); }
+    }
     async void Tracks_DoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (FindParent<DataGridRow>(e.OriginalSource as DependencyObject) != null)
