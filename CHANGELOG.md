@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.12.28.3 — 2026-12-28
+
+- **The menu bar has the right-click commands too.** A new **Song** menu plays, queues and adds songs or albums to playlists, changes play counts and removes from the library. Cut, Copy, Paste and artwork are in **Edit**, file commands in **File**, column commands in **View**, and playlist commands in **Playlists**.
+- **Commands that can't be used are grayed out**, in the menu bar and in the right-click menus. Point at one to see why.
+- **The menu name File** no longer loses the edge of its last letter at 125% display scaling.
+
 ## 2026.12.28.2 — 2026-12-28
 
 - **A new top bar.** The app's name and the open playlist or view are at the top, with a gear for Preferences beside the window buttons. The menus have their own row below. Preferences is still in the **Edit** menu and on Ctrl+, too.
