@@ -5,7 +5,7 @@ if (!(Test-Path -LiteralPath $Compiler)) { throw "Inno Setup compiler not found:
 & (Join-Path $PSScriptRoot 'build.ps1') -Installer | ForEach-Object { Write-Host $_; $publishRoot = "$_" }
 if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
 $version = Get-Content -LiteralPath (Join-Path $publishRoot 'VERSION.txt') -Raw
-if ($version -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{2}$') { throw "Unexpected version '$version'." }
+& (Join-Path $PSScriptRoot 'check-version.ps1') -Version $version
 & $Compiler "/DAppVersion=$version" "/DPayloadRoot=$publishRoot" (Join-Path $PSScriptRoot 'installer\WBTunes.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
 $setup = Join-Path $PSScriptRoot "artifacts\WBTunes-$version-Setup.exe"

@@ -21,7 +21,7 @@
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes. This is a working implementation, not yet an iTunes feature-parity release; see [Limits](#limits).
 
-Release history is in [CHANGELOG.md](CHANGELOG.md). Version numbers are `YYYY.MM.DD.##`, set only in `src/WBTunes.Desktop/WBTunes.Desktop.csproj`.
+Release history is in [CHANGELOG.md](CHANGELOG.md). Version numbers are `YYYY.MM.DD.#`: the release date, then the count of that day's releases, starting at 1 (`2026.12.29.1`, then `.2`, … `.10`). Releases up to 2026.12.28.01 wrote the count with two digits. The version is set only in `src/WBTunes.Desktop/WBTunes.Desktop.csproj`.
 
 ## Get started
 
@@ -222,7 +222,7 @@ dotnet run --project src/WBTunes.Audio/Checks/WBTunes.Audio.Checks.csproj -c Rel
 ./build.ps1 -Zip
 ```
 
-`tests/WBTunes.DesktopChecks` covers the desktop UI. The ZIP builder writes forward-slash entry paths and verifies them. Test fixtures use temporary audio and database files; the large-library check reads the existing XML into a disposable database. The first launch after an upgrade that adds indexes builds them, which can take time and enlarge the database on large libraries; later edits keep them current.
+`tests/WBTunes.DesktopChecks` covers the desktop UI, and `tests/check-version.checks.ps1` the version rule the build scripts apply. The ZIP builder writes forward-slash entry paths and verifies them. Test fixtures use temporary audio and database files; the large-library check reads the existing XML into a disposable database. The first launch after an upgrade that adds indexes builds them, which can take time and enlarge the database on large libraries; later edits keep them current.
 
 For local diagnostics, run `dotnet run --project src/WBTunes.Cli -- benchmark-search DATABASE SEARCH_TERM` against a disposable database copy. It reports summary, track-page, and facet timings on the first and second runs without flushing the OS disk cache. SQLite connections that modify the WBTunes database must register its `WBTUNES_NOCASE` collation.
 

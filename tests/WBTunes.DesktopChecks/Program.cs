@@ -1671,6 +1671,10 @@ internal static class Program
     {
         if (!UpdateService.IsNewer("2026.11.07.10", "2026.11.07.09") || UpdateService.IsNewer("2026.11.07.01", "2026.11.07.02") || UpdateService.IsNewer("2026.11.07.02", "2026.11.07.02"))
             throw new Exception("Update version comparison is wrong");
+        // Releases up to 2026.12.28.01 padded the daily number, and a version may have none.
+        foreach (var (older, newer) in new[] { ("2026.12.28.01", "2026.12.29.1"), ("2026.12.28.01", "2026.12.28.2"), ("2026.12.29.9", "2026.12.29.10"), ("2026.12.29.09", "2026.12.29.10"), ("2026.12.29", "2026.12.29.1") })
+            if (!UpdateService.IsNewer(newer, older) || UpdateService.IsNewer(older, newer)) throw new Exception($"{newer} isn't newer than {older}");
+        if (UpdateService.IsNewer("2026.12.29.1", "2026.12.29.01") || UpdateService.IsNewer("2026.12.29.01", "2026.12.29.1")) throw new Exception("A padded daily number makes a different version");
         const string release = """
             {"tag_name":"v2026.11.08.01","name":"WBTunes 2026.11.08.01","draft":false,"prerelease":false,"html_url":"https://example.invalid/r",
              "assets":[{"name":"WBTunes-2026.11.08.01-win-x64.zip","url":"https://example.invalid/zip","size":2},
@@ -1679,6 +1683,8 @@ internal static class Program
         var update = UpdateService.ParseLatestRelease(release, "2026.11.07.02");
         if (update is not { Version: "2026.11.08.01", AssetApiUrl: "https://example.invalid/setup", Sha256: "abcdef", Size: 5 })
             throw new Exception($"Newer release was not offered as an update: {update}");
+        if (UpdateService.ParseLatestRelease(release.Replace("2026.11.08.01", "2026.12.29.1"), "2026.12.28.01") is not { Version: "2026.12.29.1", AssetName: "WBTunes-2026.12.29.1-Setup.exe", AssetApiUrl: "https://example.invalid/setup" })
+            throw new Exception("A release with an unpadded daily number was not offered to a padded version");
         if (UpdateService.ParseLatestRelease(release, "2026.11.08.01") != null) throw new Exception("The installed release was offered as an update");
         if (UpdateService.ParseLatestRelease(release.Replace("\"prerelease\":false", "\"prerelease\":true"), "2026.11.07.02") != null) throw new Exception("A prerelease was offered as an update");
         if (UpdateService.ParseLatestRelease(release.Replace("-Setup.exe", "-Other.exe"), "2026.11.07.02") != null) throw new Exception("A release without an installer was offered as an update");

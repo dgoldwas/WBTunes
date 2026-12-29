@@ -4,10 +4,10 @@
 param([switch]$Zip, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-# The desktop project's <Version> is the only place the version is set: YYYY.MM.DD.## (release date, then the build number for that day).
+# The desktop project's <Version> is the only place the version is set: YYYY.MM.DD.# (release date, then the count of that day's releases, from 1 with no leading zero).
 $project = Join-Path $projectRoot 'src\WBTunes.Desktop\WBTunes.Desktop.csproj'
 $version = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-if ($version -notmatch '^\d{4}\.\d{2}\.\d{2}\.\d{2}$') { throw "The version in $project must be YYYY.MM.DD.##; found '$version'." }
+& (Join-Path $projectRoot 'check-version.ps1') -Version "$version"
 if ($Zip -and $Installer) { throw 'The zip is the portable, self-contained build; build it without -Installer.' }
 if ($Installer) {
   $publishRoot = Join-Path $projectRoot "artifacts\WBTunes-$version-win-x64-installer"

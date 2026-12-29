@@ -1,6 +1,6 @@
 When packaging a zip file always use / rather than \\ for directory structure.
 
-Version numbering: `YYYY.MM.DD.##` (release date plus a two-digit build number for that day, starting at `01`), as in our other apps. Set it only in `<Version>` in `src/WBTunes.Desktop/WBTunes.Desktop.csproj` and bump it for every release build; `build.ps1` and `build-installer.ps1` read it from there and check that the published executable reports it. `build-installer.ps1 -Install` installs the result through a UAC prompt and refuses while WBTunes is running.
+Version numbering: `YYYY.MM.DD.#` (release date plus the count of that day's releases, starting at `1` with no zero padding: `2026.12.29.1`, then `.2`, … `.10`), as in our other apps. Tags are `v` plus the version, and installer names use it as is. Releases up to `2026.12.28.01` were padded to two digits; leave their names, tags and changelog headings alone. The updater treats `.1` and `.01` as the same version, so on a day that already has a padded release keep counting (`.01` is followed by `.2`); `check-version.ps1` enforces all this against the changelog headings. Set it only in `<Version>` in `src/WBTunes.Desktop/WBTunes.Desktop.csproj` and bump it for every release build; `build.ps1` and `build-installer.ps1` read it from there and check that the published executable reports it. `build-installer.ps1 -Install` installs the result through a UAC prompt and refuses while WBTunes is running.
 
 ## Agent skills
 

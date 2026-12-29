@@ -24,7 +24,7 @@ public static class UpdateService
         return client;
     }
 
-    /// <summary>The running build's YYYY.MM.DD.## version.</summary>
+    /// <summary>The running build's YYYY.MM.DD.# version.</summary>
     public static string CurrentVersion => System.Reflection.CustomAttributeExtensions
         .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(UpdateService).Assembly)?.InformationalVersion ?? "0.0.0.0";
 
@@ -60,7 +60,7 @@ public static class UpdateService
         return null;
     }
 
-    /// <summary>Compares YYYY.MM.DD.## versions numerically, so 2026.11.07.10 is newer than 2026.11.07.09.</summary>
+    /// <summary>Compares YYYY.MM.DD.# versions numerically, so .10 is newer than .9. Releases up to 2026.12.28.01 padded the last number; .01 equals .1.</summary>
     public static bool IsNewer(string candidate, string current) =>
         Version.TryParse(candidate, out var a) && (!Version.TryParse(current, out var b) || a > b);
 

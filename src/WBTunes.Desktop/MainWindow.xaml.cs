@@ -227,7 +227,7 @@ public partial class MainWindow : Window
         SearchShortcutHint.Tag = settings.FloatingSearch ? "On" : "Off";
         LibraryRootButton.Content = SidebarLabel(LibraryGlyph, string.IsNullOrWhiteSpace(settings.LibraryName) ? Settings.DefaultLibraryName : settings.LibraryName);
         ViewTitle.Text = settings.LibraryName; MarkCurrentLibrary();
-        // The informational version keeps the zero-padded YYYY.MM.DD.## form; Assembly.Version would show 2026.11.3.1.
+        // The informational version keeps the YYYY.MM.DD.# form; Assembly.Version would drop the zero in 2026.11.03.1.
         VersionLabel.Text = $"WBTunes {System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)?.InformationalVersion}";
         VolumeBar.Value = settings.Volume; UpdateMute();
         player.OutputDeviceNumber = settings.OutputDeviceNumber;
