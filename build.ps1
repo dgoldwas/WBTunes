@@ -38,7 +38,7 @@ $extractRoot = Join-Path $cacheRoot 'extracted'
 $ffmpegRoot = Join-Path $extractRoot 'ffmpeg-N-128121-g86444dd368-win64-lgpl-shared'
 New-Item -ItemType Directory -Path $cacheRoot -Force | Out-Null
 if (!(Test-Path -LiteralPath $archivePath)) {
-  $ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$ffmpegRelease/$ffmpegArchiveName"
+  $ffmpegUrl = "https://github.com/dgoldwas/ffmpeg-builds/releases/download/ffmpeg-N-128121-g86444dd368-win64-lgpl-shared/$ffmpegArchiveName"
   Invoke-WebRequest -Uri $ffmpegUrl -OutFile $archivePath
 }
 $actualSha256 = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -62,8 +62,8 @@ $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'FFmpeg build information could not be read' }
 @(
   $versionText
-  "Build source: https://github.com/BtbN/FFmpeg-Builds/tree/$ffmpegRelease"
-  'FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/g86444dd368'
+  "Build source: https://github.com/dgoldwas/ffmpeg-builds/releases/tag/ffmpeg-N-128121-g86444dd368-win64-lgpl-shared"
+  'FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/86444dd36834875f274f57705762c5448379d644'
   "FFmpeg archive SHA-256: $ffmpegSha256"
   'Build configuration:'
   $buildConfig
