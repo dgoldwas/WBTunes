@@ -12,4 +12,7 @@
     <EmbeddedResource Include="../../docs/FAQ.md" LogicalName="Help.FAQ.md" Link="Help/FAQ.md" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../WBTunes.Core/WBTunes.Core.csproj"/><ProjectReference Include="../WBTunes.Audio/WBTunes.Audio.csproj"/></ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PlacementFiles" />
+  </ItemGroup>
 </Project>

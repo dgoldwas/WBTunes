@@ -187,11 +187,7 @@ public partial class MainWindow : Window
     {
         store = new LibraryStore(Path.Combine(App.DataDirectory, "library.db"));
         spectrumCache = new SpectrumCache(store.DatabasePath);
-        try
-        {
-            settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsPath)) ?? new();
-        }
-        catch { }
+        settings = Settings.Load(SettingsPath);
         if (settings.VisualLayoutVersion < 1)
         {
             settings.VisualLibraryView = true;
@@ -278,6 +274,7 @@ public partial class MainWindow : Window
     }
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        settings.WarnIfUnreadable(text => ShowNotice(text, warning: true, sticky: true));
         sharingSession.RememberedChanged += SharingPeersChanged;
         shareTimer.Tick += async (_, _) => await CheckSharedLibrariesAsync();
         try
@@ -2866,12 +2863,13 @@ public partial class MainWindow : Window
         var size = WindowState == WindowState.Normal ? new Size(Width, Height) : RestoreBounds.Size;
         if (!size.IsEmpty) { settings.WindowWidth = size.Width; settings.WindowHeight = size.Height; }
         settings.Columns = SongColumns.Select(c => new ColumnLayout { Field = c.SortMemberPath, Width = c.ActualWidth, Index = c.DisplayIndex, Visible = c.Visibility == Visibility.Visible }).ToList();
-        if (TryWriteSettingsFile(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true })))
+        if (settings.Save(SettingsPath))
         {
             // The warning stays up until a later save succeeds or the user dismisses it.
             if (NoticeBox.Visibility == Visibility.Visible && Notice.Text == SettingsSaveWarning) NoticeBox.Visibility = Visibility.Collapsed;
             return true;
         }
+        if (settings.Unreadable) return false;
         Status.Text = SettingsSaveWarning;
         ShowNotice(SettingsSaveWarning, warning: true);
         return false;
@@ -3917,7 +3915,9 @@ public partial class MainWindow : Window
         finally
         {
             allowProgressClose = true; closingWindow.Close();
-            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); shareServer?.Dispose(); StopDlnaServer(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } } FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave); updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
+            xmlMonitor?.Dispose(); shareTimer.Stop(); sharingSession.Dispose(); shareServer?.Dispose(); StopDlnaServer(); visualLibrary?.Shutdown(); lifetime.Cancel(); searchTimer.Stop(); playerTimer.Stop(); player.Dispose(); if (sharedPlaybackPath != null) { try { File.Delete(sharedPlaybackPath); } catch (IOException) { } }
+            if (!settings.Unreadable) FinishSettingsSave(SaveViewSettings, AskToRetrySettingsSave);
+            updateTimer.Stop(); LaunchPendingUpdate(); allowClose = true; Close();
         }
     }
     static string FormatTime(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
@@ -3925,6 +3925,35 @@ public partial class MainWindow : Window
     internal static string FormatBytes(long bytes) { string[] units = { "B", "KB", "MB", "GB", "TB", "PB" }; double size = Math.Max(0, bytes); var unit = 0; while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; } return $"{size:N1} {units[unit]}"; }
     public class Settings
     {
+        internal bool Unreadable { get; private init; }
+
+        bool warned;
+
+        internal void WarnIfUnreadable(Action<string> show)
+        {
+            if (!Unreadable || warned) return;
+            warned = true;
+            show("WBTunes couldn't read your settings, so it's using the standard settings. " +
+                "Changes to settings, play positions and views won't be saved until you restart WBTunes.");
+        }
+
+        internal static Settings Load(string path)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? new(); }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException) { return new(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 20) return new() { Unreadable = true };
+                    Thread.Sleep(100);
+                }
+            }
+        }
+
+        internal bool Save(string path) => !Unreadable &&
+            TryWriteSettingsFile(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+
         /// <summary>Named after the Windows user, as iTunes names a new library.</summary>
         public static string DefaultLibraryName => $"{(string.IsNullOrWhiteSpace(Environment.UserName) ? "My" : Environment.UserName + "'s")} Library";
         public string LibraryName { get; set; } = DefaultLibraryName;
