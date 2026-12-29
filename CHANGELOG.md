@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.12.28.5 — 2026-12-28
+
+- **Everything about updates is in one window.** A failed check, a running or failed download and the question to install now look like the "Update available" window. They used to be separate boxes and notices, or nothing at all.
+- **Check for Updates** shows that it is checking when that takes longer than half a second, and you can cancel it. If the check fails, it says why and what to do.
+- **You can follow or cancel an update's download.** Click the button at the bottom of the sidebar while it downloads.
+- **You can check for updates and download one while WBTunes is working on your library.** **Install now** waits until that work is done. A stray Enter or Space when the update is ready no longer closes WBTunes.
+
 ## 2026.12.28.4 — 2026-12-28
 
 - **Right-click in the column browser.** Select one or several albums, artists, genres or other entries and right-click them to play, shuffle, queue, edit, convert or remove all their songs, or add them to a playlist. The commands act on every song listed for the selection, not only the 500 on the page.
