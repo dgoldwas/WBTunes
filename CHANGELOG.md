@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.12.28.4 — 2026-12-28
+
+- **Right-click in the column browser.** Select one or several albums, artists, genres or other entries and right-click them to play, shuffle, queue, edit, convert or remove all their songs, or add them to a playlist. The commands act on every song listed for the selection, not only the 500 on the page.
+- **Right-clicking an entry in the column browser now selects it**, so the song list shows its songs. If it is already part of a selection, the whole selection is kept.
+- **Very large selections work.** Choosing more than about 1,000 albums or other entries in the column browser at once no longer fails.
+
 ## 2026.12.28.3 — 2026-12-28
 
 - **The menu bar has the right-click commands too.** A new **Song** menu plays, queues and adds songs or albums to playlists, changes play counts and removes from the library. Cut, Copy, Paste and artwork are in **Edit**, file commands in **File**, column commands in **View**, and playlist commands in **Playlists**.
