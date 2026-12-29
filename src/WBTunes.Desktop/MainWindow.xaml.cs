@@ -2756,24 +2756,23 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Select tracks to organize. Use Ctrl+A to select the page, then \"Select all\" at the bottom of the list for every song it holds.");
             return;
         }
-        var d = new OpenFolderDialog { Title = "Choose the managed audio folder", InitialDirectory = settings.MediaRoot };
-        if (d.ShowDialog(this) != true)
+        if (Outside.ChooseFolder(this, "Choose the managed audio folder", settings.MediaRoot) is not { } folder)
             return;
         try
         {
             var org = new FileOrganizer();
-            var plan = org.Preview(tracks.Select(ToOrganize), d.FolderName);
+            var plan = org.Preview(tracks.Select(ToOrganize), folder);
             var preview = string.Join("\n", plan.Take(8).Select(p => $"{Path.GetFileName(p.Source)}\n  → {p.Destination}"));
-            var moving = plan.Count(p => !p.AlreadyOrganized && ManagedImportMove.IsInside(d.FolderName, p.Source)); var copying = plan.Count(p => !p.AlreadyOrganized) - moving;
+            var moving = plan.Count(p => !p.AlreadyOrganized && ManagedImportMove.IsInside(folder, p.Source)); var copying = plan.Count(p => !p.AlreadyOrganized) - moving;
             var effect = string.Join(" ", new[] { moving > 0 ? $"{moving:N0} already in this folder will be moved." : "", copying > 0 ? $"{copying:N0} from elsewhere will be copied, keeping the originals." : "", moving + copying < plan.Count ? $"{plan.Count - moving - copying:N0} already in place will stay." : "" }.Where(text => text.Length > 0));
             if (MessageBox.Show(this, $"Organize {plan.Count:N0} selected files into album folders?\n\n{preview}\n\n{effect}", "Organize files — preview", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
                 return;
             await RunJob("Organizing and verifying audio…", async () =>
             {
                 var token = JobToken; var journals = Path.Combine(App.DataDirectory, "journals");
-                var problems = await OrganizeAsync(tracks, plan, d.FolderName, journals, token);
+                var problems = await OrganizeAsync(tracks, plan, folder, journals, token);
                 if (problems.Count > 0) ShowNotice(string.Join("\n", problems.Take(5)), warning: true);
-                settings.MediaRoot = d.FolderName; SaveSettings();
+                settings.MediaRoot = folder; SaveSettings();
             });
         }
         catch (Exception ex) { Report(ex); }
@@ -2957,7 +2956,7 @@ public partial class MainWindow : Window
         if (RemoteView || tracks.Count == 0) return;
         var t = tracks.FirstOrDefault(track => !string.IsNullOrWhiteSpace(track.Location) && File.Exists(track.Location));
         if (t == null) { Status.Text = tracks.Count == 1 ? "The audio file could not be found." : "None of these audio files could be found."; return; }
-        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
+        Outside.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{t.Location}\"") { UseShellExecute = true });
     }
     void SongsView_Click(object sender, RoutedEventArgs e) => SetLibraryView(false);
     /// <summary>Queues everything a query matches and starts at <paramref name="entry"/>.</summary>
