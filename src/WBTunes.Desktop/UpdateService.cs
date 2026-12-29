@@ -14,11 +14,14 @@ public sealed record AvailableUpdate(string Version, string Title, string Releas
 public static class UpdateService
 {
     public const string Repository = "dgoldwas/WBTunes";
-    static readonly HttpClient http = CreateClient();
+    static HttpClient http = CreateClient(new HttpClientHandler());
 
-    static HttpClient CreateClient()
+    /// <summary>Lets the checks answer for GitHub, so they never reach the internet.</summary>
+    internal static void AnswerWith(HttpMessageHandler handler) => http = CreateClient(handler);
+
+    static HttpClient CreateClient(HttpMessageHandler handler)
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(30) };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WBTunes-Updater", "1.0"));
         client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
         return client;
@@ -106,6 +109,13 @@ public static class UpdateService
         }
         File.Move(partial, target, overwrite: true);
         return target;
+    }
+
+    /// <summary>Deletes what a canceled download left behind.</summary>
+    public static void DiscardPartialDownload(AvailableUpdate update)
+    {
+        try { File.Delete(Path.Combine(WorkDirectory, Path.GetFileName(update.AssetName) + ".partial")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // The next download overwrites it.
     }
 
     /// <summary>
@@ -202,6 +212,8 @@ public static class UpdateService
                 if (process.ExitCode == 0) cachedToken = (await output).Trim();
             }
         }
+        // A canceled check says nothing about the sign-in, so the next one looks again.
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or OperationCanceledException or InvalidOperationException) { }
         tokenLookedUp = true;
         return cachedToken;

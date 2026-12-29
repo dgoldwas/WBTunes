@@ -58,6 +58,8 @@ internal static class Program
         {
             try
             {
+                // "--updates" runs only the update window's checks, for a quick answer while working on them.
+                if (Environment.GetCommandLineArgs().Contains("--updates")) { await UpdateWindowChecks.RunAsync(window); exitCode = 0; window.Close(); return; }
                 await SharedFileDragChecks.RunAsync(window);
                 var song = new ArtworkScanTrack(1, "sample.mp3", "Test", "Band", "Band", false, null);
                 var firstAlbum = new ArtworkCleanupService.MissingAlbum("Test", "Band", [song], null);
@@ -88,18 +90,6 @@ internal static class Program
                 await CheckSpectrum();
                 window.UpdateLayout();
                 await Task.Delay(200);
-                var updateDialogType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.UpdateDialog", throwOnError: true)!;
-                var sampleRelease = new AvailableUpdate("2026.12.01.01", "Test", "https://github.com/dgoldwas/WBTunes/releases/tag/v2026.12.01.01", "Setup.exe", "https://example.invalid/asset", 1048576, null);
-                foreach (var newer in new[] { true, false })
-                {
-                    var updateDialog = (Window)Activator.CreateInstance(updateDialogType, window, sampleRelease, newer)!;
-                    updateDialog.ShowActivated = false; updateDialog.Opacity = 0; updateDialog.ShowInTaskbar = false; updateDialog.Show(); updateDialog.UpdateLayout();
-                    var updateButtons = Descendants(updateDialog).OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
-                    if (!updateButtons.Contains("Release notes") || !updateButtons.Contains(newer ? "Later" : "Close") || updateButtons.Contains("Download and install") != newer)
-                        throw new Exception("Update dialog is missing its release notes or appropriate actions");
-                    updateDialog.Close();
-                }
-                Console.WriteLine("PASS Update dialogs show release notes and the appropriate download or close actions");
                 CheckHelpWindow(window);
                 var sharedFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WBTunes-shares-check-" + Guid.NewGuid().ToString("N"));
                 System.IO.Directory.CreateDirectory(sharedFolder);
@@ -1370,6 +1360,7 @@ internal static class Program
                 await ConvertChecks.RunAsync(window);
                 await MenuCommandChecks.RunAsync(window);
                 await BrowserMenuChecks.RunAsync(window);
+                await UpdateWindowChecks.RunAsync(window);
                 window.Closing += (_, _) => closing.TrySetResult();
                 quit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -1726,6 +1717,7 @@ internal static class Program
         {
             var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
             start.ArgumentList.Add("--data"); start.ArgumentList.Add(dataDirectory);
+            foreach (var argument in Environment.GetCommandLineArgs().Skip(1)) start.ArgumentList.Add(argument);
             using var child = System.Diagnostics.Process.Start(start)!;
             child.WaitForExit();
             return child.ExitCode;

@@ -1,16 +1,25 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Threading;
 
 namespace WBTunes.Desktop;
 
 // Shows "Update Available" in the sidebar when GitHub has a newer release, and installs it on request.
+// Whatever a person asks about updates is answered in the one UpdateDialog.
 public partial class MainWindow
 {
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(6) };
     AvailableUpdate? availableUpdate, latestRelease;
     bool installPendingUpdate;
     string? pendingUpdateSetup, pendingUpdateVersion;
-    bool updateDownloading;
+    UpdateDialog? updateDialog;
+    // The check a person asked for, and the download, while they run.
+    CancellationTokenSource? updateCheck, updateDownload;
+    double updateDownloaded; long updateDownloadSize;
+    static readonly TimeSpan checkingDelay = TimeSpan.FromMilliseconds(500);
 
     void StartUpdateChecks()
     {
@@ -26,87 +35,119 @@ public partial class MainWindow
 
     async Task CheckForUpdateAsync()
     {
-        if (updateDownloading || closing || pendingUpdateSetup != null) return;
-        try { await RefreshUpdateAsync(); }
+        if (updateDownload != null || closing || pendingUpdateSetup != null) return;
+        try { await RefreshUpdateAsync(lifetime.Token); }
         catch (Exception) { } // Offline, GitHub unavailable or WBTunes closing: try again later.
     }
 
-    async Task<AvailableUpdate?> RefreshUpdateAsync()
+    async Task RefreshUpdateAsync(CancellationToken cancellation)
     {
-        latestRelease = await UpdateService.CheckLatestAsync(lifetime.Token);
-        if (latestRelease == null) throw new InvalidOperationException("No published release with an installer was found.");
-        var update = UpdateService.IsNewer(latestRelease.Version, UpdateService.CurrentVersion) ? latestRelease : null;
-        if (closing || updateDownloading) return null;
-        availableUpdate = update;
-        UpdateButton.Visibility = update == null ? Visibility.Collapsed : Visibility.Visible;
-        if (update != null)
-        {
-            UpdateButtonText.Text = "Update Available";
-            UpdateButton.ToolTip = $"WBTunes {update.Version} is available (you have {UpdateService.CurrentVersion}). Click to download and install it.";
-        }
-        return update;
+        var latest = await UpdateService.CheckLatestAsync(cancellation) ?? throw new NoReleaseException();
+        latestRelease = latest;
+        if (closing || updateDownload != null || pendingUpdateSetup != null) return;
+        availableUpdate = UpdateService.IsNewer(latest.Version, UpdateService.CurrentVersion) ? latest : null;
+        UpdateButton.Visibility = availableUpdate == null ? Visibility.Collapsed : Visibility.Visible;
+        if (availableUpdate != null) OfferUpdateInSidebar(availableUpdate);
     }
 
-    // Edit > Check for Updates: asks GitHub now and says what it found, offering to install a newer release.
+    sealed class NoReleaseException : Exception;
+
+    void OfferUpdateInSidebar(AvailableUpdate update) =>
+        SetUpdateButton("Update Available", "Update available", $"WBTunes {update.Version} is available (you have {UpdateService.CurrentVersion}). Click to download and install it.");
+
+    void SetUpdateButton(string text, string name, string toolTip)
+    {
+        UpdateButtonText.Text = text; UpdateButton.ToolTip = toolTip; AutomationProperties.SetName(UpdateButton, name);
+    }
+
+    // Help > Check for Updates: asks GitHub now and says what it found, offering to install a newer release.
     async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
     {
-        if (updateDownloading) { MessageBox.Show(this, "WBTunes is already downloading an update.", "Check for Updates"); return; }
-        if (pendingUpdateSetup != null) { Update_Click(sender, e); return; }
-        CheckForUpdatesMenu.IsEnabled = false;
+        if (updateDialog != null) { updateDialog.Activate(); return; }
+        if (updateCheck != null || closing) return; // Its answer or the checking window is half a second away at most.
+        if (updateDownload != null || pendingUpdateSetup != null) { ShowUpdateDialog(FillWithCurrentState); return; }
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        updateCheck = cancel;
         try
         {
-            var update = await RefreshUpdateAsync();
-            if (closing) return;
-            if (update == null) new UpdateDialog(this, latestRelease, false).ShowDialog();
-            else Update_Click(sender, e);
+            var check = RefreshUpdateAsync(cancel.Token);
+            if (await Task.WhenAny(check, Task.Delay(checkingDelay)) != check)
+                // Queued, because the window is modal and this method has to go on to wait for the answer.
+                _ = Dispatcher.InvokeAsync(() =>
+                {
+                    if (!check.IsCompleted && updateDialog == null) ShowUpdateDialog(dialog => dialog.ShowChecking(() => { if (updateCheck == cancel) { updateCheck = null; cancel.Cancel(); } }));
+                });
+            string? failure = null;
+            try { await check; }
+            catch (Exception ex) { failure = DescribeCheckFailure(ex); }
+            if (updateCheck != cancel) return; // Canceled.
+            updateCheck = null;
+            // The sidebar button may have opened the window in the meantime; that one stays as it is.
+            if (updateDialog is { IsChecking: false }) { updateDialog.Activate(); return; }
+            ShowUpdateDialog(dialog => { if (failure != null) dialog.ShowCheckFailed(failure); else FillWithCurrentState(dialog); });
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { MessageBox.Show(this, $"WBTunes couldn't check for updates. {DescribeCheckFailure(ex)}", "Check for Updates", MessageBoxButton.OK, MessageBoxImage.Warning); }
-        finally { CheckForUpdatesMenu.IsEnabled = true; }
+        finally { if (updateCheck == cancel) updateCheck = null; }
     }
 
-    /// <summary>Says why GitHub didn't answer in words a user can act on.</summary>
-    static string DescribeCheckFailure(Exception ex) => ex switch
+    void Update_Click(object sender, RoutedEventArgs e)
     {
-        System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests } =>
-            $"GitHub is limiting how often this computer can ask. Try again in an hour, or see the releases at {HelpLinks.Releases}.",
-        System.Net.Http.HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound } =>
-            $"GitHub didn't find a WBTunes release. See {HelpLinks.Releases}.",
-        System.Net.Http.HttpRequestException or TaskCanceledException => "GitHub couldn't be reached. Check the internet connection and try again.\n\n" + ex.Message,
-        _ => ex.Message,
-    };
+        if (updateDialog != null) updateDialog.Activate();
+        else if (updateDownload != null || pendingUpdateSetup != null || availableUpdate != null) ShowUpdateDialog(FillWithCurrentState);
+    }
 
-    async void Update_Click(object sender, RoutedEventArgs e)
+    /// <summary>Fills the open update window with another state, or opens it and carries out the choice made there.</summary>
+    void ShowUpdateDialog(Action<UpdateDialog> fill, bool whileClosing = false)
     {
-        if (busy) { MessageBox.Show(this, "Wait for the current operation to finish before updating WBTunes.", "WBTunes"); return; }
-        if (pendingUpdateSetup != null) { ConfirmInstallUpdate(); return; }
-        if (availableUpdate is not { } update || updateDownloading) return;
-        if (new UpdateDialog(this, update, true).ShowDialog() != true) return;
-        updateDownloading = true;
-        UpdateButton.IsEnabled = false;
-        UpdateButtonText.Text = "Downloading update…";
+        if (closing && !whileClosing) return;
+        if (updateDialog != null) { fill(updateDialog); return; }
+        var dialog = new UpdateDialog(this);
+        fill(dialog);
+        updateDialog = dialog;
+        try { dialog.ShowDialog(); }
+        finally { updateDialog = null; }
+        dialog.Chosen?.Invoke();
+    }
+
+    void FillWithCurrentState(UpdateDialog dialog)
+    {
+        if (updateDownload is { } download) dialog.ShowDownloading(updateDownloadSize, updateDownloaded, () => { if (updateDownload == download) download.Cancel(); });
+        else if (pendingUpdateSetup != null) dialog.ShowReady(pendingUpdateVersion, () => busy, InstallPendingUpdate);
+        else if (availableUpdate is { } update) dialog.ShowAvailable(update, () => _ = DownloadUpdateAsync(update));
+        else dialog.ShowUpToDate(latestRelease);
+    }
+
+    async Task DownloadUpdateAsync(AvailableUpdate update)
+    {
+        if (updateDownload != null || pendingUpdateSetup != null || closing) return;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        updateDownload = cancel; updateDownloaded = 0; updateDownloadSize = update.Size;
+        SetUpdateButton("Downloading update…", "Downloading update", $"WBTunes {update.Version} is downloading. Click to see how far it is or to cancel it.");
+        string? failure = null;
         try
         {
-            var progress = new Progress<double>(p => UpdateButtonText.Text = $"Downloading update… {p:P0}");
-            var setup = await UpdateService.DownloadAsync(update, progress, lifetime.Token);
-            pendingUpdateSetup = setup; pendingUpdateVersion = update.Version;
-            updateDownloading = false;
-            UpdateButtonText.Text = "Restart to update"; UpdateButton.IsEnabled = true;
-            UpdateButton.ToolTip = $"WBTunes {update.Version} is downloaded. Click to install it.";
-            ConfirmInstallUpdate();
+            var progress = new Progress<double>(done =>
+            {
+                if (updateDownload != cancel) return;
+                updateDownloaded = done; UpdateButtonText.Text = $"Downloading update… {done:P0}"; updateDialog?.SetDownloaded(done);
+            });
+            var setup = await UpdateService.DownloadAsync(update, progress, cancel.Token);
+            if (!cancel.IsCancellationRequested) { pendingUpdateSetup = setup; pendingUpdateVersion = update.Version; }
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception ex)
+        catch (Exception ex) { if (!cancel.IsCancellationRequested) failure = DescribeDownloadFailure(ex); }
+        if (cancel.IsCancellationRequested) UpdateService.DiscardPartialDownload(update);
+        updateDownload = null;
+        if (pendingUpdateSetup != null)
         {
-            updateDownloading = false; UpdateButton.IsEnabled = true; UpdateButtonText.Text = "Update Available";
-            ShowNotice($"The update couldn't be downloaded: {ex.Message}", warning: true);
+            SetUpdateButton("Restart to update", "Restart to update", $"WBTunes {update.Version} is downloaded. Click to install it.");
+            ShowUpdateDialog(FillWithCurrentState);
+            return;
         }
+        OfferUpdateInSidebar(update);
+        if (failure != null) ShowUpdateDialog(dialog => dialog.ShowDownloadFailed(failure));
     }
 
-    void ConfirmInstallUpdate()
+    void InstallPendingUpdate()
     {
-        if (busy) { MessageBox.Show(this, "Wait for the current operation to finish before updating WBTunes.", "WBTunes"); return; }
-        if (MessageBox.Show(this, $"WBTunes {pendingUpdateVersion} is ready. Close WBTunes to install it and reopen?", "Update ready", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         installPendingUpdate = true;
         Close();
     }
@@ -116,6 +157,33 @@ public partial class MainWindow
     {
         if (!installPendingUpdate || pendingUpdateSetup == null) return;
         try { UpdateService.LaunchInstallerAfterExit(pendingUpdateSetup, pendingUpdateVersion ?? ""); }
-        catch (Exception ex) { MessageBox.Show(this, $"The update couldn't be started: {ex.Message}\n\nRun {pendingUpdateSetup} to install it.", "WBTunes", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { ShowUpdateDialog(dialog => dialog.ShowInstallFailed($"{ex.Message}\n\nWBTunes will close now. To install the update, run {pendingUpdateSetup}."), whileClosing: true); }
+    }
+
+    /// <summary>Says why GitHub didn't answer in words a user can act on.</summary>
+    static string DescribeCheckFailure(Exception ex) => ex switch
+    {
+        NoReleaseException or HttpRequestException { StatusCode: HttpStatusCode.NotFound } => $"GitHub has no WBTunes release to install. Try again later, or see {HelpLinks.Releases}.",
+        HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests } => "GitHub is limiting how often this computer can ask. Try again in an hour.",
+        HttpRequestException { StatusCode: not null } => "GitHub is having a problem. Try again later.",
+        HttpRequestException or IOException or OperationCanceledException => "GitHub couldn't be reached. Check the internet connection, then try again.",
+        _ => $"GitHub's answer couldn't be read. Try again later, or see {HelpLinks.Releases}.",
+    };
+
+    static string DescribeDownloadFailure(Exception ex)
+    {
+        const string retry = "choose Help > Check for Updates to try again.";
+        return ex switch
+        {
+            HttpRequestException { StatusCode: HttpStatusCode.NotFound } => "GitHub no longer has this installer. Choose Help > Check for Updates to look for a newer one.",
+            HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests } => $"GitHub is limiting how often this computer can ask. Wait an hour, then {retry}",
+            HttpRequestException { StatusCode: not null } => $"GitHub is having a problem. Wait a while, then {retry}",
+            HttpRequestException => $"GitHub couldn't be reached. Check the internet connection, then {retry}",
+            InvalidDataException => $"The downloaded installer was damaged, so WBTunes deleted it. C{retry[1..]}",
+            // A connection that breaks partway is reported as a file error too.
+            HttpIOException or OperationCanceledException or IOException { InnerException: System.Net.Sockets.SocketException } => $"The connection to GitHub was lost. Check the internet connection, then {retry}",
+            IOException or UnauthorizedAccessException => $"The installer couldn't be saved in {UpdateService.WorkDirectory}. {ex.Message} Check that the drive has free space, then {retry}",
+            _ => $"{ex.Message} C{retry[1..]}",
+        };
     }
 }
