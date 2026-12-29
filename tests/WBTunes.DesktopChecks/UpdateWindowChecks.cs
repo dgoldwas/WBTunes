@@ -133,11 +133,17 @@ internal static class UpdateWindowChecks
         void Check() => Later(() => check.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
         void Pill() => Later(() => { if (pill is { IsEnabled: true, IsVisible: true }) Click(pill); });
         void Press(Shown shown, string label) => Later(() => { if (shown.Button(label).IsEnabled) Click(shown.Button(label)); });
-        void Escape(Shown shown) => Later(() =>
+        void Escape(Shown shown) => Type(shown, Key.Escape);
+        void Type(Shown shown, Key key) => Later(() =>
         {
             var source = PresentationSource.FromVisual(shown.Window)!;
-            InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
+            foreach (var step in new[] { Keyboard.KeyDownEvent, Keyboard.KeyUpEvent })
+                if (!source.IsDisposed) InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = step });
         });
+        void ExpectFocusOnLater(Shown shown)
+        {
+            if (FocusManager.GetFocusedElement(shown.Window) != shown.Button("Later")) throw new Exception($"the focus starts on {(FocusManager.GetFocusedElement(shown.Window) as Button)?.Content ?? "nothing"} instead of Later");
+        }
         async Task Gone(string how) { if (!await Until(() => Dialogs().Length == 0)) throw new Exception($"{how} didn't close the window"); }
         async Task Case(string name, Func<Task> body)
         {
@@ -261,7 +267,9 @@ internal static class UpdateWindowChecks
                     if (!IsDownloading()) throw new Exception("Close stopped the download");
                 }
                 Check(); var last = await Wait("Downloading the update"); gate.SetResult();
-                if ((await Wait("The update is ready")).Window != last.Window) throw new Exception("the finished download opened another window");
+                var ready = await Wait("The update is ready");
+                if (ready.Window != last.Window) throw new Exception("the finished download opened another window");
+                ExpectFocusOnLater(ready);
             });
             await Case("Canceling a download", async () =>
             {
@@ -293,11 +301,13 @@ internal static class UpdateWindowChecks
             await Case("Ready to install", async () =>
             {
                 var gate = new TaskCompletionSource(); await StartDownload(gate); gate.SetResult();
-                var ready = $"WBTunes will close, install {New} and reopen.";
-                foreach (var how in new[] { "Later", "Esc" })
+                var ready = $"WBTunes will close, install {New} and reopen. Windows will ask for permission.";
+                // It opens by itself while someone may be typing, so a stray Enter or Space must not install.
+                foreach (var how in new[] { "Enter", "Space", "Later", "Esc" })
                 {
                     var shown = await Wait("The update is ready"); Expect(shown, "Update ready", ready, ["Later", "Install now"], "Install now");
-                    if (how == "Later") Press(shown, how); else Escape(shown);
+                    ExpectFocusOnLater(shown);
+                    if (how == "Later") Press(shown, how); else Type(shown, how switch { "Enter" => Key.Enter, "Space" => Key.Space, _ => Key.Escape });
                     await Gone(how); if ((bool)Field("installPendingUpdate").GetValue(window)!) throw new Exception($"{how} installs");
                     Check();
                 }

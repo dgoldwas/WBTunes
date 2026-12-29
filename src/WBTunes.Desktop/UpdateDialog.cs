@@ -78,11 +78,14 @@ internal sealed class UpdateDialog : Window
     public void ShowReady(string? version, Func<bool> busy, Action install)
     {
         var button = Choice("Install now", install, primary: true);
-        Fill(ReadyTitle, "The update is ready", "", null, Dismiss("Later"), button);
+        var later = Dismiss("Later");
+        Fill(ReadyTitle, "The update is ready", "", null, later, button);
+        // This can open by itself while someone is typing, so a stray Enter or Space must mean Later.
+        if (IsLoaded) later.Focus(); else later.Loaded += (_, _) => later.Focus();
         void Refresh()
         {
             button.IsEnabled = !busy();
-            details!.Text = $"WBTunes will close, install {version} and reopen." + (button.IsEnabled ? "" : "\n\nWBTunes is still working on your library. Let that finish first.");
+            details!.Text = $"WBTunes will close, install {version} and reopen. Windows will ask for permission." + (button.IsEnabled ? "" : "\n\nWBTunes is still working on your library. Let that finish first.");
         }
         Refresh();
         EventHandler tick = (_, _) => Refresh();
