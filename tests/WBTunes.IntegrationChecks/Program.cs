@@ -108,6 +108,12 @@ try
         for (var id = 1; id <= 100000; id++) { idParameter.Value = id; insert.ExecuteNonQuery(); }
         transaction.Commit();
     }
+    // More choices in the column browser than SQLite takes alternatives in one condition.
+    var chosenAlbums = Enumerable.Range(0, 3000).Select(i => (i % 2 == 0 ? "ALBUM " : "Album ") + i).ToList();
+    var chosenArtists = Enumerable.Range(0, 250).Select(i => $"Artist {i}").Concat(Enumerable.Range(0, 1000).Select(i => $"Nobody {i}")).ToList();
+    Check(largeVisualStore.CountTracks(new TrackQuery { Albums = chosenAlbums }) == 60000 && largeVisualStore.CountTracks(new TrackQuery { Albums = chosenAlbums.Append("Björk").ToList() }) == 60000
+        && largeVisualStore.QueryQueue(new TrackQuery { Albums = chosenAlbums, Artists = chosenArtists }).Count == 30000 && largeVisualStore.CountTracks(new TrackQuery { AlbumArtists = chosenArtists }) == 50000,
+        "Thousands of albums or artists chosen in the column browser filter the list");
     var visualBenchTimer = Stopwatch.StartNew();
     var largeArtistPage = largeVisualStore.QueryVisualArtists(new TrackQuery(), 420, 61);
     var largeAlbumPage = largeVisualStore.QueryVisualAlbums(new TrackQuery(), 4900, 61, false, sortBy: "Album");

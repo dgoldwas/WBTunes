@@ -168,6 +168,22 @@
   <Style x:Key="FilterChip" TargetType="Border"><Setter Property="Height" Value="26"/><Setter Property="CornerRadius" Value="13"/><Setter Property="Background" Value="{DynamicResource QuietFillHover}"/><Setter Property="Padding" Value="10,0,4,0"/><Setter Property="Margin" Value="0,3,6,3"/><Setter Property="TextElement.FontSize" Value="12"/></Style>
   <!-- News that needs no answer: a toast at the bottom right of the content. -->
   <Style x:Key="Toast" TargetType="Border"><Setter Property="Background" Value="{DynamicResource ToastBackground}"/><Setter Property="BorderBrush" Value="{DynamicResource ToastBorder}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="14,11,8,11"/><Setter Property="Margin" Value="0,8,0,0"/></Style>
+  <!-- Right-clicking in the column browser: acts on every song of what is chosen there, whatever is selected in the list below. -->
+  <ContextMenu x:Key="BrowserMenu" Opened="CommandMenu_Opened">
+   <MenuItem Tag="Play" Header="Play" Click="Play_Click"/>
+   <MenuItem Tag="Shuffle" Header="Shuffle" Click="ShuffleView_Click"/>
+   <MenuItem Tag="PlayNext" Header="Play next" Click="PlayNext_Click"/>
+   <MenuItem Tag="AddToQueue" Header="Add to queue" Click="AddToQueue_Click"/>
+   <MenuItem Tag="AddToPlaylist" Header="Add to playlist" SubmenuOpened="AddAlbumToPlaylist_Opened"><MenuItem Header="Loading…" IsEnabled="False"/></MenuItem>
+   <Separator/>
+   <MenuItem Tag="EditDetails" Header="Edit details" Click="Edit_Click"/>
+   <MenuItem Tag="Convert" Header="Convert…" Click="Convert_Click"/>
+   <MenuItem Tag="CopyPath" Header="Copy as Path" Click="CopyPaths_Click"/>
+   <MenuItem Tag="Reveal" Header="Show in Explorer" Click="Reveal_Click"/>
+   <Separator/>
+   <MenuItem Tag="RemoveOccurrences" Header="Remove selected occurrences from this playlist" Click="RemoveFromPlaylist_Click"/>
+   <MenuItem Tag="RemoveFromLibrary" Header="Remove from library…" Style="{StaticResource DangerMenuItem}" Click="RemoveFromLibrary_Click"/>
+  </ContextMenu>
  </Window.Resources>
  <Grid x:Name="RootGrid"><Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="32"/><RowDefinition Height="*"/></Grid.RowDefinitions>
  <!-- Top bar, as in the other Warm Butter apps. First row: icon, wordmark, the open view's name, the gear for Preferences, and

@@ -387,12 +387,6 @@ internal static class Program
                 Console.WriteLine("PASS Clean Up Album Folders covers the whole list once every song on the page is selected");
                 var albumFacet = ((Dictionary<string, ListBox>)windowType.GetField("facetLists", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!)["Album"];
                 var targetAlbum = albumFacet.Items.Cast<object>().First(x => Equals(x.GetType().GetProperty("Value")!.GetValue(x), "Playlist album"));
-                async Task<IReadOnlyList<WBTunes.Core.Track>> FacetAlbum(string album) => await (Task<IReadOnlyList<WBTunes.Core.Track>>)windowType.GetMethod("FacetAlbumTracksAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, new object[] { album })!;
-                var albumRow = (ListBoxItem)albumFacet.ItemContainerGenerator.ContainerFromItem(targetAlbum); var chosenBefore = albumFacet.SelectedItem;
-                albumRow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Right) { RoutedEvent = Mouse.PreviewMouseDownEvent });
-                if (!ReferenceEquals(albumFacet.SelectedItem, chosenBefore) || !Equals(albumFacet.ContextMenu?.Items.OfType<MenuItem>().Single().Header, "Show in Explorer")) throw new Exception("Right-clicking an album in the browser changed the filter or has no Show in Explorer");
-                if ((await FacetAlbum("Keep album")).Single().Id != otherAlbumTrack || (await FacetAlbum("Playlist album")).Count != 502) throw new Exception("Show in Explorer did not find the album that was right-clicked");
-                Console.WriteLine("PASS Right-clicking an album in the browser offers Show in Explorer and leaves the filter alone");
                 if (MainWindow.PathText(new[] { liveStore.GetTrack(firstPlaylistTrack)!, liveStore.GetTrack(secondPlaylistTrack)! }) != $"\"{firstPlaylistFile}\"{Environment.NewLine}\"{secondPlaylistFile}\"") throw new Exception("Copy as Path did not give each full path on its own line");
                 Console.WriteLine("PASS Copy as Path gives each song's full path on its own line");
                 albumFacet.SelectedItems.Clear(); albumFacet.SelectedItems.Add(targetAlbum);
@@ -1375,6 +1369,7 @@ internal static class Program
                 var closing = new TaskCompletionSource();
                 await ConvertChecks.RunAsync(window);
                 await MenuCommandChecks.RunAsync(window);
+                await BrowserMenuChecks.RunAsync(window);
                 window.Closing += (_, _) => closing.TrySetResult();
                 quit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));

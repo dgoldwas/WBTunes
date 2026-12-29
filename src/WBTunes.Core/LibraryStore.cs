@@ -534,12 +534,7 @@ public sealed partial class LibraryStore
             }
         foreach (var (name, values) in new[] { ("album", q.Albums), ("genre", q.Genres), ("composer", q.Composers), ("grouping_name", q.Groupings) })
             if (values.Count > 0)
-            {
-                var terms = new List<string>();
-                var collation = values.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
-                for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{name}_{i}"; terms.Add($"t.{name}={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
-                clauses.Add("(" + string.Join(" OR ", terms) + ")");
-            }
+                clauses.Add("(" + AnyOf(values, $"t.{name}", name, ignoreCase: true, cmd, prefix) + ")");
         AddArtistChoices(q.Artists, "t.artist", "artist", q.CompilationArtistGroup && !q.CompilationArtistGroupOnAlbumArtist, cmd, clauses, prefix);
         AddArtistChoices(q.AlbumArtists, "coalesce(nullif(trim(t.album_artist),''),t.artist)", "album_artist", q.CompilationArtistGroup && q.CompilationArtistGroupOnAlbumArtist, cmd, clauses, prefix);
         AddNumericChoices(q.Years, "t.year", "year", cmd, clauses, prefix);
@@ -552,13 +547,7 @@ public sealed partial class LibraryStore
         AddNumericChoices(q.EnabledStates, "t.enabled", "enabled", cmd, clauses, prefix);
         AddStringChoices(q.DateAddedDays.Select(day => day == "Unknown" ? "" : day).ToArray(), "substr(coalesce(t.date_added,''),1,10)", "date_added_day", cmd, clauses, prefix);
         AddStringChoices(q.LastPlayedDays.Select(day => day == "Never" ? "" : day).ToArray(), "substr(max(coalesce(t.last_played,''),coalesce(t.local_last_played,'')),1,10)", "last_played_day", cmd, clauses, prefix);
-        if (q.Kinds.Count > 0)
-        {
-            var terms = new List<string>();
-            var collation = q.Kinds.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
-            for (var i = 0; i < q.Kinds.Count; i++) { var parameter = $"${prefix}kind_{i}"; terms.Add($"t.kind={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, q.Kinds[i]); }
-            clauses.Add("(" + string.Join(" OR ", terms) + ")");
-        }
+        if (q.Kinds.Count > 0) clauses.Add("(" + AnyOf(q.Kinds, "t.kind", "kind", ignoreCase: true, cmd, prefix) + ")");
         if (q.MediaCategory != null)
         {
             if (!MediaCategories.IsValid(q.MediaCategory)) throw new ArgumentException("Unknown media category.");
@@ -799,17 +788,25 @@ public sealed partial class LibraryStore
     }
     private static void AddStringChoices(IReadOnlyList<string> values, string expression, string parameterName, SqliteCommand cmd, List<string> clauses, string prefix)
     {
-        if (values.Count == 0) return;
-        var terms = new List<string>();
-        for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{parameterName}_{i}"; terms.Add($"{expression}={parameter}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
-        clauses.Add("(" + string.Join(" OR ", terms) + ")");
+        if (values.Count > 0) clauses.Add("(" + AnyOf(values, expression, parameterName, ignoreCase: false, cmd, prefix) + ")");
+    }
+    /// <summary>The condition that a text field is one of <paramref name="values"/>. SQLite refuses a condition with more than 1,000 alternatives, so
+    /// a long list, such as thousands of albums chosen in the column browser, is looked up in one parameter instead.</summary>
+    private static string AnyOf(IReadOnlyList<string> values, string expression, string parameterName, bool ignoreCase, SqliteCommand cmd, string prefix)
+    {
+        var collation = !ignoreCase ? "" : values.Any(value => !value.All(char.IsAscii)) ? " COLLATE WBTUNES_NOCASE" : " COLLATE NOCASE";
+        if (values.Count > 500)
+        {
+            var list = $"${prefix}{parameterName}_list"; cmd.Parameters.AddWithValue(list, JsonSerializer.Serialize(values));
+            return $"{expression}{collation} IN (SELECT value FROM json_each({list}))";
+        }
+        return string.Join(" OR ", values.Select((value, i) => { var parameter = $"${prefix}{parameterName}_{i}"; cmd.Parameters.AddWithValue(parameter, value); return $"{expression}={parameter}{collation}"; }));
     }
     private static void AddArtistChoices(IReadOnlyList<string> values, string expression, string parameterName, bool includeCompilations, SqliteCommand cmd, List<string> clauses, string prefix)
     {
         if (values.Count == 0 && !includeCompilations) return;
         var terms = new List<string>();
-        var collation = values.Any(value => !value.All(char.IsAscii)) ? "WBTUNES_NOCASE" : "NOCASE";
-        for (var i = 0; i < values.Count; i++) { var parameter = $"${prefix}{parameterName}_{i}"; terms.Add($"{expression}={parameter} COLLATE {collation}"); cmd.Parameters.AddWithValue(parameter, values[i]); }
+        if (values.Count > 0) terms.Add(AnyOf(values, expression, parameterName, ignoreCase: true, cmd, prefix));
         if (includeCompilations) terms.Add("t.compilation!=0");
         clauses.Add("(" + string.Join(" OR ", terms) + ")");
     }

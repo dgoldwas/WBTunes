@@ -42,6 +42,10 @@ Use **Edit → Preferences → Advanced → Back up library database**. Copying 
 
 Drag files or folders from Explorer onto the window, onto the library or onto a playlist. Or use **File → Add audio files…** or **Import audio folder…**. Folders are searched all the way down, and songs already in the library aren't added twice.
 
+### How do I edit, convert or play several albums at once?
+
+Select the albums in the column browser with Ctrl or Shift, then right-click one of them. The commands act on every song listed for those albums, so you don't have to select the songs too. This works in the other columns as well, such as Genre and Artist. If the browser is hidden, turn on **View → Column browser**.
+
 ### How do I copy songs or an album to a folder or USB drive?
 
 Drag them from WBTunes to the desktop or a folder in Explorer. Select several songs to copy them together, or drag an album's cover from Albums to take the whole album. From a Home Sharing library, drag selected songs or an album in the column browser directly to the folder. You don't need to import the songs first. The originals stay in place.

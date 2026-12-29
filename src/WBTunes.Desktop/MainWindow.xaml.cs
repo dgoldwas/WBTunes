@@ -400,7 +400,9 @@ public partial class MainWindow : Window
     }
     /// <summary>The library, section or playlist whose songs are in the list.</summary>
     string? shownTracksKey;
-    async Task RefreshAsync()
+    Task RefreshAsync() => latestRefresh = RefreshViewAsync();
+    Task latestRefresh = Task.CompletedTask;
+    async Task RefreshViewAsync()
     {
         if (!IsLoaded || closing)
             return;
@@ -960,7 +962,8 @@ public partial class MainWindow : Window
             var list = new ListBox { SelectionMode = SelectionMode.Extended, DisplayMemberPath = nameof(FacetChoice.Label), ItemContainerStyle = FacetItemStyle };
             VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
             list.SelectionChanged += Facet_Changed;
-            if (field == "Album") { list.PreviewKeyDown += AlbumFacet_KeyDown; AddAlbumFacetMenu(list); }
+            if (field == "Album") list.PreviewKeyDown += AlbumFacet_KeyDown;
+            list.ContextMenu = BrowserMenu; list.PreviewMouseRightButtonDown += Facet_RightClick;
             list.PreviewMouseLeftButtonDown += Facet_Pressed; list.PreviewMouseLeftButtonUp += Facet_Released; list.PreviewMouseMove += Facet_Move;
             var group = new GroupBox { Header = field == "Artist" && UseAlbumArtists.IsChecked == true ? "Album artist" : label, Content = list };
             Grid.SetColumn(group, i * 2); FacetGrid.Children.Add(group); facetLists[field] = list; facetOrder.Add(field);
@@ -1690,7 +1693,7 @@ public partial class MainWindow : Window
         catch (System.Runtime.InteropServices.ExternalException) { ShowNotice("The clipboard is in use. Try again.", warning: true); }
     }
     IEnumerable<Track> SelectedTracksInDisplayOrder() => allResultsSelected ? Selection() : TracksGrid.Items.OfType<TrackRow>().Where(row => TracksGrid.SelectedItems.Contains(row)).Select(row => row.Track);
-    async void CopyTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(await CommandSongsAsync(SelectedTracksInDisplayOrder, openAlbum: true), false);
+    async void CopyTracks_Click(object sender, RoutedEventArgs e) => CopyTracks(await CommandSongsAsync(sender, SelectedTracksInDisplayOrder, openAlbum: true), false);
     void CutTracks_Click(object sender, RoutedEventArgs e) { if (SongListShowing) CopyTracks(SelectedTracksInDisplayOrder(), true); }
     async void PasteTracks_Click(object sender, RoutedEventArgs e)
     {
@@ -1721,7 +1724,7 @@ public partial class MainWindow : Window
     async void AddToPlaylist_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var selection = await CommandSongsAsync(Selection, openAlbum: true);
+        var selection = await CommandSongsAsync(sender, Selection, openAlbum: true);
         if (selection.Count == 0)
             return;
         var choices = PlaylistTargets;
@@ -1733,9 +1736,10 @@ public partial class MainWindow : Window
     /// <summary>The playlists songs can be added to: regular ones, not folders or smart playlists.</summary>
     IReadOnlyList<Playlist> PlaylistTargets => playlists.Where(p => !p.IsFolder && !p.IsSmart).ToArray();
     /// <summary>Adds <paramref name="tracks"/> to <paramref name="target"/>, or to a new playlist named by the user when it is null.</summary>
-    async Task AddTracksToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target)
+    Task AddTracksToPlaylistAsync(IReadOnlyList<Track> tracks, Playlist? target) => AddSongsToPlaylistAsync(tracks.Select(t => t.Id).ToArray(), target);
+    async Task AddSongsToPlaylistAsync(IReadOnlyList<long> songs, Playlist? target)
     {
-        if (RemoteView || tracks.Count == 0) return;
+        if (RemoteView || songs.Count == 0) return;
         try
         {
             long id; string name;
@@ -1747,7 +1751,7 @@ public partial class MainWindow : Window
                 id = await Task.Run(() => store.CreatePlaylist(name, SelectedFolder()));
             }
             else { id = target.Id; name = target.Name; }
-            var result = await Task.Run(() => store.AddNewTracksToPlaylist(id, tracks.Select(t => t.Id)));
+            var result = await Task.Run(() => store.AddNewTracksToPlaylist(id, songs));
             await ReloadPlaylistsAsync();
             PlaylistCopyNotice(result.Added, result.Skipped, name);
         }
@@ -1765,12 +1769,12 @@ public partial class MainWindow : Window
             row.IsSelected = true;
         }
     }
-    void ReducePlayCount_Click(object sender, RoutedEventArgs e) => AdjustPlayCountsAsync(increase: false);
-    void IncreasePlayCount_Click(object sender, RoutedEventArgs e) => AdjustPlayCountsAsync(increase: true);
-    async void AdjustPlayCountsAsync(bool increase)
+    void ReducePlayCount_Click(object sender, RoutedEventArgs e) => AdjustPlayCountsAsync(sender, increase: false);
+    void IncreasePlayCount_Click(object sender, RoutedEventArgs e) => AdjustPlayCountsAsync(sender, increase: true);
+    async void AdjustPlayCountsAsync(object sender, bool increase)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only."; return; }
-        var ids = (await CommandSongsAsync(Selection)).Select(t => t.Id).Distinct().ToArray();
+        var ids = (await CommandSongsAsync(sender, Selection)).Select(t => t.Id).Distinct().ToArray();
         if (ids.Length == 0) return;
         var title = increase ? "Increase play count" : "Reduce play count";
         var prompt = increase
@@ -1796,7 +1800,7 @@ public partial class MainWindow : Window
     async void RemoveFromLibrary_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        await RemoveTracksAsync(await CommandSongsAsync(Selection, mustShow: true), AlbumGalleryShowing ? visualLibrary!.SelectedAlbumName : null);
+        await RemoveTracksAsync(await CommandSongsAsync(sender, Selection, mustShow: true), AlbumGalleryShowing && !FromBrowser(sender) ? visualLibrary!.SelectedAlbumName : null);
     }
     /// <summary>Asks, then removes <paramref name="tracks"/> from the library and every playlist, and their audio files if the user chooses.</summary>
     /// <param name="album">The album the songs make up, named in the question; null for a selection.</param>
@@ -1845,38 +1849,24 @@ public partial class MainWindow : Window
     async void RemoveFromPlaylist_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
+        if (FromBrowser(sender)) { await RemoveBrowserSongsFromPlaylistAsync(); return; }
         if (!SongListShowing || playlistId == null || playlists.FirstOrDefault(p => p.Id == playlistId)?.IsSmart == true)
             return;
         var positions = Selection().Where(t => t.PlaylistPosition.HasValue).Select(t => t.PlaylistPosition!.Value).ToArray();
         await Task.Run(() => store.RemovePlaylistPositions(playlistId.Value, positions));
         await RefreshAsync();
     }
-    bool removingBrowserAlbums;
     async void AlbumFacet_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Delete || sender is not ListBox list || SelectedValues(list).Count == 0) return;
         e.Handled = true;
-        if (removingBrowserAlbums) return;
         if (RemoteView || playlistId is not long id || playlists.FirstOrDefault(p => p.Id == id) is not { IsFolder: false, IsSmart: false })
         {
             Status.Text = "Select a regular playlist to remove albums from it.";
             return;
         }
-        var query = Query(paged: false);
-        removingBrowserAlbums = true;
-        try
-        {
-            var count = await Task.Run(() =>
-            {
-                var positions = store.QueryTracks(query).Where(track => track.PlaylistPosition.HasValue).Select(track => track.PlaylistPosition!.Value).ToArray();
-                if (positions.Length > 0) store.RemovePlaylistPositions(id, positions);
-                return positions.Length;
-            });
-            await RefreshAsync();
-            Status.Text = $"Removed {count:N0} tracks from the playlist.";
-        }
-        catch (Exception ex) { ShowNotice($"Could not remove the selected albums from the playlist. {ex.Message}", warning: true); }
-        finally { removingBrowserAlbums = false; }
+        browserMenuField = "Album"; browserMenuChoice = SelectedValues(list);
+        await RemoveBrowserSongsFromPlaylistAsync();
     }
     async Task MovePlaylistAsync(int delta)
     {
@@ -2386,7 +2376,11 @@ public partial class MainWindow : Window
         }
         return null;
     }
-    async void Edit_Click(object sender, RoutedEventArgs e) => await EditDetailsForViewAsync(openArtwork: false);
+    async void Edit_Click(object sender, RoutedEventArgs e)
+    {
+        if (!FromBrowser(sender)) await EditDetailsForViewAsync(openArtwork: false);
+        else if (await BrowserSongsAsync() is { Count: > 0 } tracks) await EditDetailsAsync(openArtwork: false, tracks.ToList());
+    }
     async void EditArtwork_Click(object sender, RoutedEventArgs e) => await EditDetailsForViewAsync(openArtwork: true);
     /// <summary>Get Info acts on what the showing view has selected: the focused album or songs in the album gallery, the song list's selection otherwise.</summary>
     async Task EditDetailsForViewAsync(bool openArtwork)
@@ -2418,7 +2412,8 @@ public partial class MainWindow : Window
         var tracks = given ?? Selection();
         if (tracks.Count == 0)
             return;
-        var fields = SongInfoFields(tracks);
+        // Comparing every field of hundreds of thousands of songs takes a while.
+        var fields = tracks.Count > PageSize ? await Task.Run(() => SongInfoFields(tracks)) : SongInfoFields(tracks);
         TrackRow[] Rows() => TracksGrid.Items.OfType<TrackRow>().ToArray();
         int SelectedIndex(TrackRow[] rows) => given == null && TracksGrid.SelectedItems.Count == 1 && TracksGrid.SelectedItem is TrackRow selected ? Array.IndexOf(rows, selected) : -1;
         async Task<Dialogs.SongInfoStep?> Step(Dialogs.TrackDetailsResult request)
@@ -2693,7 +2688,7 @@ public partial class MainWindow : Window
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var selection = (await CommandSongsAsync(Selection)).ToList();
+        var selection = (await CommandSongsAsync(sender, Selection)).ToList();
         if (selection.Count == 0)
         {
             MessageBox.Show(this, "Select the tracks you want to convert.");
@@ -2750,7 +2745,7 @@ public partial class MainWindow : Window
     async void Organize_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var tracks = await CommandSongsAsync(Selection);
+        var tracks = await CommandSongsAsync(sender, Selection);
         if (tracks.Count == 0)
         {
             MessageBox.Show(this, "Select tracks to organize. Use Ctrl+A to select the page, then \"Select all\" at the bottom of the list for every song it holds.");
@@ -2948,7 +2943,8 @@ public partial class MainWindow : Window
     async void Reveal_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        RevealTracks(await CommandSongsAsync(PageSelection, openAlbum: true));
+        if (FromBrowser(sender)) await RevealBrowserSongsAsync();
+        else RevealTracks(await CommandSongsAsync(sender, PageSelection, openAlbum: true));
     }
     /// <summary>Opens the folder of the first song that is still on disk, with its file selected.</summary>
     void RevealTracks(IReadOnlyList<Track> tracks)
@@ -3380,6 +3376,7 @@ public partial class MainWindow : Window
     }
     async void Play_Click(object sender, RoutedEventArgs e)
     {
+        if (FromBrowser(sender)) { await PlayBrowserSongsAsync(); return; }
         if (!AlbumGalleryShowing) { if (SongListShowing) await PlaySelectionAsync(); return; }
         try { await visualLibrary!.PlaySelectionAsync(); }
         catch (OperationCanceledException) { }
@@ -3390,17 +3387,18 @@ public partial class MainWindow : Window
         if (FindParent<DataGridRow>(e.OriginalSource as DependencyObject) != null)
             await PlaySelectionAsync();
     }
+    /// <summary>Plays the shared library's list from <paramref name="track"/>, one of those on this page.</summary>
+    async Task PlaySharedAsync(Track? track)
+    {
+        if (track == null || !remoteRows.ContainsKey(track.Id)) return;
+        sharedPlaybackClient = remoteClient; sharedPlaybackQuery = Query(); sharedPlaybackOffset = offset;
+        sharedPlaybackPage = page.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray();
+        sharedPlaybackIndex = Array.FindIndex(sharedPlaybackPage.ToArray(), item => item.Id == track.Id);
+        await PlaySharedTrackAsync();
+    }
     async Task PlaySelectionAsync()
     {
-        if (RemoteView)
-        {
-            var track = PageSelection().FirstOrDefault();
-            if (track == null || !remoteRows.ContainsKey(track.Id)) return;
-            sharedPlaybackClient = remoteClient; sharedPlaybackQuery = Query(); sharedPlaybackOffset = offset;
-            sharedPlaybackPage = page.Where(t => remoteRows.ContainsKey(t.Id)).Select(t => remoteRows[t.Id]).ToArray();
-            sharedPlaybackIndex = Array.FindIndex(sharedPlaybackPage.ToArray(), item => item.Id == track.Id);
-            await PlaySharedTrackAsync(); return;
-        }
+        if (RemoteView) { await PlaySharedAsync(PageSelection().FirstOrDefault()); return; }
         sharedPlaybackClient = null; sharedPlaybackId = 0;
         var selected = PageSelection().FirstOrDefault();
         if (selected == null)

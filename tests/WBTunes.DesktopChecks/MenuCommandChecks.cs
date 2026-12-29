@@ -14,14 +14,14 @@ internal static class MenuCommandChecks
 {
     const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
-    static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, Hidden)!.GetValue(owner)!;
-    static void Set(object owner, string name, object? value) => owner.GetType().GetField(name, Hidden)!.SetValue(owner, value);
-    static void Expect(bool condition, string message) { if (!condition) throw new Exception(message); }
-    static string Name(MenuItem item) => item.Header is TextBlock text ? text.Text : item.Header?.ToString() ?? "";
-    static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+    internal static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, Hidden)!.GetValue(owner)!;
+    internal static void Set(object owner, string name, object? value) => owner.GetType().GetField(name, Hidden)!.SetValue(owner, value);
+    internal static void Expect(bool condition, string message) { if (!condition) throw new Exception(message); }
+    internal static string Name(MenuItem item) => item.Header is TextBlock text ? text.Text : item.Header?.ToString() ?? "";
+    internal static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
 
     /// <summary>The methods a menu item runs when it is clicked or, for a submenu, opened.</summary>
-    static string Handlers(MenuItem item)
+    internal static string Handlers(MenuItem item)
     {
         var store = typeof(UIElement).GetProperty("EventHandlersStore", Hidden)!.GetValue(item);
         IEnumerable<string> For(RoutedEvent routed) => store == null ? [] :

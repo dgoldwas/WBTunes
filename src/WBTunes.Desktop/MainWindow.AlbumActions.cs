@@ -38,14 +38,14 @@ public partial class MainWindow : IAlbumActions
     }
     async Task IAlbumActions.EnqueueAsync(IReadOnlyList<Track> tracks, bool next)
     {
-        try { await EnqueueTracksAsync(tracks, next); }
+        try { await EnqueueAsync(tracks.Select(t => t.Id).ToArray(), next); }
         catch (Exception ex) { Report(ex); }
     }
-    async Task EnqueueTracksAsync(IReadOnlyList<Track> tracks, bool next)
+    async Task EnqueueAsync(IReadOnlyList<long> songs, bool next)
     {
-        if (tracks.Count == 0) return;
-        var entries = tracks.Select(t => new QueueEntry(t.Id, null)).ToArray();
-        var count = tracks.Count == 1 ? "1 song" : $"{tracks.Count:N0} songs";
+        if (songs.Count == 0) return;
+        var entries = songs.Select(id => new QueueEntry(id, null)).ToArray();
+        var count = songs.Count == 1 ? "1 song" : $"{songs.Count:N0} songs";
         // With nothing of our own playing there is no queue to add to, so the songs simply play.
         if (sharedPlaybackClient != null || current == null || queueIndex < 0 || queueIndex >= queue.Count)
         {

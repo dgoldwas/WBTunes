@@ -182,11 +182,13 @@ public partial class MainWindow
     void SearchBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) => UpdatePlayerRowLayout();
     void PlayerRow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdatePlayerRowLayout();
 
+    const string SharedNoShuffle = "Shuffle plays songs from your own library. Play songs from a shared library one list at a time.";
     async void ShuffleView_Click(object sender, RoutedEventArgs e)
     {
-        if (RemoteView) { Status.Text = "Shuffle plays songs from your own library. Play songs from a shared library one list at a time."; return; }
+        if (RemoteView) { Status.Text = SharedNoShuffle; return; }
         try
         {
+            if (FromBrowser(sender) && !await BrowserSettledAsync()) return;
             var query = Query(false);
             var first = (await Task.Run(() => store.QueryQueue(query))).FirstOrDefault();
             if (first == null) { Status.Text = "There's nothing in this list to shuffle."; return; }

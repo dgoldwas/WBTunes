@@ -12,7 +12,7 @@ public partial class MainWindow
     /// <param name="Tip">What the command does, for names that don't say enough.</param>
     /// <param name="Shortcut">For a key that runs the command only in some views.</param>
     sealed record MenuRule(Func<string?> Blocked, string? Tip = null, Func<string>? Shortcut = null);
-    Dictionary<string, MenuRule>? menuRules;
+    Dictionary<string, MenuRule>? menuRules, browserMenuRules;
 
     const string SharedReadOnly = "Shared libraries are read-only. Drag songs to a local playlist or library to copy them.";
 
@@ -25,8 +25,10 @@ public partial class MainWindow
     /// <param name="fromList">Reads the song list's selection.</param>
     /// <param name="openAlbum">Whether an open album stands for all its songs while none of them is selected.</param>
     /// <param name="mustShow">Whether some of the selected albums must be on the page showing.</param>
-    async Task<IReadOnlyList<Track>> CommandSongsAsync(Func<IEnumerable<Track>> fromList, bool openAlbum = false, bool mustShow = false)
+    /// <param name="sender">The menu item: in the column browser's menu it acts on the songs of what is chosen there instead.</param>
+    async Task<IReadOnlyList<Track>> CommandSongsAsync(object sender, Func<IEnumerable<Track>> fromList, bool openAlbum = false, bool mustShow = false)
     {
+        if (FromBrowser(sender)) return await BrowserSongsAsync();
         if (!HasCommandSongs(openAlbum, mustShow)) return [];
         if (!AlbumGalleryShowing) return fromList().ToArray();
         try { return await visualLibrary!.FocusedTracksAsync() ?? []; }
@@ -40,12 +42,14 @@ public partial class MainWindow
         return visualLibrary!.HasSelection && (!mustShow || visualLibrary.SelectionShowing) || openAlbum && visualLibrary.AlbumOpen;
     }
 
-    Dictionary<string, MenuRule> CreateMenuRules()
+    /// <param name="browser">For the column browser's menu, which acts on what is chosen in the browser whatever is selected below it.</param>
+    Dictionary<string, MenuRule> CreateMenuRules(bool browser = false)
     {
+        bool Has(bool openAlbum = false, bool mustShow = false) => browser ? BrowserHasSongs : HasCommandSongs(openAlbum, mustShow);
         Func<string?> Songs(string reason, string? shared = SharedReadOnly, bool openAlbum = false) => () =>
-            RemoteView && shared != null ? shared : HasCommandSongs(openAlbum) ? null : reason;
+            RemoteView && shared != null ? shared : Has(openAlbum) ? null : browser ? "There are no songs here." : reason;
         string? Occurrences() => RemoteView ? SharedReadOnly : OpenRegularPlaylist == null ? "Open a regular playlist first. Smart playlists choose their own songs."
-            : !SongListShowing ? "Show the playlist's song list first." : TracksGrid.SelectedItems.Count == 0 ? "Select songs in the playlist first." : null;
+            : browser ? BrowserRemovalBlocked : !SongListShowing ? "Show the playlist's song list first." : TracksGrid.SelectedItems.Count == 0 ? "Select songs in the playlist first." : null;
         return new()
         {
             ["Convert"] = new(Songs("Select the songs to convert first.", "Songs in a shared library can't be converted. Copy them into your library first."),
@@ -61,7 +65,9 @@ public partial class MainWindow
             ["EditArtwork"] = new(Songs("Select the songs or album first.", openAlbum: true)),
             ["BrowserOptions"] = new(() => ViewActions.Visibility == Visibility.Visible && !NowPlayingOpen ? null : "Show the songs or albums first."),
             ["Columns"] = new(ListOnly), ["AutoSizeColumns"] = new(ListOnly),
-            ["Play"] = new(Songs("Select what to play first.", shared: null, openAlbum: true), Shortcut: () => SongListShowing ? "Enter" : ""),
+            ["Play"] = new(Songs("Select what to play first.", shared: null, openAlbum: true), Shortcut: () => SongListShowing && !browser ? "Enter" : ""),
+            ["Shuffle"] = new(Songs("Select what to shuffle first.", SharedNoShuffle, openAlbum: true)),
+            ["EditDetails"] = new(Songs("Select the songs or album first.", openAlbum: true)),
             ["PlayNext"] = new(Songs("Select what to play next first.", openAlbum: true)),
             ["AddToQueue"] = new(Songs("Select what to add to the queue first.", openAlbum: true)),
             ["Stop"] = new(() => current == null && sharedPlaybackClient == null ? "Nothing is playing." : null),
@@ -70,12 +76,13 @@ public partial class MainWindow
             ["ShowInSongs"] = new(() => AlbumGalleryShowing && !NowPlayingOpen && visualLibrary!.SingleAlbum != null ? null : "Select or open one album in the album view first."),
             ["ArtistAlbums"] = new(() => AlbumGalleryShowing && !NowPlayingOpen && visualLibrary!.ArtistAlbum != null ? null : "Select one artist's album in the album view first."),
             // Delete removes songs from the library only in the library itself; in a playlist it takes them out of that playlist.
-            ["RemoveFromLibrary"] = new(() => RemoteView ? SharedReadOnly : HasCommandSongs(mustShow: true) ? null : HasCommandSongs() ? "The selected albums are on another page. Go to one of them first." : "Select what to remove first.",
-                Shortcut: () => SongListShowing && playlistId == null ? "Del" : ""),
+            ["RemoveFromLibrary"] = new(() => RemoteView ? SharedReadOnly : browser ? BrowserRemovalBlocked : HasCommandSongs(mustShow: true) ? null : HasCommandSongs() ? "The selected albums are on another page. Go to one of them first." : "Select what to remove first.",
+                Shortcut: () => SongListShowing && playlistId == null && !browser ? "Del" : ""),
             ["EditSmart"] = new(() => SelectedPlaylist?.IsSmart == true ? null : "Select a smart playlist in the sidebar first."),
             ["RenamePlaylist"] = new(() => settings.SidebarCollapsed ? "Show the sidebar first. The name is changed there." : SelectedPlaylist == null ? "Select a playlist or folder in the sidebar first." : null),
             ["DeletePlaylist"] = new(() => SelectedPlaylist == null ? "Select a playlist or folder in the sidebar first." : null),
-            ["RemoveOccurrences"] = new(Occurrences), ["MoveOccurrence"] = new(Occurrences),
+            // In the column browser the key works in the album column.
+            ["RemoveOccurrences"] = new(Occurrences, Shortcut: () => !browser || browserMenuField == "Album" ? "Del" : ""), ["MoveOccurrence"] = new(Occurrences),
             ["Disconnect"] = new(() => RemoteView ? null : "Open a shared library in the sidebar first."),
         };
         string? ListOnly() => SongListShowing ? null : "Show the song list first.";
@@ -95,11 +102,12 @@ public partial class MainWindow
     void CommandMenu_Opened(object sender, RoutedEventArgs e)
     {
         if (sender is not ItemsControl menu || sender is MenuItem && !ReferenceEquals(e.OriginalSource, sender)) return;
-        menuRules ??= CreateMenuRules();
+        if (ReferenceEquals(menu, BrowserMenu)) ChooseBrowserMenuSource();
+        var rules = ReferenceEquals(menu, BrowserMenu) ? browserMenuRules ??= CreateMenuRules(browser: true) : menuRules ??= CreateMenuRules();
         foreach (var item in menu.Items.OfType<MenuItem>())
         {
             if (item.Tag is not string name) continue;
-            var rule = menuRules[name];
+            var rule = rules[name];
             var reason = rule.Blocked();
             item.IsEnabled = reason == null;
             item.ToolTip = reason ?? rule.Tip;
@@ -114,20 +122,21 @@ public partial class MainWindow
         ArtistAlbumsMenu.Header = new TextBlock { Text = AlbumGalleryShowing && visualLibrary!.ArtistAlbum is { } album ? $"Show albums by {album.Artist}" : "Show albums by artist" };
     }
 
-    async void PlayNext_Click(object sender, RoutedEventArgs e) => await EnqueueSelectionAsync(next: true);
-    async void AddToQueue_Click(object sender, RoutedEventArgs e) => await EnqueueSelectionAsync(next: false);
-    async Task EnqueueSelectionAsync(bool next)
+    async void PlayNext_Click(object sender, RoutedEventArgs e) => await EnqueueSelectionAsync(sender, next: true);
+    async void AddToQueue_Click(object sender, RoutedEventArgs e) => await EnqueueSelectionAsync(sender, next: false);
+    async Task EnqueueSelectionAsync(object sender, bool next)
     {
         if (RemoteView) { Status.Text = SharedReadOnly; return; }
-        await ((IAlbumActions)this).EnqueueAsync(await CommandSongsAsync(SelectedTracksInDisplayOrder, openAlbum: true), next);
+        try { await EnqueueAsync(await CommandSongIdsAsync(sender, SelectedTracksInDisplayOrder), next); }
+        catch (Exception ex) { Report(ex); }
     }
     void AddAlbumToPlaylist_Opened(object sender, RoutedEventArgs e)
     {
         if (!ReferenceEquals(e.OriginalSource, sender)) return;
-        VisualAlbumsWindow.FillPlaylistTargets(AddAlbumToPlaylistMenu, PlaylistTargets, (name, target) =>
+        VisualAlbumsWindow.FillPlaylistTargets((MenuItem)sender, PlaylistTargets, (name, target) =>
         {
             var item = new MenuItem { Header = new TextBlock { Text = name } };
-            item.Click += async (_, _) => await AddTracksToPlaylistAsync(await CommandSongsAsync(Selection, openAlbum: true), target);
+            item.Click += async (_, _) => await AddSongsToPlaylistAsync(await CommandSongIdsAsync(sender, Selection), target);
             return item;
         });
     }
