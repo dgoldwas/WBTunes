@@ -21,7 +21,7 @@
 
 A native Windows audio-library manager built around an indexed SQLite database, an iTunes XML importer, and local FFmpeg audio services. No iTunes installation is needed to run WBTunes. This is a working implementation, not yet an iTunes feature-parity release; see [Limits](#limits).
 
-Release history is in [CHANGELOG.md](CHANGELOG.md). Version numbers are `YYYY.MM.DD.#`: the release date, then the count of that day's releases, starting at 1 (`2026.12.29.1`, then `.2`, … `.10`). Releases up to 2026.12.28.01 wrote the count with two digits. The version is set only in `src/WBTunes.Desktop/WBTunes.Desktop.csproj`.
+Release history is in [CHANGELOG.md](CHANGELOG.md). Version numbers are `YYYY.MM.DD.#`: the release date, then the count of that day's releases, starting at 1 (`2026.12.29.1`, then `.2`, … `.10`). Releases up to 2026.12.28.01 wrote the count with two digits, and can still be built. The version is set only in `src/WBTunes.Desktop/WBTunes.Desktop.csproj`.
 
 ## Get started
 
