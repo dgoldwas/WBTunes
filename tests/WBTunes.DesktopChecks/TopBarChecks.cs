@@ -12,7 +12,7 @@ using WBTunes.Desktop;
 internal static class TopBarChecks
 {
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
-    const int WmNcHitTest = 0x84, HtClient = 1, HtCaption = 2, HtMaxButton = 9;
+    const int WmNcHitTest = 0x84, HtClient = 1, HtCaption = 2, HtMaxButton = 9, HtTop = 12;
 
     public static async Task RunAsync(MainWindow window)
     {
@@ -47,6 +47,31 @@ internal static class TopBarChecks
         view.Text = "— " + new string('W', 300); window.UpdateLayout();
         if (Place(view).Right > Place(gear).Left) throw new Exception("A long name runs under the gear");
         window.Width = width; window.Height = height;
+        await Settle();
+        CheckDragArea("normal");
+        window.WindowState = WindowState.Maximized; await Settle();
+        try { CheckDragArea("maximized"); }
+        finally { window.WindowState = WindowState.Normal; await Settle(); }
+
+        // Asks the window about every row of pixels: the first row drags it all the way down, and nothing in the menus' row does.
+        void CheckDragArea(string state)
+        {
+            var scale = VisualTreeHelper.GetDpi(window).DpiScaleY;
+            var menus = menu.Items.OfType<MenuItem>().Select(Place).ToArray();
+            var columns = new[] { ("the wordmark", Place(wordmark).Left + 10), ("the space before the gear", Place(gear).Left - 20), ("the File menu", menus[0].Left + 12), ("the gap between menus", menus[0].Right + 1), ("the space after the menus", menus[^1].Right + 40) };
+            var problems = new List<string>();
+            foreach (var (name, x) in columns)
+            {
+                for (var row = 0; row < Math.Floor(72 * scale); row++)
+                {
+                    var y = row / scale; // Whole pixels, because PointToScreen rounds.
+                    var hit = Hit(new Rect(x, y, 0, 0));
+                    var expected = state == "normal" && y < 6 ? HtTop : y < 40 ? HtCaption : HtClient;
+                    if (hit != expected) problems.Add($"{name} at {y:0.#}: {hit} instead of {expected}");
+                }
+            }
+            if (problems.Count > 0) throw new Exception($"The {state} window drags or resizes from the wrong place ({problems.Count} spots): {string.Join("; ", problems.Take(12))}");
+        }
 
         var title = Find<TextBlock>("ViewTitle"); var original = title.Text;
         title.Text = "Another view"; await Settle();
