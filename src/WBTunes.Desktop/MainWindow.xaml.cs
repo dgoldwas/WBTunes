@@ -320,7 +320,12 @@ public partial class MainWindow : Window
         playlistId = settings.LastPlaylistId;
         await ReloadPlaylistsAsync();
         if (playlistId.HasValue && playlists.All(p => p.Id != playlistId || p.IsFolder)) playlistId = null;
-        if (playlistId.HasValue) ViewTitle.Text = playlists.First(p => p.Id == playlistId).Name;
+        if (playlistId.HasValue)
+        {
+            ViewTitle.Text = playlists.First(p => p.Id == playlistId).Name;
+            // A playlist only ever shows as a song list.
+            settings.VisualLibraryView = settings.LastViewDiscover = false;
+        }
         RestoreViewSort();
         if (settings.VisualLibraryView) TracksView.Visibility = Visibility.Collapsed;
         if (!(settings.VisualLibraryView ? settings.ColumnBrowserVisibleAlbums : settings.ColumnBrowserVisibleSongs))
@@ -343,7 +348,6 @@ public partial class MainWindow : Window
             var restoreDiscover = settings.LastViewDiscover;
             if (settings.VisualLibraryView) VisualAlbums_Click(this, new RoutedEventArgs());
             else SetLibraryView(false, save: false);
-            SelectLibrarySection(settings.VisualLibraryView ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
             if (restoreDiscover) ShowDiscover();
         }
     }
@@ -394,6 +398,8 @@ public partial class MainWindow : Window
             if (fields[later] == "Artist") fq.CompilationArtistGroup = false;
         }
     }
+    /// <summary>The library, section or playlist whose songs are in the list.</summary>
+    string? shownTracksKey;
     async Task RefreshAsync()
     {
         if (!IsLoaded || closing)
@@ -580,6 +586,12 @@ public partial class MainWindow : Window
                 }
                 finally { keepAllResultsSelected = false; }
                 ApplyGrouping();
+                // Another playlist or library starts at its top, not wherever the last one was scrolled to.
+                if (shownTracksKey != SortViewKey)
+                {
+                    shownTracksKey = SortViewKey;
+                    FindDescendant<ScrollViewer>(TracksGrid)?.ScrollToTop();
+                }
                 UpdatePlayingMarkers(force: true);
                 if (AlbumBlocksActive) _ = LoadAlbumTotalsAsync(q, rows, version);
                 trackPageText = total == 0 ? "" : $"{offset + 1:N0}–{offset + page.Count:N0} of {total:N0}";
@@ -754,10 +766,12 @@ public partial class MainWindow : Window
             }
         }
         finally { changing = false; }
+        MarkOpenPlaylist();
     }
     /// <summary>Remembers which playlist folders are collapsed, so the sidebar reopens as it was left.</summary>
     void PlaylistFolder_Toggled(object sender, RoutedEventArgs e)
     {
+        if (!changing) MarkOpenPlaylist();
         if (changing || e.OriginalSource is not TreeViewItem { Tag: Playlist { IsFolder: true } folder } node) return;
         settings.CollapsedPlaylistFolders ??= new();
         var changed = node.IsExpanded ? settings.CollapsedPlaylistFolders.Remove(folder.Id) : !settings.CollapsedPlaylistFolders.Contains(folder.Id);
@@ -766,9 +780,10 @@ public partial class MainWindow : Window
     }
     async void AllAudio_Click(object sender, RoutedEventArgs e)
     {
+        ++navigationRequest;
         LeaveDiscover();
         await ShowAllAudioAsync(MediaCategories.Music);
-        SelectLibrarySection(MusicSection);
+        MarkCurrentSection();
     }
     /// <summary>Shows the local library: its music, or with <paramref name="category"/> another section such as Audiobooks.</summary>
     async Task ShowAllAudioAsync(string? category = null)
@@ -777,6 +792,8 @@ public partial class MainWindow : Window
         if (category != null) mediaView = category;
         playlistId = null; remoteTicket = null; remoteClient = null; remoteRows.Clear(); MarkCurrentLibrary();
         changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem selectedNode) selectedNode.IsSelected = false; changing = false;
+        // Coming from a playlist or a shared library, unless a section was just clicked and is already highlighted.
+        if (LibraryNavigation.SelectedItem == null) MarkCurrentSection();
         ViewTitle.Text = mediaView switch { MediaCategories.Audiobook => "Audiobooks", MediaCategories.VoiceMemo => "Voice Memos", _ => settings.LibraryName };
         offset = 0;
         RestoreViewSort(); UpdateSortControls();
@@ -791,10 +808,11 @@ public partial class MainWindow : Window
         {
             if (p.IsFolder)
                 return;
+            ++navigationRequest;
             // Playlists always show as a song list, whichever library view was open.
             if (DiscoverOpen || settings.VisualLibraryView) SetLibraryView(false, save: false);
             RememberViewSort();
-            playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear(); MarkCurrentLibrary();
+            playlistId = p.Id; remoteTicket = null; remoteClient = null; remoteRows.Clear(); MarkCurrentLibrary(); MarkCurrentSection();
             ViewTitle.Text = p.Name;
             offset = 0;
             RestoreViewSort();
@@ -1350,11 +1368,25 @@ public partial class MainWindow : Window
         QueueOpenViewText();
         SidebarItem.SetIsCurrent(LibraryRootButton, remoteTicket == null);
         foreach (var button in SharedLibrariesPanel.Children.OfType<Button>()) SidebarItem.SetIsCurrent(button, button.Tag is ShareTicket ticket && ticket.LibraryId == remoteTicket?.LibraryId);
+        MarkOpenPlaylist();
+    }
+    /// <summary>Gives the open playlist the selected look, or the collapsed folder that hides it. The tree's own selection can't do this: it moves to any folder that is clicked, which opens nothing.</summary>
+    void MarkOpenPlaylist()
+    {
+        bool Mark(TreeViewItem node, bool hidden)
+        {
+            var open = node.Tag is Playlist p && p.Id == playlistId;
+            var inside = false;
+            foreach (var child in node.Items.OfType<TreeViewItem>()) inside |= Mark(child, hidden || !node.IsExpanded);
+            SidebarItem.SetIsCurrent(node, !hidden && (open || inside && !node.IsExpanded));
+            return open || inside;
+        }
+        foreach (var node in PlaylistsTree.Items.OfType<TreeViewItem>()) Mark(node, hidden: false);
     }
     void MountSharedLibraryButton(ShareTicket entry)
     {
         var button = new Button { Content = SidebarLabel(SharedLibraryGlyph, string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library ({entry.Address})" : entry.LibraryName), Style = (Style)FindResource("SidebarButton"), ToolTip = "Browse shared library (read-only)", Tag = entry };
-        button.Click += async (_, _) => { RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; MarkCurrentLibrary(); changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
+        button.Click += async (_, _) => { ++navigationRequest; LeaveDiscover(); RememberViewSort(); remoteTicket = entry; remoteClient = new HomeShareClient(entry); playlistId = null; MarkCurrentLibrary(); MarkCurrentSection(); changing = true; if (PlaylistsTree.SelectedItem is TreeViewItem node) node.IsSelected = false; changing = false; ViewTitle.Text = string.IsNullOrWhiteSpace(entry.LibraryName) ? $"Shared library — {entry.Address}" : entry.LibraryName; TracksGrid.UnselectAll(); offset = 0; RestoreViewSort(); ResetFilters(); await RefreshAsync(); };
         var menu = new ContextMenu(); var disconnect = new MenuItem { Header = "Disconnect and forget" }; disconnect.Click += (_, _) => sharingSession.Forget(entry.LibraryId); menu.Items.Add(disconnect); button.ContextMenu = menu;
         SharedLibrariesPanel.Children.Add(button);
     }
@@ -1912,13 +1944,10 @@ public partial class MainWindow : Window
         if (MessageBox.Show(this, $"Remove {p.Name} from WBTunes? Tracks and audio files are retained.", "Delete playlist or folder", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
             return;
         await Task.Run(() => store.DeletePlaylist(p.Id));
-        if (playlistId == p.Id)
-        {
-            playlistId = null;
-            ViewTitle.Text = "All audio";
-        }
         await ReloadPlaylistsAsync();
-        await RefreshAsync();
+        // The open playlist is gone, so go back to the library.
+        if (playlistId.HasValue && playlists.All(x => x.Id != playlistId)) await ShowAllAudioAsync();
+        else await RefreshAsync();
     }
     Point trackDragStart; DataGridRow? trackDragRow; bool deferredTrackClick;
     static readonly HashSet<string> InlineEditFields = new(StringComparer.Ordinal) { "Title", "Artist", "Composer" };
@@ -3131,7 +3160,7 @@ public partial class MainWindow : Window
         if (RemoteView) { Status.Text = "Album browsing is available for the local library."; return; }
         if (visualLibrary == null)
         {
-            visualLibrary = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, PlayQueryAsync, settings.VisualAlbumSort, settings.VisualRecentlyAdded, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, recent => { settings.VisualRecentlyAdded = recent; SelectLibrarySection(recent ? "RecentlyAdded" : "Albums"); SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
+            visualLibrary = new VisualAlbumsWindow(store, Query(false), GroupCompilations.IsChecked == true, PlayQueryAsync, settings.VisualAlbumSort, settings.VisualRecentlyAdded, sort => { settings.VisualAlbumSort = sort; SaveSettings(); }, recent => { settings.VisualRecentlyAdded = recent; if (settings.VisualLibraryView && !DiscoverOpen) MarkCurrentSection(); SaveSettings(); }, settings.VisualArtist, settings.VisualArtistMode, settings.VisualAlbumOffset, (artist, artistMode, pageOffset) =>
             {
                 if (settings.VisualArtist == artist && settings.VisualArtistMode == artistMode && settings.VisualAlbumOffset == pageOffset) return;
                 settings.VisualArtist = artist; settings.VisualArtistMode = artistMode; settings.VisualAlbumOffset = pageOffset; SaveSettings();
@@ -3153,12 +3182,18 @@ public partial class MainWindow : Window
         visualLibrary.UpdateQuery(Query(false), GroupCompilations.IsChecked == true, ViewTitle.Text);
         SetLibraryView(true);
     }
+    /// <summary>Counts the views chosen in the sidebar, so one that was still loading doesn't replace a later choice.</summary>
+    int navigationRequest;
     async void LibraryNavigation_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (changing || LibraryNavigation.SelectedItem is not ListBoxItem item) return;
+        if (changing) return;
+        // Ctrl-clicking the highlighted section clears it, but its view is still open.
+        if (LibraryNavigation.SelectedItem is not ListBoxItem item) { MarkCurrentSection(); return; }
+        var request = ++navigationRequest;
         var category = (item.Tag as string) switch { "Audiobooks" => MediaCategories.Audiobook, "VoiceMemos" => MediaCategories.VoiceMemo, _ => MediaCategories.Music };
-        if (category != mediaView) { LeaveDiscover(); await ShowAllAudioAsync(category); }
+        if (category != mediaView) { LeaveDiscover(); SelectLibrarySection((string)item.Tag); await ShowAllAudioAsync(category); }
         else if (playlistId.HasValue || RemoteView) await ShowAllAudioAsync();
+        if (request != navigationRequest) return;
         switch (item.Tag as string)
         {
             case "Audiobooks" or "VoiceMemos":
@@ -3209,11 +3244,14 @@ public partial class MainWindow : Window
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException) { }
         finally { mediaSectionsUpdating = false; }
     }
-    void SelectLibrarySection(string section)
+    /// <summary>Highlights the section being shown. An open playlist or shared library is none of them, so that one click on any section, Songs included, goes there.</summary>
+    void MarkCurrentSection() => SelectLibrarySection(playlistId.HasValue || RemoteView ? null : DiscoverOpen ? "Discover" : mediaView != MediaCategories.Music ? SectionTag(mediaView) : MusicSection);
+    void SelectLibrarySection(string? section)
     {
         var item = LibraryNavigation.Items.OfType<ListBoxItem>().FirstOrDefault(x => Equals(x.Tag, section));
-        if (item == null || LibraryNavigation.SelectedItem == item) return;
-        changing = true; LibraryNavigation.SelectedItem = item; changing = false;
+        if (LibraryNavigation.SelectedItem == item) return;
+        var before = changing;
+        changing = true; LibraryNavigation.SelectedItem = item; changing = before;
     }
     void ColumnBrowserMenu_Click(object sender, RoutedEventArgs e)
     {
@@ -3268,7 +3306,7 @@ public partial class MainWindow : Window
         ViewTitle.Text = "Discover"; ViewSubtitle.Visibility = Visibility.Collapsed; FilterChips.Visibility = Visibility.Collapsed;
         TitleArea.Visibility = Visibility.Visible; VisualHeaderHost.Visibility = Visibility.Collapsed;
         settings.LastViewDiscover = true; SaveSettings();
-        SelectLibrarySection("Discover");
+        MarkCurrentSection();
         _ = discover.ShowAsync(GroupCompilations.IsChecked == true);
     }
     /// <summary>Back to the songs or albums view that was showing before Discover.</summary>
@@ -3342,7 +3380,7 @@ public partial class MainWindow : Window
         PlaySelectionButton.Visibility = ShuffleViewButton.Visibility = EditDetailsButton.Visibility = MoreActionsButton.Visibility = ColumnsButton.Visibility = songActions;
         GroupByActions.Visibility = songActions;
         UpdateSearchPlaceholder();
-        SelectLibrarySection(playlistId == null && mediaView != MediaCategories.Music ? SectionTag(mediaView) : visual ? settings.VisualRecentlyAdded ? "RecentlyAdded" : "Albums" : "Songs");
+        MarkCurrentSection();
         UpdatePageFooter();
         UpdateSummary();
         RefreshReopenedPanes();

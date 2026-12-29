@@ -1303,6 +1303,7 @@ internal static class Program
                 NavItem("Songs").IsSelected = true; await Task.Delay(800);
                 if (Titles().Contains("Section chapter") || !Titles().Contains("Section song")) throw new Exception("Returning to Songs did not show music again");
                 Console.WriteLine("PASS Audiobooks get their own sidebar section, and Songs leaves them out");
+                await SidebarChecks.RunAsync(window);
                 NavItem("Albums").IsSelected = true;
                 await Task.Delay(250);
                 var galleryHeader = (ContentControl)window.FindName("VisualHeaderHost");

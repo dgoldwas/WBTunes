@@ -49,7 +49,7 @@ If settings can't be saved (file in use or not writable), a warning stays at the
 
 ## Library views
 
-The left sidebar holds the library, shared libraries (Home Sharing), **Recently Added**, **Songs**, **Albums**, **Discover**, and your playlists and folders. WBTunes opens on Songs or Albums, whichever you used last, and restores the last local playlist or library view with its filters. It never opens on Discover.
+The left sidebar holds the library, shared libraries (Home Sharing), **Recently Added**, **Songs**, **Albums**, **Discover**, and your playlists and folders. WBTunes opens on Songs or Albums, whichever you used last, and restores the last local playlist or library view with its filters. It never opens on Discover. The highlighted rows are the library and the view or playlist that is open; from a playlist or a shared library, one click on any of the four views goes back to your own library.
 
 ### Songs
 

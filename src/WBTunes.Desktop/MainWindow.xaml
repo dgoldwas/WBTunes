@@ -273,7 +273,7 @@
     <Button x:Name="LibraryRootButton" Style="{StaticResource SidebarButton}" FontWeight="SemiBold" Click="AllAudio_Click" AllowDrop="True" DragEnter="Library_DragOver" DragOver="Library_DragOver" DragLeave="Library_DragLeave" Drop="Library_Drop" ToolTip="Show your whole library"/>
     <StackPanel x:Name="SharedLibrariesPanel"/>
     <DockPanel Margin="10,10,4,4"><Button x:Name="SidebarToggleButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="24" Height="24" FontSize="12" Content="&#xE89F;" Click="SidebarToggle_Click" ToolTip="Hide sidebar" AutomationProperties.Name="Hide sidebar"/><TextBlock Text="Library" Style="{StaticResource SectionHeading}"/></DockPanel>
-    <ListBox x:Name="LibraryNavigation" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource LibraryNavigationItemStyle}" SelectionChanged="LibraryNavigation_Changed">
+    <ListBox x:Name="LibraryNavigation" Background="Transparent" BorderThickness="0" KeyboardNavigation.AcceptsReturn="True" ItemContainerStyle="{StaticResource LibraryNavigationItemStyle}" SelectionChanged="LibraryNavigation_Changed">
      <ListBoxItem Tag="RecentlyAdded"><DockPanel><TextBlock Text="&#xE823;" FontFamily="{StaticResource IconFont}" FontSize="14" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}" FontWeight="Normal"/><TextBlock Text="Recently Added" VerticalAlignment="Center"/></DockPanel></ListBoxItem>
      <ListBoxItem Tag="Songs"><DockPanel><TextBlock Text="&#xEC4F;" FontFamily="{StaticResource IconFont}" FontSize="14" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}" FontWeight="Normal"/><TextBlock Text="Songs" VerticalAlignment="Center"/></DockPanel></ListBoxItem>
      <ListBoxItem Tag="Albums"><DockPanel><TextBlock Text="&#xE93C;" FontFamily="{StaticResource IconFont}" FontSize="14" Width="25" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}" FontWeight="Normal"/><TextBlock Text="Albums" VerticalAlignment="Center"/></DockPanel></ListBoxItem>
@@ -314,7 +314,9 @@
          <Trigger Property="IsExpanded" Value="False"><Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed"/></Trigger>
          <Trigger Property="HasItems" Value="False"><Setter TargetName="Expander" Property="Visibility" Value="Hidden"/></Trigger>
          <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="RowChrome" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
-         <Trigger Property="IsSelected" Value="True"><Setter TargetName="RowChrome" Property="Background" Value="{DynamicResource SelectedBackground}"/><Setter TargetName="ActiveMarker" Property="Visibility" Value="Visible"/><Setter TargetName="PART_Header" Property="TextElement.FontWeight" Value="SemiBold"/></Trigger>
+         <!-- A clicked folder opens nothing, so it is only tinted, and only while the list has the focus. -->
+         <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsSelected" Value="True"/><Condition Property="IsSelectionActive" Value="True"/></MultiTrigger.Conditions><Setter TargetName="RowChrome" Property="Background" Value="{DynamicResource HoverBackground}"/></MultiTrigger>
+         <Trigger Property="local:SidebarItem.IsCurrent" Value="True"><Setter TargetName="RowChrome" Property="Background" Value="{DynamicResource SelectedBackground}"/><Setter TargetName="ActiveMarker" Property="Visibility" Value="Visible"/><Setter TargetName="PART_Header" Property="TextElement.FontWeight" Value="SemiBold"/></Trigger>
         </ControlTemplate.Triggers>
        </ControlTemplate></Setter.Value></Setter>
       </Style>
