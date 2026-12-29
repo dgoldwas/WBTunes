@@ -1,5 +1,12 @@
 # Update log
 
+## 2026.12.28.2 — 2026-12-28
+
+- **A new top bar.** The app's name and the open playlist or view are at the top, with a gear for Preferences beside the window buttons. The menus have their own row below. Preferences is still in the **Edit** menu and on Ctrl+, too.
+- **One click leaves a playlist.** Click Songs, Albums, Recently Added or Discover while a playlist or shared library is open and it opens right away. The sidebar highlights only what is open, and a different playlist or library starts at the top of its list.
+- **Convert…** is in the **File** menu as well as the right-click menu. It converts the selected songs, or the selected albums in the album view.
+- **Conversion settings** has a new design. It shows only the options that apply to the chosen format, and tells you how many songs you are converting and what you will get. It opens with the preset you last chose, even after a restart.
+
 ## 2026.12.28.01 — 2026-12-28
 
 - **Windows remember where you left them.** The main window, Preferences, Help, Home Sharing and every other window you can resize reopen at the same position and size, and maximized if they were. A window that would open off screen, or on a monitor that is gone, moves to where you can see it. A damaged saved position no longer resets your other settings.
