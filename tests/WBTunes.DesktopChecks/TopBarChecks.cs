@@ -55,6 +55,10 @@ internal static class TopBarChecks
         title.Text = original; await Settle();
 
         if (gear.ToolTip as string != "Preferences (Ctrl+,)" || AutomationProperties.GetName(gear) != "Preferences") throw new Exception("The gear has no tooltip or screen reader name");
+        var ring = Application.Current.FindResource("FocusRing");
+        var topMenus = menu.Items.OfType<MenuItem>().ToArray();
+        if (!gear.Focusable || gear.FocusVisualStyle != ring || topMenus.Any(item => item.FocusVisualStyle != ring)) throw new Exception("The gear or a menu doesn't show the standard focus ring");
+        if (!topMenus.Single(item => Equals(item.Header, "_Edit")).Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Preferences…") && item.InputGestureText == "Ctrl+,")) throw new Exception("Preferences left the Edit menu");
         var words = ((TextBlock)wordmark.Child).Inlines.OfType<Run>().ToArray();
         if (string.Concat(words.Select(word => word.Text)) != "WBTunes") throw new Exception("The wordmark doesn't read WBTunes");
         static double Luminance(Color color)

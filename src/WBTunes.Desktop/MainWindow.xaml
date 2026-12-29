@@ -157,11 +157,11 @@
   </Style>
   <!-- The gear for Preferences, left of the window buttons. -->
   <Style x:Key="TitleBarIconButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
-   <Setter Property="Width" Value="36"/><Setter Property="Height" Value="32"/><Setter Property="FontSize" Value="14"/>
+   <Setter Property="Width" Value="36"/><Setter Property="Height" Value="32"/><Setter Property="FontSize" Value="14"/><Setter Property="Focusable" Value="True"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="Chrome" Background="Transparent" CornerRadius="8"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource QuietFillHover}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource QuietFillPressed}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="MenuBarItem" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
-   <Setter Property="Margin" Value="0,0,2,0"/><Setter Property="HeaderTemplate"><Setter.Value><DataTemplate><AccessText Text="{Binding}" FontSize="13"/></DataTemplate></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource TextBody}"/>
+   <Setter Property="Margin" Value="0,0,2,0"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/><Setter Property="HeaderTemplate"><Setter.Value><DataTemplate><AccessText Text="{Binding}" FontSize="13"/></DataTemplate></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource TextBody}"/>
    <Style.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/></Trigger><Trigger Property="IsSubmenuOpen" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/></Trigger></Style.Triggers>
   </Style>
   <!-- A filter in force, shown beside the view's title with a button that clears it. -->
