@@ -19,17 +19,29 @@ internal static class BrowserMenuChecks
     public static async Task RunAsync(MainWindow window)
     {
         var settings = Field<MainWindow.Settings>(window, "settings"); var store = Field<LibraryStore>(window, "store");
-        var grid = (DataGrid)window.FindName("TracksGrid"); var tree = (TreeView)window.FindName("PlaylistsTree"); var search = (TextBox)window.FindName("SearchBox");
+        var grid = (DataGrid)window.FindName("TracksGrid"); var tree = (TreeView)window.FindName("PlaylistsTree"); var search = (TextBox)window.FindName("SearchBox"); var searchField = (ComboBox)window.FindName("SearchField"); var searchedField = searchField.SelectedItem;
         var bar = ((Menu)window.FindName("MainMenu")).Items.OfType<MenuItem>().SelectMany(m => m.Items.OfType<MenuItem>()).ToArray();
         var visual = settings.VisualLibraryView; var shownBrowser = settings.ColumnBrowserVisibleSongs; var shownBrowserAlbums = settings.ColumnBrowserVisibleAlbums; var fields = settings.VisibleFacetFields;
         Task Call(string name, params object?[] arguments) => typeof(MainWindow).GetMethod(name, Hidden)!.Invoke(window, arguments) as Task ?? Task.CompletedTask;
         async Task Until(Func<bool> done, string otherwise) { for (var i = 0; i < 200 && !done(); i++) await Task.Delay(25); Expect(done(), otherwise); }
-        async Task Refresh() { await Call("RefreshAsync"); await Task.Delay(50); }
+        // A later refresh, such as the one a moment after typing in the search box, takes over from one still running, so wait for the last.
+        async Task Refresh()
+        {
+            _ = Call("RefreshAsync");
+            for (Task? seen = null; seen != Latest();) { seen = Latest(); await seen; }
+            Task Latest() => (Task?)typeof(MainWindow).GetField("latestRefresh", Hidden)?.GetValue(window) ?? Task.CompletedTask;
+        }
+        async Task Search(string text)
+        {
+            search.Text = text; var timer = Field<DispatcherTimer>(window, "searchTimer");
+            await Until(() => !timer.IsEnabled, "The search never ran"); await Refresh();
+        }
 
         string Status() { var line = typeof(MainWindow).GetField("Status", Hidden)?.GetValue(window) ?? typeof(MainWindow).GetProperty("Status", Hidden)!.GetValue(window)!; return (string)line.GetType().GetProperty("Text", Hidden)!.GetValue(line)!; }
         ListBox Column(string field) => Field<Dictionary<string, ListBox>>(window, "facetLists")[field];
         static string? Value(object choice) => (string?)choice.GetType().GetProperty("Value")!.GetValue(choice);
-        object Choice(string field, string? value) => Column(field).Items.Cast<object>().Single(c => Value(c) == value);
+        object Choice(string field, string? value) => Column(field).Items.Cast<object>().SingleOrDefault(c => Value(c) == value)
+            ?? throw new Exception($"{value} isn't in the {field} column, which holds {Column(field).Items.Count} entries while searching “{search.Text}” in {(searchField.SelectedItem as ComboBoxItem)?.Tag}");
         string?[] Chosen(string field) => Column(field).SelectedItems.Cast<object>().Select(Value).Order().ToArray();
         void Pick(string field, params string?[] values)
         {
@@ -167,6 +179,7 @@ internal static class BrowserMenuChecks
         try
         {
             settings.VisibleFacetFields = ["Genre", "Artist", "Album", "Composer", "Grouping"]; await Call("ReloadPlaylistsAsync"); _ = Call("SetLibraryView", false, false); _ = Call("SetColumnBrowserVisible", true); _ = Call("RebuildFacets");
+            searchField.SelectedItem = searchField.Items.OfType<ComboBoxItem>().Single(i => Equals(i.Tag, "All"));
             await Library(); window.UpdateLayout(); Quiet();
             const string songs = "Play Shuffle PlayNext AddToQueue AddToPlaylist EditDetails Convert CopyPath Reveal ", remove = "RemoveFromLibrary ";
 
@@ -223,9 +236,9 @@ internal static class BrowserMenuChecks
             {
                 await Library(); await Choose("Artist", "Browse two"); await Choose("Album", "Browse few"); var listed = await Listed();
                 Expect(listed is [{ Title: "Few elsewhere" }], "The artist column doesn't narrow the album"); await SameSongs("One artist's part of an album", "Album", listed);
-                await ClearBrowser(); search.Text = "Few beta"; await Task.Delay(500); await Choose("Album", "Browse few"); listed = await Listed();
+                await ClearBrowser(); await Search("Few beta"); await Choose("Album", "Browse few"); listed = await Listed();
                 Expect(listed is [{ Title: "Few beta" }], "The search doesn't narrow the album"); await SameSongs("A search", "Album", listed);
-                search.Text = ""; await Task.Delay(500); await ClearBrowser(); await Choose("Album", "Browse many"); listed = await Listed(); await SameSongs("Songs without files", "Album", listed); await ClearBrowser();
+                await Search(""); await ClearBrowser(); await Choose("Album", "Browse many"); listed = await Listed(); await SameSongs("Songs without files", "Album", listed); await ClearBrowser();
                 foreach (var (field, value, count) in new[] { ("Genre", "Browse jazz", 5), ("Artist", "Browse two", 5), ("Composer", "Browse writer", 3), ("Grouping", "Browse group", 2) })
                 {
                     await Choose(field, value); listed = await Listed(); Expect(listed.Length == count, $"{field} shows {listed.Length} songs");
@@ -259,7 +272,7 @@ internal static class BrowserMenuChecks
                 await SameSongs("All of an artist", "Album", await Listed());
                 Press("Album", ""); await Refresh(); Available("Blank", "Album", songs + remove); var listed = await Listed();
                 Expect(listed.Select(t => t.Title).Order().SequenceEqual(["Blank 1", "Blank 2"]), $"(Blank) shows {listed.Length} songs"); await SameSongs("Blank", "Album", listed);
-                await ClearBrowser(); search.Text = "nothing has this name"; await Task.Delay(500); await Refresh(); Available("Nothing found", "Album", ""); search.Text = ""; await Task.Delay(500);
+                await ClearBrowser(); await Search("nothing has this name"); Available("Nothing found", "Album", ""); await Search("");
             });
             await Check("In a playlist the browser's menu removes from that playlist too, and in a smart one only from the library", async () =>
             {
@@ -309,7 +322,7 @@ internal static class BrowserMenuChecks
         finally
         {
             Quiet(); (var current, var queue, var index) = queueState; Set(window, "current", current); Set(window, "queue", queue); Set(window, "queueIndex", index);
-            Outside.Start = realStart; Clipboard.StandIn = null; search.Text = ""; await Task.Delay(400);
+            Outside.Start = realStart; Clipboard.StandIn = null; searchField.SelectedItem = searchedField; await Search("");
             store.DeletePlaylist(regular); store.DeletePlaylist(smart); store.DeletePlaylist(target); store.RemoveTracks(added.Where(id => store.GetTrack(id) != null).ToArray());
             settings.VisibleFacetFields = fields; _ = Call("RebuildFacets"); _ = Call("SetColumnBrowserVisible", shownBrowser);
             await Call("ReloadPlaylistsAsync"); await Library(); _ = Call("SetLibraryView", visual, false); await Refresh();
