@@ -142,8 +142,8 @@ internal static class Program
                 var mainMenu = (Menu)window.FindName("MainMenu");
                 var menus = mainMenu.Items.OfType<MenuItem>().ToDictionary(m => m.Header.ToString()!);
                 var fileItems = menus["_File"].Items;
-                if (fileItems.Count != 5 || fileItems[3] is not Separator || fileItems[4] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)
-                    throw new Exception("File should end with a separator and Quit (Alt+F4)");
+                if (fileItems.Count != 7 || fileItems[4] is not MenuItem { Header: "Convert…" } || fileItems[5] is not Separator || fileItems[6] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)
+                    throw new Exception("File should end with Convert…, a separator and Quit (Alt+F4)");
                 if (!menus.ContainsKey("_Playlists") || !menus.ContainsKey("_Sharing") ||
                     !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Find Missing Artwork…")) ||
                     !menus["_Library"].Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Clean Up Album Folders…")) ||
@@ -953,7 +953,7 @@ internal static class Program
                     throw new Exception("Preferences → Sharing doesn't show the DLNA switch, address and connected devices");
                 dlnaPreferences.Close(); Console.WriteLine("PASS Preferences → Sharing offers the DLNA media server, off by default, with its address and connected devices");
                 var conversionType = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.ConversionSettingsWindow")!;
-                var conversion = (Window)Activator.CreateInstance(conversionType, window, Array.Empty<ConversionPreset>(), "aac", new ConversionOptions(), null)!;
+                var conversion = (Window)Activator.CreateInstance(conversionType, window, Array.Empty<ConversionPreset>(), "aac", new ConversionOptions(), null, null)!;
                 conversion.ShowActivated = false; conversion.Opacity = 0; conversion.ShowInTaskbar = false; conversion.Show(); conversion.UpdateLayout();
                 var presetField = conversionType.GetField("preset", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 var presetSelector = (ComboBox)presetField.GetValue(conversion)!; presetSelector.SelectedIndex = 0;
@@ -1371,6 +1371,7 @@ internal static class Program
                 if (spectrum.IsVisible || spectrumButton.IsChecked == true) throw new Exception("Grid did not close Spectrum");
                 Console.WriteLine("PASS Albums switches to Spectrum, opens a cover and returns to Spectrum or Grid");
                 var closing = new TaskCompletionSource();
+                await ConvertChecks.RunAsync(window);
                 window.Closing += (_, _) => closing.TrySetResult();
                 quit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));

@@ -55,11 +55,13 @@ internal sealed class ConversionSettingsWindow : Window
     public string Format => (string)format.SelectedItem;
     public ConversionOptions Options { get; private set; } = new();
     public IReadOnlyList<ConversionPreset> Presets => presets;
+    /// <summary>The name of the preset last picked or saved here; null when none was, or it was deleted.</summary>
+    public string? SelectedPreset => (preset.SelectedItem as ConversionPreset)?.Name;
     /// <summary>Null runs one conversion per physical core.</summary>
     public int? Workers => workers.SelectedIndex > 0 ? workers.SelectedIndex : null;
     private string SelectedMode => mode.SelectedIndex >= 0 && mode.SelectedIndex < modeCodes.Length ? modeCodes[mode.SelectedIndex] : "bitrate";
 
-    public ConversionSettingsWindow(Window owner, IEnumerable<ConversionPreset> saved, string? lastFormat, ConversionOptions lastOptions, int? lastWorkers)
+    public ConversionSettingsWindow(Window owner, IEnumerable<ConversionPreset> saved, string? lastFormat, ConversionOptions lastOptions, int? lastWorkers, string? lastPreset)
     {
         Owner = owner; Title = "Conversion settings"; Width = 620; Height = 680; MinWidth = 540; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowPlacement.Remember(this, "ConversionSettings");
         presets = saved.Where(p => !string.IsNullOrWhiteSpace(p.Name)).Select(p => new ConversionPreset { Name = p.Name, Format = p.Format, Options = p.Options }).ToList();
@@ -87,7 +89,16 @@ internal sealed class ConversionSettingsWindow : Window
         save.Click += (_, _) => { if (!TryOptions(out var options)) return; var name = Dialogs.Text(this, "Save conversion preset", "Preset name"); if (string.IsNullOrWhiteSpace(name)) return; var existing = presets.FindIndex(p => string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)); var item = new ConversionPreset { Name = name.Trim(), Format = Format, Options = options }; if (existing >= 0) presets[existing] = item; else presets.Add(item); RefreshPresets(); preset.SelectedItem = item; };
         remove.Click += (_, _) => { if (preset.SelectedItem is ConversionPreset selected && presets.Contains(selected)) { presets.Remove(selected); RefreshPresets(); } };
         convert.Click += (_, _) => { if (!TryOptions(out var options)) return; Options = options; DialogResult = true; };
-        RefreshPresets(); Apply(ConversionService.Formats.Contains(lastFormat ?? "") ? lastFormat! : "aac", lastOptions);
+        RefreshPresets(); var startFormat = ConversionService.Formats.Contains(lastFormat ?? "") ? lastFormat! : "aac";
+        if (StartingPreset(lastPreset, startFormat, lastOptions) is { } start) preset.SelectedItem = start; // Fills in its values.
+        else Apply(startFormat, lastOptions);
+    }
+    /// <summary>The preset last chosen. When its name is unknown (settings from before it was kept, or a preset renamed or removed), one with exactly the last conversion's options, if any.</summary>
+    private ConversionPreset? StartingPreset(string? name, string lastFormat, ConversionOptions lastOptions)
+    {
+        var usable = presets.Concat(BuiltInPresets).Where(p => p.Options != null && ConversionService.Formats.Contains(p.Format)).ToArray();
+        return usable.FirstOrDefault(p => name != null && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? usable.FirstOrDefault(p => p.Format == lastFormat && p.Options == lastOptions);
     }
     private static FrameworkElement AddField(Panel parent, string label, Control value) => AddField(parent, new TextBlock { Text = label }, value);
     private static FrameworkElement AddField(Panel parent, TextBlock label, Control value)

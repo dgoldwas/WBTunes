@@ -184,10 +184,12 @@
   <Button x:Name="PreferencesButton" Grid.Column="3" Style="{StaticResource TitleBarIconButton}" Margin="0,0,144,0" Content="&#xE713;" Click="Settings_Click" ToolTip="Preferences (Ctrl+,)" AutomationProperties.Name="Preferences"/>
  </Grid>
  <Menu x:Name="MainMenu" Grid.Row="1" Margin="10,0,8,6" HorizontalAlignment="Left" VerticalAlignment="Top" WindowChrome.IsHitTestVisibleInChrome="True">
-  <MenuItem Style="{StaticResource MenuBarItem}" Header="_File">
+  <MenuItem Style="{StaticResource MenuBarItem}" Header="_File" SubmenuOpened="FileMenu_Opened">
    <MenuItem Header="Add audio files…" Click="AddFiles_Click"/>
    <MenuItem Header="Import audio folder…" Click="ImportFolder_Click"/>
    <MenuItem Header="Import external iTunes/WBTunes XML…" Click="ImportXml_Click"/>
+   <Separator/>
+   <MenuItem x:Name="ConvertMenu" Header="Convert…" Click="Convert_Click" ToolTipService.ShowOnDisabled="True"/>
    <Separator/>
    <MenuItem Header="Quit" InputGestureText="Alt+F4" Click="CloseWindow_Click"/>
   </MenuItem>
