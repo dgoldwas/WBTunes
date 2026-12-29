@@ -19,7 +19,7 @@ public partial class MainWindow
     const int GwlStyle = -16, WsSysMenu = 0x80000;
     const int WmNcHitTest = 0x84, WmNcMouseMove = 0xA0, WmNcLButtonDown = 0xA1, WmNcLButtonUp = 0xA2, WmNcMouseLeave = 0x2A2, HtMaxButton = 9;
     /// <summary>The top bar's first row, which drags the window; the menus are in the row below it.</summary>
-    const double TitleRowHeight = 40;
+    const double TitleRowHeight = 40, ResizeBorder = 6;
     bool maximizeHovered, maximizePressed, narrowPlayerRow;
     /// <summary>Below this width the player row folds the times, volume slider and search field down to icons.</summary>
     const double NarrowWidth = 860;
@@ -29,7 +29,7 @@ public partial class MainWindow
         // Mica needs the frame extended over the whole window and a transparent background for Windows to draw into.
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = TitleRowHeight, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
+            CaptionHeight = TitleRowHeight - ResizeBorder, ResizeBorderThickness = new Thickness(ResizeBorder), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
             GlassFrameThickness = ThemePalette.BackdropSupported ? new Thickness(-1) : new Thickness(0, 0, 0, 1),
         });
         if (ThemePalette.BackdropSupported) Background = Brushes.Transparent;
@@ -48,7 +48,7 @@ public partial class MainWindow
         if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(SnapLayoutHook);
         if (ThemePalette.BackdropSupported && !ThemePalette.EnableBackdrop(this))
         {
-            WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = TitleRowHeight, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false, GlassFrameThickness = new Thickness(0, 0, 0, 1) });
+            WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = TitleRowHeight - ResizeBorder, ResizeBorderThickness = new Thickness(ResizeBorder), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false, GlassFrameThickness = new Thickness(0, 0, 0, 1) });
             SetResourceReference(BackgroundProperty, "WindowBackground");
         }
         else if (ThemePalette.BackdropSupported)
@@ -72,6 +72,8 @@ public partial class MainWindow
             RootGrid.Margin = new Thickness(pixels / dpi.DpiScaleX);
         }
         else RootGrid.Margin = new Thickness(0);
+        // The caption is counted from below the resize border at the window's top edge, not from where the first row starts.
+        WindowChrome.GetWindowChrome(this).CaptionHeight = RootGrid.Margin.Top + TitleRowHeight - ResizeBorder;
         MaximizeButton.Content = maximized ? "" : "";
         MaximizeButton.ToolTip = maximized ? "Restore down" : "Maximize";
         System.Windows.Automation.AutomationProperties.SetName(MaximizeButton, maximized ? "Restore down" : "Maximize");

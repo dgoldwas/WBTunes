@@ -1,7 +1,7 @@
 <Window x:Class="WBTunes.Desktop.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:WBTunes.Desktop" UseLayoutRounding="True" SnapsToDevicePixels="True" Title="WBTunes" Icon="Assets/WBTunes.ico" Width="1460" Height="940" MinWidth="860" MinHeight="700" WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBackground}" Loaded="Window_Loaded" Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown" PreviewTextInput="Window_PreviewTextInput">
  <!-- The window draws its own title bar. With Mica, Windows paints the backdrop behind the title bar, player row and sidebar;
       the content card is opaque, so song lists keep ClearType text and scroll without compositing. -->
- <WindowChrome.WindowChrome><WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+ <WindowChrome.WindowChrome><WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
  <Window.Resources>
   <Style x:Key="HeaderGripper" TargetType="Thumb"><Setter Property="ToolTip" Value="Drag to resize this column; double-click to fit"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Border Width="1" Height="14" Background="{DynamicResource BorderStrong}" HorizontalAlignment="Center"/></Grid></ControlTemplate></Setter.Value></Setter></Style>
   <!-- Column headings: sentence case, no dividers; the resize lines show only while the pointer is over a heading. -->
