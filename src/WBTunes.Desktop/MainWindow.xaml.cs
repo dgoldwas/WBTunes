@@ -274,6 +274,7 @@ public partial class MainWindow : Window
     }
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        settings.WarnIfUnreadable(text => ShowNotice(text, warning: true, sticky: true));
         sharingSession.RememberedChanged += SharingPeersChanged;
         shareTimer.Tick += async (_, _) => await CheckSharedLibrariesAsync();
         try
@@ -2868,11 +2869,7 @@ public partial class MainWindow : Window
             if (NoticeBox.Visibility == Visibility.Visible && Notice.Text == SettingsSaveWarning) NoticeBox.Visibility = Visibility.Collapsed;
             return true;
         }
-        if (settings.Unreadable)
-        {
-            ShowNotice("Settings could not be read. Restart WBTunes to save changes without losing previous settings.", warning: true);
-            return false;
-        }
+        if (settings.Unreadable) return false;
         Status.Text = SettingsSaveWarning;
         ShowNotice(SettingsSaveWarning, warning: true);
         return false;
@@ -2892,7 +2889,7 @@ public partial class MainWindow : Window
     static bool TryWriteSettingsFile(string path, string json)
     {
         var temp = path + ".tmp";
-        foreach (var wait in new[] { 20, 40, 60, 60, 0 })
+        foreach (var wait in new[] { 20, 50, 100, 200, 0 })
         {
             try
             {
@@ -3930,6 +3927,16 @@ public partial class MainWindow : Window
     {
         internal bool Unreadable { get; private init; }
 
+        bool warned;
+
+        internal void WarnIfUnreadable(Action<string> show)
+        {
+            if (!Unreadable || warned) return;
+            warned = true;
+            show("WBTunes couldn't read your settings, so it's using the standard settings. " +
+                "Changes to settings, play positions and views won't be saved until you restart WBTunes.");
+        }
+
         internal static Settings Load(string path)
         {
             for (int attempt = 0; ; attempt++)
@@ -3938,8 +3945,8 @@ public partial class MainWindow : Window
                 catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException) { return new(); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    if (attempt == 9) return new() { Unreadable = true };
-                    Thread.Sleep(20);
+                    if (attempt == 20) return new() { Unreadable = true };
+                    Thread.Sleep(100);
                 }
             }
         }
