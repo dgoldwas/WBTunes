@@ -1,5 +1,11 @@
 # Update log
 
+## 2026.12.28.01 — 2026-12-28
+
+- **Windows remember where you left them.** The main window, Preferences, Help, Home Sharing and every other window you can resize reopen at the same position and size, and maximized if they were. A window that would open off screen, or on a monitor that is gone, moves to where you can see it. A damaged saved position no longer resets your other settings.
+- **Preferences** has its tabs down the left side instead of across the top.
+- **The main panels** have rounder corners.
+
 ## 2026.12.27.01 — 2026-12-27
 
 - **Clean Up Album Folders** no longer stops at the first 500 songs. When every song on the page is selected, it now includes the albums on the pages after it. The preview still lists every move before anything changes.
