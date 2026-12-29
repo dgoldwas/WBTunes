@@ -14,6 +14,54 @@ internal static class TopBarChecks
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     const int WmNcHitTest = 0x84, HtClient = 1, HtCaption = 2, HtMaxButton = 9, HtTop = 12;
 
+    /// <summary>No menu name loses part of its last letter when its width is rounded to whole pixels, at any display scale.</summary>
+    static void CheckMenuNames(MainWindow window)
+    {
+        var real = ((Menu)window.FindName("MainMenu")).Items.OfType<MenuItem>().Select(item => (string)item.Header).ToArray();
+        // Whether a name's width rounds up or down depends on the name, so many are tried besides the real ones.
+        var names = real.Concat(Enumerable.Range(1, 40).Select(n => new string('i', n) + "e")).ToArray();
+        var theme = typeof(MainWindow).Assembly.GetType("WBTunes.Desktop.ThemePalette", throwOnError: true)!.GetMethod("Apply", [typeof(bool), typeof(string), typeof(bool)])!;
+        var cut = new List<string>(); var seen = 0;
+        try
+        {
+            foreach (var dark in new[] { true, false })
+            {
+                theme.Invoke(null, [dark, "Butter", true]);
+                foreach (var scale in new[] { 1, 1.25, 1.5, 2 })
+                {
+                    // The same menus outside the window, because a window has only the scale of its monitor.
+                    var bar = new Menu(); var host = new Border { Child = bar, UseLayoutRounding = true, SnapsToDevicePixels = true };
+                    TextOptions.SetTextFormattingMode(host, TextFormattingMode.Display); host.SetValue(TextElement.FontFamilyProperty, window.FontFamily);
+                    foreach (var name in names)
+                    {
+                        var item = new MenuItem { Header = name, Style = (Style)window.FindResource("MenuBarItem") };
+                        item.Items.Add(new MenuItem()); bar.Items.Add(item);
+                    }
+                    VisualTreeHelper.SetRootDpi(host, new DpiScale(scale, scale));
+                    // One long row, so that no menu wraps.
+                    host.Measure(new Size(20000, 40)); host.Arrange(new Rect(0, 0, 20000, 40)); host.UpdateLayout();
+                    foreach (var item in bar.Items.OfType<MenuItem>()) CutIn(item, $"{scale:P0} {(dark ? "dark" : "light")}");
+                }
+            }
+        }
+        finally { theme.Invoke(null, [false, "Butter", true]); }
+        foreach (var part in new[] { "TitleBar", "MainMenu" }) CutIn((FrameworkElement)window.FindName(part), "in the window");
+        if (seen < names.Length * 8) throw new Exception($"Only {seen} menu names were drawn");
+        if (cut.Count > 0) throw new Exception($"{cut.Count} names in the top bar are cut: {string.Join("; ", cut.Take(12))}");
+        Console.WriteLine($"PASS No menu name in the top bar loses part of its last letter at 100, 125, 150 or 200%, dark or light ({seen} checked)");
+
+        void CutIn(FrameworkElement part, string where)
+        {
+            foreach (var text in Program.Descendants(part).OfType<FrameworkElement>().Where(t => t.ActualWidth > 0 && t is AccessText or TextBlock { TextTrimming: TextTrimming.None }))
+            {
+                if (text is AccessText) seen++;
+                for (FrameworkElement? around = text; around != null && around != part; around = VisualTreeHelper.GetParent(around) as FrameworkElement)
+                    if (System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(around) is { } clip && clip.Bounds.Right < text.TranslatePoint(new Point(text.ActualWidth, 0), around).X - .01)
+                        cut.Add($"{where}: \"{(text as AccessText ?? VisualTreeHelper.GetParent(text) as AccessText)?.Text ?? (text as TextBlock)?.Text}\" by {around.GetType().Name} at {clip.Bounds.Right:0.00} of {text.ActualWidth:0.00}");
+            }
+        }
+    }
+
     public static async Task RunAsync(MainWindow window)
     {
         T Find<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
@@ -27,6 +75,7 @@ internal static class TopBarChecks
             return SendMessage(new WindowInteropHelper(window).Handle, WmNcHitTest, IntPtr.Zero, new IntPtr(((int)point.Y << 16) | ((int)point.X & 0xFFFF))).ToInt32();
         }
 
+        CheckMenuNames(window);
         // Sizes allow for rounding to whole pixels at display scales such as 125%.
         var (width, height) = (window.Width, window.Height);
         foreach (var smallest in new[] { false, true })

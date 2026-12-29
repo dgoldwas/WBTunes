@@ -76,7 +76,7 @@ Start typing anywhere in the window (or press **Ctrl+K**) to open floating searc
 
 ### When does a play count go up?
 
-When a song plays all the way to the end. Skipping to the next song, stopping, or starting another song doesn't count. To fix a count by hand, right-click songs and choose **Play count**.
+When a song plays all the way to the end. Skipping to the next song, stopping, or starting another song doesn't count. To fix a count by hand, select songs and choose **Song → Play count**, or right-click them.
 
 ### What's the Now Playing view?
 
