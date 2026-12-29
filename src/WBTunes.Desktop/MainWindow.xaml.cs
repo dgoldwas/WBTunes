@@ -1347,6 +1347,7 @@ public partial class MainWindow : Window
     /// <summary>Gives the library being browsed, local or shared, the selected look in the sidebar.</summary>
     void MarkCurrentLibrary()
     {
+        QueueOpenViewText();
         SidebarItem.SetIsCurrent(LibraryRootButton, remoteTicket == null);
         foreach (var button in SharedLibrariesPanel.Children.OfType<Button>()) SidebarItem.SetIsCurrent(button, button.Tag is ShareTicket ticket && ticket.LibraryId == remoteTicket?.LibraryId);
     }

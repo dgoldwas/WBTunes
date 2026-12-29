@@ -113,7 +113,7 @@ public sealed class NowPlayingStage : Grid
         Children.Add(layout);
 
         // Back to the library, in the title bar where the menus usually are.
-        var back = new Button { Style = (Style)owner.FindResource("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-64, 4, 0, 4), MinHeight = 26, Height = 26, Padding = new Thickness(6, 0, 10, 0), ToolTip = "Back to your library (Esc)" };
+        var back = new Button { Style = (Style)owner.FindResource("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-64, 7, 0, 7), MinHeight = 26, Height = 26, Padding = new Thickness(6, 0, 10, 0), ToolTip = "Back to your library (Esc)" };
         back.SetResourceReference(Control.ForegroundProperty, "TextPrimary");
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(back, true);
         var backContent = new StackPanel { Orientation = Orientation.Horizontal };
@@ -125,7 +125,7 @@ public sealed class NowPlayingStage : Grid
         // Cover on the left, words on the right.
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.Margin = new Thickness(0, 30, 0, 26); body.SizeChanged += (_, _) => FitToSize();
+        body.Margin = new Thickness(0, 24, 0, 26); body.SizeChanged += (_, _) => FitToSize();
         SetRow(body, 1); layout.Children.Add(body);
 
         coverPlaceholder = new Border { Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), Child = new TextBlock { Text = "\uEC4F", FontFamily = (FontFamily)owner.FindResource("IconFont"), FontSize = 96, Foreground = new SolidColorBrush(Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };

@@ -138,11 +138,8 @@ internal static class Program
                 var compactPlaylists = (TreeView)window.FindName("PlaylistsTree");
                 var compactPill = (Border)window.FindName("SearchPill"); if (compactPill.ActualWidth < 30 || compactSeek.ActualWidth < 120 || compactPlaylists.ActualHeight < 30) throw new Exception($"Player or playlist controls are clipped at a compact logical size (search {compactPill.ActualWidth:0}, seek {compactSeek.ActualWidth:0}, playlists {compactPlaylists.ActualHeight:0})");
                 window.Width = originalWindowWidth; window.Height = originalWindowHeight; window.UpdateLayout();
+                await TopBarChecks.RunAsync(window);
                 var mainMenu = (Menu)window.FindName("MainMenu");
-                var titleBar = (Grid)window.FindName("TitleBar");
-                var titleLabel = titleBar.Children.OfType<TextBlock>().Single();
-                if (mainMenu.TranslatePoint(new Point(mainMenu.ActualWidth, 0), titleBar).X > titleLabel.TranslatePoint(new Point(), titleBar).X)
-                    throw new Exception($"Main menu overlaps title at minimum width ({mainMenu.ActualWidth})");
                 var menus = mainMenu.Items.OfType<MenuItem>().ToDictionary(m => m.Header.ToString()!);
                 var fileItems = menus["_File"].Items;
                 if (fileItems.Count != 7 || fileItems[4] is not MenuItem { Header: "Convert…" } || fileItems[5] is not Separator || fileItems[6] is not MenuItem { Header: "Quit", InputGestureText: "Alt+F4" } quit)

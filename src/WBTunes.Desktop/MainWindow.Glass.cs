@@ -18,6 +18,8 @@ public partial class MainWindow
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr handle, int index, int value);
     const int GwlStyle = -16, WsSysMenu = 0x80000;
     const int WmNcHitTest = 0x84, WmNcMouseMove = 0xA0, WmNcLButtonDown = 0xA1, WmNcLButtonUp = 0xA2, WmNcMouseLeave = 0x2A2, HtMaxButton = 9;
+    /// <summary>The top bar's first row, which drags the window; the menus are in the row below it.</summary>
+    const double TitleRowHeight = 40;
     bool maximizeHovered, maximizePressed, narrowPlayerRow;
     /// <summary>Below this width the player row folds the times, volume slider and search field down to icons.</summary>
     const double NarrowWidth = 860;
@@ -27,13 +29,16 @@ public partial class MainWindow
         // Mica needs the frame extended over the whole window and a transparent background for Windows to draw into.
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = 34, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
+            CaptionHeight = TitleRowHeight, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
             GlassFrameThickness = ThemePalette.BackdropSupported ? new Thickness(-1) : new Thickness(0, 0, 0, 1),
         });
         if (ThemePalette.BackdropSupported) Background = Brushes.Transparent;
         StateChanged += (_, _) => UpdateMaximizedLayout();
         SizeChanged += (_, _) => UpdatePlayerRowLayout();
         DpiChanged += (_, _) => UpdateMaximizedLayout();
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock)).AddValueChanged(ViewTitle, (_, _) => QueueOpenViewText());
+        LibraryNavigation.SelectionChanged += (_, _) => QueueOpenViewText();
+        DiscoverHost.IsVisibleChanged += (_, _) => QueueOpenViewText();
         InitializeWheelScrolling();
         VolumeArea.PreviewMouseWheel += (_, e) => { VolumeBar.Value = Math.Clamp(VolumeBar.Value + (e.Delta > 0 ? .05 : -.05), 0, 1); e.Handled = true; };
     }
@@ -43,7 +48,7 @@ public partial class MainWindow
         if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(SnapLayoutHook);
         if (ThemePalette.BackdropSupported && !ThemePalette.EnableBackdrop(this))
         {
-            WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 34, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false, GlassFrameThickness = new Thickness(0, 0, 0, 1) });
+            WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = TitleRowHeight, ResizeBorderThickness = new Thickness(6), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false, GlassFrameThickness = new Thickness(0, 0, 0, 1) });
             SetResourceReference(BackgroundProperty, "WindowBackground");
         }
         else if (ThemePalette.BackdropSupported)
@@ -70,6 +75,23 @@ public partial class MainWindow
         MaximizeButton.Content = maximized ? "" : "";
         MaximizeButton.ToolTip = maximized ? "Restore down" : "Maximize";
         System.Windows.Automation.AutomationProperties.SetName(MaximizeButton, maximized ? "Restore down" : "Maximize");
+    }
+
+    bool openViewTextPending;
+    /// <summary>Names the open view in the top bar once the switch to it is complete, since it changes several things in turn.</summary>
+    void QueueOpenViewText()
+    {
+        if (openViewTextPending) return;
+        openViewTextPending = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { openViewTextPending = false; UpdateOpenViewText(); });
+    }
+
+    /// <summary>The playlist or shared library being shown, or else the sidebar's name for the part of the library: Songs, Albums and so on.</summary>
+    void UpdateOpenViewText()
+    {
+        var name = playlistId.HasValue || RemoteView ? ViewTitle.Text
+            : LibraryNavigation.SelectedItem is ListBoxItem { Content: Panel row } ? row.Children.OfType<TextBlock>().Last().Text : "";
+        OpenViewText.Text = string.IsNullOrWhiteSpace(name) ? "" : $"— {name.ReplaceLineEndings(" ")}";
     }
 
     void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);

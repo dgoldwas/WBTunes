@@ -186,6 +186,8 @@ internal static class ThemePalette
         yield return ("AccentFill", Brush(fill));
         yield return ("AccentText", Brush(onFill));
         yield return ("AccentInk", Brush(ink));
+        // The wordmark's chip is dark in both themes, so its accent half takes the tint's fill for dark surfaces.
+        yield return ("WordmarkAccent", Brush(Parse(tint.Dark)));
         yield return ("PrimaryFill", Brush(fill));
         yield return ("PrimaryText", Brush(onFill));
         // The bar beside the selected sidebar row: the tint in the dark theme, near-black in the light one, where a pale tint would vanish.
