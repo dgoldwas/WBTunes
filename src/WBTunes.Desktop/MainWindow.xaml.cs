@@ -2679,7 +2679,7 @@ public partial class MainWindow : Window
         static int? OptionalNumber(string? value) => int.TryParse(value, out var n) && n > 0 ? n : null;
         var lastOptions = settings.LastConversionOptions ?? new ConversionOptions { RateMode = settings.LastConversionRateMode ?? "bitrate", VbrQuality = OptionalNumber(settings.LastVbrQuality), BitRateKbps = OptionalNumber(settings.LastBitRate),
             SampleRate = OptionalNumber(settings.LastSampleRate), Channels = OptionalNumber(settings.LastChannels), PcmBits = OptionalNumber(settings.LastPcmBits) };
-        var editor = new ConversionSettingsWindow(this, settings.ConversionPresets ?? new(), settings.LastConversionFormat, lastOptions, settings.ConversionWorkers, settings.LastConversionPreset);
+        var editor = new ConversionSettingsWindow(this, settings.ConversionPresets ?? new(), settings.LastConversionFormat, lastOptions, settings.ConversionWorkers, settings.LastConversionPreset, selection);
         var accepted = editor.ShowDialog() == true;
         // The chosen preset is remembered even after Cancel; the options below only once a conversion goes ahead.
         settings.ConversionPresets = editor.Presets.ToList(); settings.LastConversionPreset = editor.SelectedPreset; SaveSettings();
