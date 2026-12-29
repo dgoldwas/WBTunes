@@ -166,10 +166,12 @@
   <StackPanel Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left">
    <Image Source="Assets/WBTunes.ico" Width="16" Height="16" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
    <Menu x:Name="MainMenu" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
-    <MenuItem Header="_File">
+    <MenuItem Header="_File" SubmenuOpened="FileMenu_Opened">
      <MenuItem Header="Add audio files…" Click="AddFiles_Click"/>
      <MenuItem Header="Import audio folder…" Click="ImportFolder_Click"/>
      <MenuItem Header="Import external iTunes/WBTunes XML…" Click="ImportXml_Click"/>
+     <Separator/>
+     <MenuItem x:Name="ConvertMenu" Header="Convert…" Click="Convert_Click" ToolTipService.ShowOnDisabled="True"/>
      <Separator/>
      <MenuItem Header="Quit" InputGestureText="Alt+F4" Click="CloseWindow_Click"/>
     </MenuItem>

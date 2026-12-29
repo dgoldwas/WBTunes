@@ -2652,10 +2652,25 @@ public partial class MainWindow : Window
         var note = !shared && Shuffle.IsChecked == true ? "Shuffle is on, so the next song is picked at random." : "";
         nowPlayingStage!.SetQueue(stageQueueEntries, shared ? sharedPlaybackIndex : queueIndex, note);
     }
+    bool AlbumGalleryShowing => AlbumPaging && VisualLibraryHost.Visibility == Visibility.Visible;
+    /// <summary>Grays out File → Convert… unless the showing view has selected songs. A selection left in the hidden song list doesn't count.</summary>
+    void FileMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        ConvertMenu.IsEnabled = !RemoteView && (AlbumGalleryShowing ? visualLibrary!.HasSelection : TracksView.Visibility == Visibility.Visible && TracksGrid.SelectedItems.Count > 0);
+        ConvertMenu.ToolTip = ConvertMenu.IsEnabled ? "Make copies of the selected songs in another audio format. The original files stay in place."
+            : RemoteView ? "Songs in a shared library can't be converted. Copy them into your library first." : "Select the songs to convert first.";
+    }
     async void Convert_Click(object sender, RoutedEventArgs e)
     {
         if (RemoteView) { Status.Text = "Shared libraries are read-only. Drag tracks to a local playlist or library to copy them."; return; }
-        var selection = Selection();
+        List<Track> selection;
+        try
+        {
+            selection = AlbumGalleryShowing ? visualLibrary!.HasSelection ? (await visualLibrary.FocusedTracksAsync())?.ToList() ?? [] : []
+                : TracksView.Visibility == Visibility.Visible ? Selection() : [];
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { Report(ex); return; }
         if (selection.Count == 0)
         {
             MessageBox.Show(this, "Select the tracks you want to convert.");
@@ -2664,9 +2679,10 @@ public partial class MainWindow : Window
         static int? OptionalNumber(string? value) => int.TryParse(value, out var n) && n > 0 ? n : null;
         var lastOptions = settings.LastConversionOptions ?? new ConversionOptions { RateMode = settings.LastConversionRateMode ?? "bitrate", VbrQuality = OptionalNumber(settings.LastVbrQuality), BitRateKbps = OptionalNumber(settings.LastBitRate),
             SampleRate = OptionalNumber(settings.LastSampleRate), Channels = OptionalNumber(settings.LastChannels), PcmBits = OptionalNumber(settings.LastPcmBits) };
-        var editor = new ConversionSettingsWindow(this, settings.ConversionPresets ?? new(), settings.LastConversionFormat, lastOptions, settings.ConversionWorkers);
+        var editor = new ConversionSettingsWindow(this, settings.ConversionPresets ?? new(), settings.LastConversionFormat, lastOptions, settings.ConversionWorkers, settings.LastConversionPreset);
         var accepted = editor.ShowDialog() == true;
-        settings.ConversionPresets = editor.Presets.ToList(); SaveSettings();
+        // The chosen preset is remembered even after Cancel; the options below only once a conversion goes ahead.
+        settings.ConversionPresets = editor.Presets.ToList(); settings.LastConversionPreset = editor.SelectedPreset; SaveSettings();
         if (!accepted) return;
         var format = editor.Format; var conversionOptions = editor.Options;
         if (string.IsNullOrWhiteSpace(settings.MediaRoot)) { MessageBox.Show(this, "Choose a managed music folder in Preferences before converting audio.", "Convert audio"); return; }
@@ -3931,6 +3947,8 @@ public partial class MainWindow : Window
         public string GroupBy { get; set; } = "None";
         public int OutputDeviceNumber { get; set; } = -1;
         public List<ConversionPreset> ConversionPresets { get; set; } = new();
+        /// <summary>The name of the preset last chosen in Conversion settings; null when none was.</summary>
+        public string? LastConversionPreset { get; set; }
         public string? LastConversionRateMode { get; set; }
         public string? LastVbrQuality { get; set; }
         public string? LastConversionFormat { get; set; }

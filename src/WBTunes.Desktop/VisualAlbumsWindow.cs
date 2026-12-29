@@ -502,6 +502,8 @@ internal sealed partial class VisualAlbumsWindow : UserControl
         var query = CardQuery(album); var token = lifetime.Token;
         return Task.Run(() => store.QueryTracks(query, token), token);
     }
+    /// <summary>Whether albums, or songs on the album page, are selected. A card that only has the focus doesn't count.</summary>
+    public bool HasSelection => selectedAlbums.Count > 0 || !selecting && shownTrackList is { SelectedItems.Count: > 0 };
     /// <summary>The songs Get Info edits from the keyboard: the album page's selected songs (all of them when none is selected), or the focused album card.</summary>
     public async Task<IReadOnlyList<Track>?> FocusedTracksAsync()
     {
