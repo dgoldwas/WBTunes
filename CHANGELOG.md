@@ -1,5 +1,10 @@
 # Update log
 
+## 2026.12.29.2 — 2026-12-29
+
+- **Saving artwork, lyrics and song details no longer fails because another program briefly has the file open**, such as a virus scanner or a backup. WBTunes waits a moment and tries again. If the file stays in use, WBTunes says so and leaves the song as it was.
+- **Your list of shared files is safe when another program has it open.** WBTunes could start an empty list, and the next share then replaced every earlier link and password. Now it waits a moment, and if it still can't read the list, it tells you and leaves it alone. Choose **Sharing → Active Shares** to try again; the shared links don't work until then.
+
 ## 2026.12.29.1 — 2026-12-29
 
 - **WBTunes no longer forgets window places or settings when another program briefly holds its settings file.** Antivirus or backup software can do that for a moment. WBTunes now waits up to two seconds for the file when it opens.

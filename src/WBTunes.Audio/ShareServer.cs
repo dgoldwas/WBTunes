@@ -43,7 +43,7 @@ public sealed class ShareServer : IDisposable
     public ShareServer(string folder)
     {
         Folder = folder; registryPath = System.IO.Path.Combine(folder, "shares.json");
-        try { registry = JsonSerializer.Deserialize<Registry>(WaitOut(() => File.ReadAllText(registryPath))) ?? new(); }
+        try { registry = JsonSerializer.Deserialize<Registry>(HeldFile.WaitOut(() => File.ReadAllText(registryPath))) ?? new(); }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException) { registry = new(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -122,16 +122,7 @@ public sealed class ShareServer : IDisposable
     {
         var temporary = registryPath + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(registry));
-        WaitOut(() => { File.Move(temporary, registryPath, overwrite: true); return true; });
-    }
-    /// <summary>Tries again for about a third of a second while another program, such as a backup or a virus scanner, holds the file.</summary>
-    static T WaitOut<T>(Func<T> action)
-    {
-        for (var wait = 25; ; wait *= 2)
-        {
-            try { return action(); }
-            catch (Exception ex) when (wait <= 200 && ex is (IOException or UnauthorizedAccessException) and not (FileNotFoundException or DirectoryNotFoundException)) { Thread.Sleep(wait); }
-        }
+        HeldFile.WaitOut(() => File.Move(temporary, registryPath, overwrite: true));
     }
 
     /// <summary>The share a request path asks for, or null. Funnel may pass the path with or without <see cref="MountPath"/> in front.</summary>

@@ -212,6 +212,63 @@ try
             Check(file.Tag.Pictures.Length == 1 && AudioTagWriter.ReadArtwork(edited)!.AsSpan().SequenceEqual(small), Path.GetFileName(edited) + ": editing the artwork replaces the cover rather than adding another");
         }
 
+        // Another program holds the song while its tag is written. A short hold is waited out; a longer one leaves every byte as it was and says why.
+        // This computer's own scanner may have the file just then, so the check waits for its turn to hold it.
+        static FileStream Hold(string path, FileShare share)
+        {
+            for (var tries = 0; ; tries++)
+                try { return new FileStream(path, FileMode.Open, FileAccess.Read, share); } catch (IOException) when (tries < 200) { Thread.Sleep(25); }
+        }
+        var details = new AudioTagMetadata("Held title", "", "", "", "", "", "", 0, 0, 0, "", false, "", "", "", "", "");
+        var writers = new (string Name, bool HasCover, Action<string> Write, Func<string, bool> Written)[]
+        {
+            ("Artwork", true, path => AudioTagWriter.WriteArtwork(path, small), path => AudioTagWriter.ReadArtwork(path)!.AsSpan().SequenceEqual(small)),
+            ("Removing artwork", true, path => AudioTagWriter.WriteArtwork(path, null), path => AudioTagWriter.ReadArtwork(path) == null),
+            ("Lyrics", true, path => AudioTagWriter.WriteLyrics(path, "Held words"), path => AudioTagWriter.ReadLyrics(path) == "Held words"),
+            ("Song details", true, path => AudioTagWriter.WriteMetadata(path, details, new HashSet<string> { "Title" }), path => { using var file = TagLib.File.Create(path); return file.Tag.Title == "Held title"; }),
+            ("A smaller cover", true, path => AudioTagWriter.ReplaceArtwork(path, AudioTagWriter.HashPicture(big), small), path => AudioTagWriter.ReadArtwork(path)!.AsSpan().SequenceEqual(small)),
+            ("Missing artwork", false, path => AudioTagWriter.AddMissingArtwork(path, back), path => AudioTagWriter.ReadArtwork(path)!.AsSpan().SequenceEqual(back)),
+        };
+        foreach (var output in outputs.Where(o => Path.GetExtension(o) is ".mp3" or ".m4a" or ".flac" or ".wav" or ".aiff"))
+        {
+            var held = Path.Combine(root, "held-" + Path.GetFileName(output)); var audio = await DecodedAudio(output);
+            foreach (var (name, hasCover, write, written) in writers)
+            {
+                File.Copy(output, held, overwrite: true); AudioTagWriter.WriteArtwork(held, hasCover ? big : null);
+                var before = File.ReadAllBytes(held);
+                // Other programs either keep the file to themselves or still let it be read.
+                foreach (var share in new[] { FileShare.None, FileShare.Read })
+                {
+                    var refused = "";
+                    using (Hold(held, share))
+                        try { write(held); } catch (IOException ex) { refused = ex.Message; }
+                    Check(refused.Contains("Another program is using " + Path.GetFileName(held)) && File.ReadAllBytes(held).AsSpan().SequenceEqual(before) && !Directory.EnumerateFiles(root, "~wbtunes-artwork-*").Any(),
+                        $"{Path.GetFileName(held)}: {name} says another program has the file ({share}) and leaves it whole");
+                }
+                var brief = Hold(held, FileShare.None);
+                var letGo = Task.Run(() => { Thread.Sleep(150); brief.Dispose(); });
+                write(held); await letGo;
+                Check(written(held) && await DecodedAudio(held) == audio, $"{Path.GetFileName(held)}: {name} waits for a file held for a moment, and the audio is the same");
+            }
+        }
+        {
+            // A virus scanner looks at the new copy as soon as it is written, before it takes the song's place.
+            var scanned = Path.Combine(root, "scanned.mp3"); File.Copy(outputs.Single(o => o.EndsWith(".mp3")), scanned); AudioTagWriter.WriteArtwork(scanned, big);
+            var stop = false; var holds = 0;
+            var scanner = new Thread(() =>
+            {
+                var seen = new HashSet<string>();
+                while (!Volatile.Read(ref stop))
+                {
+                    foreach (var copy in Directory.EnumerateFiles(root, "~wbtunes-artwork-*").Where(copy => !seen.Contains(copy)))
+                        try { using (new FileStream(copy, FileMode.Open, FileAccess.Read, FileShare.Read)) { seen.Add(copy); holds++; Thread.Sleep(60); } } catch (IOException) { }
+                }
+            });
+            scanner.Start();
+            try { AudioTagWriter.ReplaceArtwork(scanned, AudioTagWriter.HashPicture(big), small); } finally { Volatile.Write(ref stop, true); scanner.Join(); }
+            Check(holds > 0 && AudioTagWriter.ReadArtwork(scanned)!.AsSpan().SequenceEqual(small) && !Directory.EnumerateFiles(root, "~wbtunes-artwork-*").Any(), "A new cover is saved while a scanner holds the copy it is made in");
+        }
+
         var store = new WBTunes.Core.LibraryStore(Path.Combine(root, "artwork.db"));
         var mp3 = outputs.Single(o => o.EndsWith(".mp3"));
         var albumTracks = new List<long>();

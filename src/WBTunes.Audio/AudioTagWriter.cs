@@ -63,20 +63,28 @@ public static class AudioTagWriter
 
     static void SaveCheckedCover(string path, string? expectedHash, byte[] image)
     {
+        try { SwapInCheckedCover(path, expectedHash, image); }
+        catch (IOException ex) when (HeldFile.IsHeld(ex)) { throw HeldFile.InUse(path, ex); }
+    }
+
+    static void SwapInCheckedCover(string path, string? expectedHash, byte[] image)
+    {
         var full = Path.GetFullPath(path);
         // TagLib picks the format from the extension, so the copy keeps it.
         var stem = Path.Combine(Path.GetDirectoryName(full)!, $"~wbtunes-artwork-{Guid.NewGuid():N}");
         var temporary = stem + Path.GetExtension(full);
         var compacted = stem + "-compact" + Path.GetExtension(full);
-        if ((File.GetAttributes(full) & FileAttributes.ReadOnly) != 0) throw new IOException("The file is read-only; it was left as it was.");
+        var attributes = File.GetAttributes(full); var created = File.GetCreationTimeUtc(full);
+        if ((attributes & FileAttributes.ReadOnly) != 0) throw new IOException("The file is read-only; it was left as it was.");
         try
         {
-            File.Copy(full, temporary);
-            File.SetAttributes(temporary, FileAttributes.Normal);
+            HeldFile.WaitOut(() => File.Copy(full, temporary, overwrite: true));
+            HeldFile.WaitOut(() => File.SetAttributes(temporary, FileAttributes.Normal));
             int count;
             TimeSpan duration;
-            using (var original = TagLib.File.Create(full, TagLib.ReadStyle.Average)) duration = original.Properties?.Duration ?? TimeSpan.Zero;
-            using (var file = TagLib.File.Create(temporary, TagLib.ReadStyle.None))
+            using (var original = HeldFile.WaitOut(() => TagLib.File.Create(full, TagLib.ReadStyle.Average))) duration = original.Properties?.Duration ?? TimeSpan.Zero;
+            using (var opened = new OpenAudio(temporary))
+            using (var file = TagLib.File.Create(opened, null, TagLib.ReadStyle.None))
             {
                 var pictures = file.Tag.Pictures.ToArray();
                 var index = CoverIndex(pictures);
@@ -96,8 +104,8 @@ public static class AudioTagWriter
                 file.Save();
             }
             // TagLib keeps the old tag's size as padding; take it out so the file actually gets smaller.
-            var result = expectedHash != null && TagCompactor.Compact(temporary, compacted) ? compacted : temporary;
-            using (var check = TagLib.File.Create(result, TagLib.ReadStyle.Average))
+            var result = expectedHash != null && HeldFile.WaitOut(() => TagCompactor.Compact(temporary, compacted)) ? compacted : temporary;
+            using (var check = HeldFile.WaitOut(() => TagLib.File.Create(result, TagLib.ReadStyle.Average)))
             {
                 var pictures = check.Tag.Pictures;
                 var index = CoverIndex(pictures);
@@ -106,21 +114,57 @@ public static class AudioTagWriter
                 if (Math.Abs(((check.Properties?.Duration ?? TimeSpan.Zero) - duration).TotalMilliseconds) > 50)
                     throw new InvalidDataException("The audio did not survive verification; the file was left as it was.");
             }
-            try { File.Replace(result, full, null); }
-            catch (IOException)
+            HeldFile.WaitOut(() =>
             {
-                // Some network shares can't replace in place; the new file then takes on the original's creation time and attributes itself.
-                File.SetCreationTimeUtc(result, File.GetCreationTimeUtc(full));
-                var attributes = File.GetAttributes(full);
-                File.Move(result, full, overwrite: true);
-                File.SetAttributes(full, attributes);
-            }
+                try { File.Replace(result, full, null); }
+                catch (IOException ex) when (!HeldFile.IsHeld(ex))
+                {
+                    // Some network shares can't replace in place; the new file then takes on the original's creation time and attributes itself.
+                    File.SetCreationTimeUtc(result, created);
+                    File.SetAttributes(result, attributes);
+                    File.Move(result, full, overwrite: true);
+                }
+            });
         }
         finally
         {
-            foreach (var leftover in new[] { temporary, compacted })
-                try { if (File.Exists(leftover)) { File.SetAttributes(leftover, FileAttributes.Normal); File.Delete(leftover); } } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            // Windows can take the original away and then fail to put the new file in its place; the checked copy is then the only one left.
+            if (File.Exists(full))
+                foreach (var leftover in new[] { temporary, compacted })
+                    try { if (File.Exists(leftover)) HeldFile.WaitOut(() => { File.SetAttributes(leftover, FileAttributes.Normal); File.Delete(leftover); }); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>
+    /// Opens the audio file once, for this program alone, and keeps it until the tag is written. All waiting for another program happens
+    /// before that: no byte changes until the file is ours, and nobody can take it halfway through.
+    /// </summary>
+    sealed class OpenAudio(string path) : TagLib.File.IFileAbstraction, IDisposable
+    {
+        readonly FileStream stream = Open(path);
+        public string Name => path;
+        public Stream ReadStream => FromStart();
+        public Stream WriteStream => FromStart();
+        // TagLib closes its stream between reading and writing; this one stays open until Dispose.
+        public void CloseStream(Stream closing) => closing.Flush();
+        public void Dispose() => stream.Dispose();
+        Stream FromStart() { stream.Position = 0; return stream; }
+        static FileStream Open(string path)
+        {
+            FileStream Exclusive() => new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            // Waiting doesn't help a read-only file.
+            return (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0 ? Exclusive() : HeldFile.WaitOut(Exclusive);
+        }
+    }
+
+    /// <exception cref="IOException">Another program kept the file; it was left as it was.</exception>
+    static void Write(string path, Action<TagLib.File> change)
+    {
+        OpenAudio opened;
+        try { opened = new OpenAudio(path); }
+        catch (IOException ex) when (HeldFile.IsHeld(ex)) { throw HeldFile.InUse(path, ex); }
+        using (opened)
+        using (var file = TagLib.File.Create(opened, null, TagLib.ReadStyle.Average)) { change(file); file.Save(); }
     }
 
     public static string ReadLyrics(string path)
@@ -131,14 +175,11 @@ public static class AudioTagWriter
 
     public static void WriteLyrics(string path, string lyrics)
     {
-        using var file = TagLib.File.Create(path);
-        file.Tag.Lyrics = lyrics;
-        file.Save();
+        Write(path, file => file.Tag.Lyrics = lyrics);
     }
 
-    public static void WriteArtwork(string path, byte[]? image)
+    public static void WriteArtwork(string path, byte[]? image) => Write(path, file =>
     {
-        using var file = TagLib.File.Create(path);
         if (image == null) { file.Tag.Pictures = Array.Empty<TagLib.IPicture>(); }
         else
         {
@@ -149,14 +190,16 @@ public static class AudioTagWriter
             file.Tag.Pictures = index < 0 ? new TagLib.IPicture[] { picture }
                 : pictures.Select((p, i) => i == index ? picture : p).Where((p, i) => i == index || p.Type != TagLib.PictureType.FrontCover).ToArray();
         }
-        file.Save();
-    }
+    });
 
     public static void WriteMetadata(string path, AudioTagMetadata track, IReadOnlySet<string> changedFields)
     {
         if (!changedFields.Overlaps(new[] { "Title", "Artist", "AlbumArtist", "Album", "Genre", "Composer", "Grouping", "TrackNumber", "TrackCount", "DiscNumber", "DiscCount", "Year", "Comments", "Compilation", "SortTitle", "SortArtist", "SortAlbum", "SortAlbumArtist", "SortComposer" })) return;
-        using var file = TagLib.File.Create(path);
-        var tag = file.Tag;
+        Write(path, file => SetMetadata(file.Tag, track, changedFields));
+    }
+
+    static void SetMetadata(TagLib.Tag tag, AudioTagMetadata track, IReadOnlySet<string> changedFields)
+    {
         if (changedFields.Contains("Title")) tag.Title = track.Title;
         if (changedFields.Contains("Artist")) tag.Performers = NonEmpty(track.Artist);
         if (changedFields.Contains("AlbumArtist")) tag.AlbumArtists = NonEmpty(track.AlbumArtist);
@@ -184,7 +227,6 @@ public static class AudioTagWriter
         if (changedFields.Contains("SortAlbum")) tag.AlbumSort = track.SortAlbum;
         if (changedFields.Contains("SortAlbumArtist")) tag.AlbumArtistsSort = NonEmpty(track.SortAlbumArtist);
         if (changedFields.Contains("SortComposer")) tag.ComposersSort = NonEmpty(track.SortComposer);
-        file.Save();
     }
 
     static string[] NonEmpty(string value) => string.IsNullOrWhiteSpace(value) ? Array.Empty<string>() : new[] { value };
